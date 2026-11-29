@@ -1,4 +1,4 @@
-description = "Documentation for run_script. With no library: the rules (read and write mode, the user's access, the limits), how to return an answer, the knot libraries and worked examples. With library names such as 'space' or 'space, pool' (add 'guide' to combine): those libraries' functions."
+description = "Documentation for run_script. With no library: the rules, the limits, how to return an answer, the libraries and examples. With names such as 'space', 'space, pool' or 'yaml' (add 'guide' to combine): their functions. Covers the knot libraries and scriptling's yaml, toml, msgpack, csv, xml and more."
 keywords = ["script docs", "scriptling", "python", "library docs", "how to write a script", "run_script help"]
 handler = "go"
 title = "Documentation for run_script"
@@ -10,5 +10,5 @@ openworld = false
 [[parameters]]
 name = "library"
 type = "string"
-description = "Optional: a library such as 'space' or 'knot.pool', or several comma-separated ('space, template'). 'guide' (or blank) returns the guide, and can be combined: 'guide, space'."
+description = "Optional: a library such as 'space', 'knot.pool' or 'yaml', or several comma-separated ('space, template'). 'guide' (or blank) returns the guide, and can be combined: 'guide, space'."
 required = false

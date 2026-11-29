@@ -104,6 +104,17 @@ var aiScriptLibraries = []string{
 // API transport and the user the script runs as.
 var aiScriptGoLibraries = []string{"knot.apiclient", "knot.identity"}
 
+// aiScriptScriptlingLibraries are the libraries an AI script gets from
+// scriptling that are not standard Python: newAIScriptEnv registers the data
+// libraries, and scriptling's standard set brings msgpack and its own csv and
+// xml (importable as csv and xml too). Each has a page in internal/scriptdocs
+// (scriptling/<name>.md, seeded with scripts/generate-scripting-docs.mjs
+// --scriptling), checked by TestAIScriptScriptlingLibrariesMatchDocs.
+var aiScriptScriptlingLibraries = []string{
+	stdlib.MsgpackLibraryName, stdlib.CSVLibraryName, stdlib.XMLLibraryName,
+	yaml.LibraryName, toml.LibraryName, scriptlingsimilarity.LibraryName, scriptlingtemplate.TextLibraryName,
+}
+
 // aiScriptExcludedStdlib are standard modules an AI script does not get:
 // secrets (randomness for credentials has no use here) and html.parser.
 var aiScriptExcludedStdlib = map[string]bool{

@@ -32,3 +32,15 @@ How an AI assistant writes and runs its own scripts against the knot API with th
 - [knot.user](libraries/user.md) — users and quotas.
 - [knot.vars](libraries/vars.md) — template variables.
 - [knot.volume](libraries/volume.md) — volumes.
+
+## Libraries from scriptling
+
+The libraries a script gets from scriptling that are not standard Python; a script imports them first.
+
+- [msgpack](scriptling/msgpack.md) — parse and generate MessagePack binary data.
+- [scriptling.csv](scriptling/scriptling.csv.md) — CSV parsing and formatting (string-based, no filesystem access).
+- [scriptling.similarity](scriptling/scriptling.similarity.md) — text similarity utilities for fuzzy matching, tokenization, MinHash signatures, and extractive text shortening.
+- [scriptling.template.text](scriptling/scriptling.template.text.md) — text template rendering using Go's text/template, with no escaping.
+- [scriptling.xml](scriptling/scriptling.xml.md) — XML parsing and formatting (dict-based, string-only).
+- [toml](scriptling/toml.md) — parse and generate TOML data.
+- [yaml](scriptling/yaml.md) — parse and generate YAML data.

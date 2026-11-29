@@ -2,6 +2,7 @@ package scriptdocs
 
 import (
 	"io/fs"
+	"regexp"
 	"sort"
 	"strings"
 	"testing"
@@ -91,6 +92,87 @@ func TestEveryKnotModuleHasALibraryPage(t *testing.T) {
 	}
 }
 
+// Every public function of a documented knot.* module appears on its page,
+// called by name, so a function added to a module fails here until its page
+// documents it.
+func TestEveryKnotFunctionIsDocumented(t *testing.T) {
+	def := regexp.MustCompile(`(?m)^def ([A-Za-z]\w*)\(`)
+	for _, name := range Names() {
+		module := strings.TrimPrefix(name, "knot.")
+		src, err := fs.ReadFile(knotscriptling.EmbeddedLibs, "lib/knot/"+module+".py")
+		if err != nil {
+			continue // registered in Go (knot.apiclient, knot.identity)
+		}
+		page, err := Library(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var missing []string
+		for _, m := range def.FindAllStringSubmatch(string(src), -1) {
+			if !regexp.MustCompile(`\b` + regexp.QuoteMeta(m[1]) + `\(`).MatchString(page) {
+				missing = append(missing, m[1])
+			}
+		}
+		if len(missing) > 0 {
+			t.Errorf("%s: functions not on its page: %s", name, strings.Join(missing, ", "))
+		}
+	}
+}
+
+// The scriptling libraries' pages are found by module name and by alias,
+// listed in the guide and in index.md, and never shadow a knot library.
+func TestScriptlingLibraryPages(t *testing.T) {
+	names := ScriptlingNames()
+	if len(names) == 0 {
+		t.Fatal("no scriptling library pages")
+	}
+	for _, name := range names {
+		page, err := Library(name)
+		if err != nil || !strings.HasPrefix(page, "# "+name+"\n") {
+			t.Errorf("Library(%q): err %v, starts %q", name, err, page[:min(len(page), 40)])
+		}
+		if upper, _ := Library(" " + strings.ToUpper(name) + " "); upper != page {
+			t.Errorf("Library is not case-insensitive for %s", name)
+		}
+		if _, err := Library("knot." + name); err == nil {
+			t.Errorf("knot.%s should not find the scriptling page", name)
+		}
+	}
+	for alias, name := range scriptlingAliases {
+		a, errA := Library(alias)
+		b, errB := Library(name)
+		if errA != nil || errB != nil || a != b {
+			t.Errorf("alias %q does not find %s (%v, %v)", alias, name, errA, errB)
+		}
+	}
+	both, err := Lookup("yaml, csv, scriptling.csv")
+	csv, _ := Library("csv")
+	yaml, _ := Library("yaml")
+	if err != nil || both != yaml+"\n\n---\n\n"+csv {
+		t.Errorf("Lookup(\"yaml, csv, scriptling.csv\") should give yaml then csv once (err %v)", err)
+	}
+
+	guide := Guide()
+	index, _ := fs.ReadFile(FS(), "index.md")
+	for _, lib := range ScriptlingLibraries() {
+		if !strings.Contains(guide, "`"+lib.Name+"`: "+lib.Description) {
+			t.Errorf("guide does not list %s with its description", lib.Name)
+		}
+		if !strings.Contains(string(index), "(scriptling/"+lib.Name+".md)") {
+			t.Errorf("index.md does not link %s", lib.Name)
+		}
+	}
+	for _, lib := range Libraries() {
+		if !strings.Contains(string(index), "(libraries/"+strings.TrimPrefix(lib.Name, "knot.")+".md)") {
+			t.Errorf("index.md does not link %s", lib.Name)
+		}
+	}
+	_, err = Library("nosuchlib")
+	if err == nil || !strings.Contains(err.Error(), "yaml") || !strings.Contains(err.Error(), "knot.space") {
+		t.Errorf("unknown library error should list knot and scriptling libraries, got %v", err)
+	}
+}
+
 func trimKnot(names []string) []string {
 	out := make([]string, len(names))
 	for i, n := range names {
@@ -156,7 +238,7 @@ func TestLookupNames(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "nosuchlib") || !strings.Contains(err.Error(), "knot.space") {
 		t.Errorf("unknown library error should name it and list the libraries, got %v", err)
 	}
-	for _, refused := range []string{"ai", "knot.token", "../writing-scripts", "libraries/space"} {
+	for _, refused := range []string{"ai", "knot.token", "../writing-scripts", "libraries/space", "../libraries/space", "scriptling/yaml", "requests"} {
 		if _, err := Library(refused); err == nil {
 			t.Errorf("Library(%q) should fail", refused)
 		}

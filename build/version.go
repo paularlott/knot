@@ -7,7 +7,7 @@ import (
 
 var (
 	// Current version of knot
-	Version string = "0.48.1"
+	Version string = "0.48.2"
 
 	// The date the binary was built
 	Date string

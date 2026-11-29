@@ -5,6 +5,12 @@
 // converting the Hugo frontmatter to OKF 0.2 frontmatter.
 //
 // Usage: node scripts/generate-scripting-docs.mjs [path/to/knot-website] [library ...]
+//        node scripts/generate-scripting-docs.mjs --scriptling [path/to/scriptling-website] [module ...]
+//
+// --scriptling seeds the pages of the non-standard libraries AI scripts get
+// from scriptling (okf/knot-scripting/scriptling/<module>.md) from
+// scriptling's library reference instead: SCRIPTLING below, which must match
+// aiScriptDataLibraries in internal/service/ai_script.go.
 //
 // With no library names, every library AI-written scripts may import is
 // converted (LIBRARIES below, which must match aiScriptLibraries in
@@ -26,12 +32,30 @@ const LIBRARIES = [
   "stack", "template", "tunnel", "user", "vars", "volume",
 ];
 
+// SCRIPTLING maps each non-standard library an AI script gets from scriptling
+// to its page in scriptling's library reference.
+const SCRIPTLING = {
+  "msgpack": "data-formats/msgpack",
+  "scriptling.csv": "utilities/csv",
+  "scriptling.similarity": "utilities/similarity",
+  "scriptling.template.text": "template/text",
+  "scriptling.xml": "utilities/xml",
+  "toml": "data-formats/toml",
+  "yaml": "data-formats/yaml",
+};
+
+// ALIASES are other names an AI script can import a scriptling library by.
+const ALIASES = { "scriptling.csv": "csv", "scriptling.xml": "xml" };
+
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..");
-const website = path.resolve(process.argv[2] || path.join(repo, "..", "knot-website"));
-const names = process.argv.length > 3 ? process.argv.slice(3) : LIBRARIES;
+const scriptlingMode = process.argv[2] === "--scriptling";
+const args = scriptlingMode ? process.argv.slice(3) : process.argv.slice(2);
+const website = path.resolve(args[0] || path.join(repo, "..", scriptlingMode ? "scriptling-website" : "knot-website"));
+const names = args.length > 1 ? args.slice(1) : (scriptlingMode ? Object.keys(SCRIPTLING) : LIBRARIES);
 const source = path.join(website, "content", "reference", "libraries");
-const target = path.join(repo, "internal", "scriptdocs", "okf", "knot-scripting", "libraries");
+const target = path.join(repo, "internal", "scriptdocs", "okf", "knot-scripting", scriptlingMode ? "scriptling" : "libraries");
+const site = scriptlingMode ? "https://scriptling.dev" : "https://getknot.dev";
 
 function parseFrontmatter(text) {
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
@@ -76,17 +100,39 @@ function dropSection(body, heading) {
 fs.mkdirSync(target, { recursive: true });
 let converted = 0;
 for (const name of names) {
-  const file = path.join(source, name + ".md");
+  if (scriptlingMode && !SCRIPTLING[name]) {
+    console.error(`not a scriptling library AI scripts get: ${name}`);
+    process.exitCode = 1;
+    continue;
+  }
+  const page = scriptlingMode ? SCRIPTLING[name] : name;
+  const file = path.join(source, page + ".md");
   if (!fs.existsSync(file)) {
     console.error(`missing: ${file}`);
     process.exitCode = 1;
     continue;
   }
   const { meta, body } = parseFrontmatter(fs.readFileSync(file, "utf8"));
-  const title = meta.title || `knot.${name}`;
+  const title = scriptlingMode ? name : meta.title || `knot.${name}`;
   const tags = Array.isArray(meta.tags) ? meta.tags : [];
   let text = dropSection(body, "## Execution Environment");
-  text = text.replace(/\]\(\/(?!\/)/g, "](https://getknot.dev/");
+  if (scriptlingMode) {
+    // An AI script has no files, no other libraries to see also, and is not
+    // a Go embedder: drop what only applies elsewhere.
+    for (const heading of ["## See Also", "## Reading and Writing Files", "### From file",
+      "## Choosing a backing codec (Go embedders)"]) {
+      text = dropSection(text, heading);
+    }
+    text = text
+      .split("\n")
+      .filter((line) => !(/^\s*- /.test(line) && line.includes("os.read_file")))
+      .map((line) => line.replace(/\s*Use `os\.read_file\(\)`.*?file I\/O\./g, ""))
+      .join("\n");
+    // Links relative to the reference page become absolute.
+    text = text.replace(/\]\((\.\.?\/[^)]*)\)/g, (m, rel) =>
+      `](${new URL(rel, `${site}/reference/libraries/${page}/`).href})`);
+  }
+  text = text.replace(/\]\(\/(?!\/)/g, `](${site}/`);
   text = text.replace(/\n{3,}/g, "\n\n").trim();
 
   const front = [
@@ -94,18 +140,22 @@ for (const name of names) {
     `type: ${yamlString(meta.type || "API Reference")}`,
     `title: ${yamlString(title)}`,
     `description: ${yamlString(meta.description || "")}`,
-    `resource: ${yamlString(`https://getknot.dev/reference/libraries/${name}/`)}`,
+    `resource: ${yamlString(`${site}/reference/libraries/${page}/`)}`,
     "tags:",
     ...tags.map((t) => `  - ${yamlString(t)}`),
     "status: stable",
     "generated:",
     "  by: knot/scripts/generate-scripting-docs.mjs",
     "sources:",
-    `  - resource: ${yamlString(`https://getknot.dev/reference/libraries/${name}/`)}`,
+    `  - resource: ${yamlString(`${site}/reference/libraries/${page}/`)}`,
     "---",
     "",
   ].join("\n");
-  fs.writeFileSync(path.join(target, name + ".md"), `${front}# ${title}\n\n${text.replace(/^# .*\n+/, "")}\n`);
+  let intro = "";
+  if (scriptlingMode && ALIASES[name]) {
+    intro = `A script can import it as \`${ALIASES[name]}\` too: \`import ${ALIASES[name]}\` gets this library, not Python's.\n\n`;
+  }
+  fs.writeFileSync(path.join(target, name + ".md"), `${front}# ${title}\n\n${intro}${text.replace(/^# .*\n+/, "")}\n`);
   converted++;
 }
 console.log(`converted ${converted} page(s) into ${path.relative(repo, target)}`);

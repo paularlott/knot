@@ -101,8 +101,8 @@ github.com/paularlott/gossiper/client v1.0.0 h1:3YKHwZ3mNNM1kB3MqraKMxc2w50qcz9Y
 github.com/paularlott/gossiper/client v1.0.0/go.mod h1:fisjfxAzK9HLmd8tsXbY5l5j/zYVWSzSNsRHXN5vJLE=
 github.com/paularlott/jsonrpc v0.4.0 h1:ftR/oRvxKtpKgJ+CgEj/a9kjIjwxZ98DwxgXDS/pR1Y=
 github.com/paularlott/jsonrpc v0.4.0/go.mod h1:mXoOPTPQf87HF3wR064n23dmsAQs3/EICA3Cbha3Sk4=
-github.com/paularlott/lmchatkit v0.14.0 h1:RtKQd8GhPETSTy7teIUDzRmLuvYBIRGxEeDT2sc0REA=
-github.com/paularlott/lmchatkit v0.14.0/go.mod h1:JTtoXx2W1Ny2sy5XhYyFoC7ld9P3cEI06LuCCBxzzf0=
+github.com/paularlott/lmchatkit v0.14.1 h1:xdv/SJNt+g4rSThFlFYii/OtSJC4vHKeEoQOVUlT+1c=
+github.com/paularlott/lmchatkit v0.14.1/go.mod h1:0rAJjLWojH8aXhFdCZA+h9/1PsvxdD5UCUVcyu8bYzg=
 github.com/paularlott/logger v0.4.0 h1:nETpi8oXNRBl0U9f2BgO5VMyprF1k2lvOom9EuTX5wE=
 github.com/paularlott/logger v0.4.0/go.mod h1:vjAOY1vUvYigmJxxQ0eMclryIjDS6VWNK6FprtTMce0=
 github.com/paularlott/mcp v0.41.0 h1:bD8bHhqDF4Lu4m8gID/EMACXT5C+Ok3a25+wfC48KvM=

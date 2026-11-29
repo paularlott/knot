@@ -395,12 +395,12 @@
                                 needs your answer to continue
                               </div>
                               <template x-for="(q, qi) in call.input.questions" :key="q.key">
-                                <fieldset class="space-y-2">
+                                <fieldset class="space-y-4">
                                   <legend class="text-sm text-gray-900 dark:text-gray-100 whitespace-pre-wrap" x-text="q.message"></legend>
                                   <template x-for="(f, fi) in q.fields" :key="f.name">
-                                    <div class="space-y-1">
+                                    <div class="space-y-1.5">
                                       <template x-if="f.kind === 'boolean'">
-                                        <label class="flex items-center gap-2 text-xs text-gray-800 dark:text-gray-200">
+                                        <label class="flex items-center gap-2 py-1 text-xs text-gray-800 dark:text-gray-200">
                                           <input type="checkbox" :id="call.input.token + '-' + qi + '-' + fi" :aria-invalid="call.input.errorField === q.key + '/' + f.name ? 'true' : null"
                                                  :aria-describedby="f.description ? call.input.token + '-' + qi + '-' + fi + '-desc' : null"
                                                  x-model="call.input.values[q.key][f.name]"
@@ -412,7 +412,7 @@
                                         <fieldset :aria-describedby="f.description ? call.input.token + '-' + qi + '-' + fi + '-desc' : null">
                                           <legend class="text-xs font-medium text-gray-800 dark:text-gray-200"><span x-text="f.label"></span><span x-show="f.required" aria-hidden="true"> *</span></legend>
                                           <template x-for="(o, oi) in f.options" :key="oi">
-                                            <label class="flex items-center gap-2 text-xs text-gray-800 dark:text-gray-200">
+                                            <label class="flex items-center gap-2 py-1 text-xs text-gray-800 dark:text-gray-200">
                                               <input type="checkbox" :value="o.value" x-model="call.input.values[q.key][f.name]"
                                                      class="w-4 h-4 rounded border-gray-400 focus-visible:outline-2 focus-visible:outline-blue-600">
                                               <span x-text="o.label"></span>
@@ -421,13 +421,13 @@
                                         </fieldset>
                                       </template>
                                       <template x-if="f.kind !== 'boolean' && f.kind !== 'multi'">
-                                        <div class="space-y-1">
+                                        <div class="space-y-1.5">
                                           <label :for="call.input.token + '-' + qi + '-' + fi" class="block text-xs font-medium text-gray-800 dark:text-gray-200"><span x-text="f.label"></span><span x-show="f.required" aria-hidden="true"> *</span></label>
                                           <template x-if="f.kind === 'select'">
                                             <select :id="call.input.token + '-' + qi + '-' + fi" :aria-invalid="call.input.errorField === q.key + '/' + f.name ? 'true' : null" :required="f.required"
                                                     :aria-describedby="f.description ? call.input.token + '-' + qi + '-' + fi + '-desc' : null"
                                                     x-model="call.input.values[q.key][f.name]"
-                                                    class="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-xs px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-blue-600">
+                                                    class="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-xs px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-blue-600">
                                               <option value="">Choose…</option>
                                               <template x-for="(o, oi) in f.options" :key="oi">
                                                 <option :value="o.value" x-text="o.label"></option>
@@ -440,7 +440,7 @@
                                                    :step="f.kind === 'integer' ? '1' : (f.kind === 'number' ? 'any' : null)"
                                                    :aria-describedby="f.description ? call.input.token + '-' + qi + '-' + fi + '-desc' : null"
                                                    x-model="call.input.values[q.key][f.name]"
-                                                   class="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-xs px-2 py-1.5 focus-visible:outline-2 focus-visible:outline-blue-600">
+                                                   class="w-full rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-900 dark:text-gray-100 text-xs px-2.5 py-2 focus-visible:outline-2 focus-visible:outline-blue-600">
                                           </template>
                                         </div>
                                       </template>

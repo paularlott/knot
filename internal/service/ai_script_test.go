@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/paularlott/scriptling/stdlib"
+
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/scriptdocs"
 	"github.com/paularlott/knot/internal/util/rest"
@@ -432,6 +434,33 @@ func TestAIScriptLibrariesMatchDocs(t *testing.T) {
 			if o == name {
 				t.Errorf("%s is offered to AI scripts but listed in scriptdocs.NotForScripts", name)
 			}
+		}
+	}
+}
+
+// Every library an AI script gets from scriptling that is not standard
+// Python has a page in the scripting docs, the script can import it, and
+// every such page names one of them. A scriptling.* module added to
+// scriptling's standard set fails here until it is documented.
+func TestAIScriptScriptlingLibrariesMatchDocs(t *testing.T) {
+	offered := append([]string(nil), aiScriptScriptlingLibraries...)
+	sort.Strings(offered)
+	if documented := scriptdocs.ScriptlingNames(); strings.Join(offered, ",") != strings.Join(documented, ",") {
+		t.Errorf("AI script scriptling libraries %v != documented %v", offered, documented)
+	}
+	env := newAIScriptEnv(nil, nil, &cappedWriter{limit: AIScriptMaxOutput})
+	for _, name := range append(offered, "csv", "xml") {
+		if !env.HasLibrary(name) {
+			t.Errorf("%s is documented but an AI script cannot import it", name)
+		}
+	}
+	listed := map[string]bool{}
+	for _, name := range offered {
+		listed[name] = true
+	}
+	for _, name := range stdlib.LibraryNames() {
+		if strings.HasPrefix(name, "scriptling.") && !aiScriptExcludedStdlib[name] && !listed[name] {
+			t.Errorf("%s comes with scriptling's standard set but has no page: add it to aiScriptScriptlingLibraries", name)
 		}
 	}
 }
