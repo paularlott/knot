@@ -7,6 +7,176 @@
 
 const scriptlingLibraries = [
   {
+    module: "ast",
+    description: "Scriptling ast Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "literal_eval",
+        signature: "literal_eval(node_or_string)",
+        description: "Safely evaluate a string holding a Python literal.",
+        returns: "Any - The value the literal spells.",
+      },
+    ],
+  },
+  {
+    module: "concurrent",
+    description: "Scriptling concurrent package - Type stubs for IntelliSense support.",
+  },
+  {
+    module: "concurrent.futures",
+    description: "Scriptling concurrent.futures Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "wait",
+        signature: "wait(fs, timeout=None, return_when=ALL_COMPLETED)",
+        description: "Wait for futures and return (done, not_done) sets.",
+        returns: "DoneAndNotDoneFutures",
+      },
+      {
+        name: "as_completed",
+        signature: "as_completed(fs, timeout=None)",
+        description: "Iterate futures as they finish (or are cancelled); finished ones first.",
+        returns: "Iterator[Future[_T]]",
+      },
+    ],
+    classes: [
+      {
+        name: "CancelledError",
+        description: "Raised by result() and exception() of a cancelled future.",
+      },
+      {
+        name: "BrokenExecutor",
+        description: "Raised when an executor's initializer failed; the executor is unusable.",
+      },
+      {
+        name: "InvalidStateError",
+        description: "Raised by set_result()/set_exception() on a future that is already done.",
+      },
+      {
+        name: "Future",
+        description: "The pending result of one call.",
+        methods: [
+          {
+            name: "result",
+            signature: "result(timeout=None)",
+            description: "Wait for the call and return its value.",
+            returns: "_T",
+          },
+          {
+            name: "exception",
+            signature: "exception(timeout=None)",
+            description: "Wait for the call and return the exception it raised, or None.",
+            returns: "BaseException",
+          },
+          {
+            name: "done",
+            signature: "done()",
+            description: "True once the call finished or the future was cancelled.",
+            returns: "bool",
+          },
+          {
+            name: "running",
+            signature: "running()",
+            description: "True while the call is executing.",
+            returns: "bool",
+          },
+          {
+            name: "cancelled",
+            signature: "cancelled()",
+            description: "True if the future was cancelled.",
+            returns: "bool",
+          },
+          {
+            name: "cancel",
+            signature: "cancel()",
+            description: "Cancel a call that has not started.",
+            returns: "bool",
+          },
+          {
+            name: "add_done_callback",
+            signature: "add_done_callback(fn)",
+            description: "Call fn(future) when the future is done, or immediately if it is. An exception raised by fn is reported on stderr and ignored.",
+            returns: "None",
+          },
+          {
+            name: "set_result",
+            signature: "set_result(result)",
+            description: "Complete a future created with Future() (tests, custom executors).",
+            returns: "None",
+          },
+          {
+            name: "set_exception",
+            signature: "set_exception(exception)",
+            description: "Complete a future created with Future() with an exception.",
+            returns: "None",
+          },
+        ],
+      },
+      {
+        name: "ThreadPoolExecutor",
+        description: "An executor running calls on a pool of worker threads.",
+        methods: [
+          {
+            name: "__init__",
+            signature: "__init__(max_workers=None, thread_name_prefix=\"\", initializer=None, initargs=())",
+            description: "Parameters: max_workers Most calls running at once (default min(32, CPUs + 4)). The background task limit can lower it further. thread_name_prefix Accepted for compatibility, ignored. initializer Called as initializer(*initargs) as each worker starts. initargs Arguments for initializer.",
+            returns: "None",
+          },
+          {
+            name: "submit",
+            signature: "submit(fn, /, *args, **kwargs)",
+            description: "Schedule fn(*args, **kwargs) and return a Future.",
+            returns: "Future[_T]",
+          },
+          {
+            name: "map",
+            signature: "map(fn, *iterables, timeout=None, chunksize=1)",
+            description: "Run fn over the iterables concurrently; results come in input order.",
+            returns: "Iterator[_T]",
+          },
+          {
+            name: "shutdown",
+            signature: "shutdown(wait=True, cancel_futures=False)",
+            description: "Stop accepting work. With wait=True, block until every submitted call has finished; with cancel_futures=True, cancel calls not yet started.",
+            returns: "None",
+          },
+        ],
+      },
+      {
+        name: "ProcessPoolExecutor",
+        description: "Not supported in Scriptling: constructing one raises NotImplementedError.",
+      },
+      {
+        name: "DoneAndNotDoneFutures",
+        description: "The result of wait().",
+        properties: [
+        {
+          name: "done",
+          description: "Set[Future[Any]]",
+        },
+        {
+          name: "not_done",
+          description: "Set[Future[Any]]",
+        },
+        ],
+      },
+    ],
+    constants: [
+      {
+        name: "FIRST_COMPLETED",
+        description: "str",
+      },
+      {
+        name: "FIRST_EXCEPTION",
+        description: "str",
+      },
+      {
+        name: "ALL_COMPLETED",
+        description: "str",
+      },
+    ],
+  },
+  {
     module: "glob",
     description: "Scriptling glob Library - Type stubs for IntelliSense support.",
     functions: [
@@ -123,6 +293,12 @@ const scriptlingLibraries = [
         signature: "listdir(path=\".\")",
         description: "Return entry names in a directory.",
         returns: "List[str]",
+      },
+      {
+        name: "walk",
+        signature: "walk(top, topdown=True, onerror=None, followlinks=False)",
+        description: "Walk a directory tree, yielding (dirpath, dirnames, filenames) for each directory.",
+        returns: "Iterator[Tuple[str, List[str], List[str]]]",
       },
       {
         name: "read_file",
@@ -514,6 +690,80 @@ const scriptlingLibraries = [
           name: "parts",
           description: "Tuple[str, ...]",
         },
+        ],
+      },
+    ],
+  },
+  {
+    module: "pprint",
+    description: "Scriptling pprint Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "pprint",
+        signature: "pprint(object, stream=None, indent=1, width=80, depth=None, compact=False, expand=False, sort_dicts=True, underscore_numbers=False)",
+        description: "Write the formatted value and a newline to stream.",
+        returns: "None",
+      },
+      {
+        name: "pformat",
+        signature: "pformat(object, indent=1, width=80, depth=None, compact=False, expand=False, sort_dicts=True, underscore_numbers=False)",
+        description: "Return the formatted value as a string, without a trailing newline.",
+        returns: "str",
+      },
+      {
+        name: "pp",
+        signature: "pp(object, *args, sort_dicts=False, **kwargs)",
+        description: "pprint() with dicts kept in insertion order.",
+        returns: "None",
+      },
+      {
+        name: "saferepr",
+        signature: "saferepr(object)",
+        description: "The one-line form: repr() with dict keys sorted and recursion shown as <Recursion on list with id=...>.",
+        returns: "str",
+      },
+      {
+        name: "isreadable",
+        signature: "isreadable(object)",
+        description: "Whether saferepr(object) is valid Python source for the value: False for recursive values and for values whose repr starts with '<'.",
+        returns: "bool",
+      },
+      {
+        name: "isrecursive",
+        signature: "isrecursive(object)",
+        description: "Whether the value contains itself.",
+        returns: "bool",
+      },
+    ],
+    classes: [
+      {
+        name: "PrettyPrinter",
+        description: "A printer holding a set of pprint options.",
+        methods: [
+          {
+            name: "pprint",
+            signature: "pprint(object)",
+            description: "Write the formatted value and a newline to the printer's stream.",
+            returns: "None",
+          },
+          {
+            name: "pformat",
+            signature: "pformat(object)",
+            description: "Return the formatted value.",
+            returns: "str",
+          },
+          {
+            name: "isreadable",
+            signature: "isreadable(object)",
+            description: "Whether the formatted value is readable by eval() and not recursive.",
+            returns: "bool",
+          },
+          {
+            name: "isrecursive",
+            signature: "isrecursive(object)",
+            description: "Whether the value contains itself.",
+            returns: "bool",
+          },
         ],
       },
     ],
@@ -6689,6 +6939,294 @@ const scriptlingLibraries = [
     ],
   },
   {
+    module: "sqlite3",
+    description: "Scriptling sqlite3 Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "connect",
+        signature: "connect(database, timeout=5.0, detect_types=0, isolation_level=\"DEFERRED\", check_same_thread=True, factory=None, cached_statements=128, uri=False)",
+        description: "Open a SQLite database (\":memory:\" for a private in-memory one).",
+        returns: "Connection",
+      },
+      {
+        name: "complete_statement",
+        signature: "complete_statement(statement)",
+        description: "True if the text ends with a complete SQL statement.",
+        returns: "bool",
+      },
+    ],
+    classes: [
+      {
+        name: "Warning",
+        description: "",
+      },
+      {
+        name: "Error",
+        description: "",
+        properties: [
+        {
+          name: "sqlite_errorcode",
+          description: "int",
+        },
+        {
+          name: "sqlite_errorname",
+          description: "str",
+        },
+        ],
+      },
+      {
+        name: "InterfaceError",
+        description: "",
+      },
+      {
+        name: "DatabaseError",
+        description: "",
+      },
+      {
+        name: "DataError",
+        description: "",
+      },
+      {
+        name: "OperationalError",
+        description: "Missing tables, syntax errors, locked or unopenable databases.",
+      },
+      {
+        name: "IntegrityError",
+        description: "Constraint violations (UNIQUE, NOT NULL, FOREIGN KEY, CHECK).",
+      },
+      {
+        name: "InternalError",
+        description: "",
+      },
+      {
+        name: "ProgrammingError",
+        description: "API misuse: wrong number of parameters, closed objects, two statements in execute().",
+      },
+      {
+        name: "NotSupportedError",
+        description: "",
+      },
+      {
+        name: "Row",
+        description: "A row with index access and case-insensitive access by column name.",
+        methods: [
+          {
+            name: "keys",
+            signature: "keys()",
+            description: "Column names.",
+            returns: "List[str]",
+          },
+        ],
+      },
+      {
+        name: "Cursor",
+        description: "A DB-API cursor. Results are read in full when a statement runs.",
+        methods: [
+          {
+            name: "execute",
+            signature: "execute(sql, parameters=())",
+            description: "Run one statement. parameters is a sequence for ? placeholders or a dict for :name placeholders.",
+            returns: "\"Cursor\"",
+          },
+          {
+            name: "executemany",
+            signature: "executemany(sql, seq_of_parameters)",
+            description: "Run an INSERT/UPDATE/DELETE/REPLACE once per parameter set.",
+            returns: "\"Cursor\"",
+          },
+          {
+            name: "executescript",
+            signature: "executescript(sql_script)",
+            description: "Commit an open transaction, then run every statement in the script.",
+            returns: "\"Cursor\"",
+          },
+          {
+            name: "fetchone",
+            signature: "fetchone()",
+            description: "Next row (a tuple unless row_factory is set), or None.",
+            returns: "Any",
+          },
+          {
+            name: "fetchmany",
+            signature: "fetchmany(size=None)",
+            description: "Up to size rows (default arraysize).",
+            returns: "List[Any]",
+          },
+          {
+            name: "fetchall",
+            signature: "fetchall()",
+            description: "All remaining rows.",
+            returns: "List[Any]",
+          },
+        ],
+        properties: [
+        {
+          name: "connection",
+          description: "\"Connection\"",
+        },
+        {
+          name: "arraysize",
+          description: "int",
+        },
+        {
+          name: "description",
+          description: "Optional[Tuple[Tuple[str, None, None, None, None, None, None], ...]]",
+        },
+        {
+          name: "rowcount",
+          description: "int",
+        },
+        {
+          name: "lastrowid",
+          description: "Optional[int]",
+        },
+        {
+          name: "row_factory",
+          description: "Optional[Callable[[\"Cursor\", Tuple[Any, ...]], Any]]",
+        },
+        ],
+      },
+      {
+        name: "Connection",
+        description: "A connection to a SQLite database.",
+        methods: [
+          {
+            name: "commit",
+            signature: "commit()",
+            description: "Commit the open transaction, if any.",
+            returns: "None",
+          },
+          {
+            name: "rollback",
+            signature: "rollback()",
+            description: "Roll back the open transaction, if any.",
+            returns: "None",
+          },
+          {
+            name: "close",
+            signature: "close()",
+            description: "Close the connection; changes not committed are discarded.",
+            returns: "None",
+          },
+        ],
+        properties: [
+        {
+          name: "row_factory",
+          description: "Optional[Callable[[Cursor, Tuple[Any, ...]], Any]]",
+        },
+        {
+          name: "text_factory",
+          description: "Any",
+        },
+        {
+          name: "isolation_level",
+          description: "Optional[str]",
+        },
+        {
+          name: "in_transaction",
+          description: "bool",
+        },
+        {
+          name: "total_changes",
+          description: "int",
+        },
+        ],
+      },
+    ],
+    constants: [
+      {
+        name: "PARSE_DECLTYPES",
+        description: "int",
+      },
+      {
+        name: "PARSE_COLNAMES",
+        description: "int",
+      },
+    ],
+  },
+  {
+    module: "struct",
+    description: "Scriptling struct Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "pack",
+        signature: "pack(format, *values)",
+        description: "Pack values into bytes as the format describes.",
+        returns: "bytes",
+      },
+      {
+        name: "unpack",
+        signature: "unpack(format, buffer)",
+        description: "Unpack a buffer of exactly calcsize(format) bytes into a tuple.",
+        returns: "Tuple[Any, ...]",
+      },
+      {
+        name: "unpack_from",
+        signature: "unpack_from(format, buffer, offset=0)",
+        description: "Unpack calcsize(format) bytes starting at offset (negative counts from the end) from a buffer that may be longer.",
+        returns: "Tuple[Any, ...]",
+      },
+      {
+        name: "iter_unpack",
+        signature: "iter_unpack(format, buffer)",
+        description: "Iterate over consecutive records; the buffer's length must be a multiple of calcsize(format).",
+        returns: "Iterator[Tuple[Any, ...]]",
+      },
+      {
+        name: "calcsize",
+        signature: "calcsize(format)",
+        description: "The size in bytes of the struct a format describes.",
+        returns: "int",
+      },
+    ],
+    classes: [
+      {
+        name: "error",
+        description: "Raised for a bad format, the wrong number of values or a value out of range.",
+      },
+      {
+        name: "Struct",
+        description: "A compiled struct format.",
+        methods: [
+          {
+            name: "pack",
+            signature: "pack(*values)",
+            description: "Pack values into bytes.",
+            returns: "bytes",
+          },
+          {
+            name: "unpack",
+            signature: "unpack(buffer)",
+            description: "Unpack a buffer of exactly size bytes.",
+            returns: "Tuple[Any, ...]",
+          },
+          {
+            name: "unpack_from",
+            signature: "unpack_from(buffer, offset=0)",
+            description: "Unpack size bytes starting at offset.",
+            returns: "Tuple[Any, ...]",
+          },
+          {
+            name: "iter_unpack",
+            signature: "iter_unpack(buffer)",
+            description: "Iterate over consecutive records of size bytes.",
+            returns: "Iterator[Tuple[Any, ...]]",
+          },
+        ],
+        properties: [
+        {
+          name: "format",
+          description: "str",
+        },
+        {
+          name: "size",
+          description: "int",
+        },
+        ],
+      },
+    ],
+  },
+  {
     module: "sys",
     description: "Scriptling sys library stubs.",
     functions: [
@@ -6865,6 +7403,306 @@ const scriptlingLibraries = [
         returns: "str - \"tmp\"",
       },
     ],
+    classes: [
+      {
+        name: "TemporaryDirectory",
+        description: "A temporary directory removed when the with block ends.",
+        methods: [
+          {
+            name: "cleanup",
+            signature: "cleanup()",
+            description: "Remove the directory and everything in it.",
+            returns: "None",
+          },
+        ],
+        properties: [
+        {
+          name: "name",
+          description: "str",
+        },
+        ],
+      },
+    ],
+  },
+  {
+    module: "traceback",
+    description: "Scriptling traceback Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "format_exc",
+        signature: "format_exc(limit=None, chain=True)",
+        description: "The exception being handled by the enclosing except block, as a string.",
+        returns: "str",
+      },
+      {
+        name: "print_exc",
+        signature: "print_exc(limit=None, file=None, chain=True)",
+        description: "Write format_exc() to file: standard error when None, otherwise any object with a write() method (io.StringIO, sys.stderr).",
+        returns: "None",
+      },
+      {
+        name: "format_exception",
+        signature: "format_exception(exc, /, value=..., tb=..., limit=None, chain=True)",
+        description: "Format an exception as a list of strings, each ending in a newline.",
+        returns: "list[str]",
+      },
+      {
+        name: "format_exception_only",
+        signature: "format_exception_only(exc, /, value=...)",
+        description: "The exception's own line, 'Type: message\\\\n' (or 'Type\\\\n' when the message is empty), in a list.",
+        returns: "list[str]",
+      },
+      {
+        name: "print_exception",
+        signature: "print_exception(exc, /, value=..., tb=..., limit=None, file=None, chain=True)",
+        description: "Write format_exception() to file (standard error when None).",
+        returns: "None",
+      },
+      {
+        name: "extract_tb",
+        signature: "extract_tb(tb, limit=None)",
+        description: "The frames of a traceback: always [] (Scriptling exceptions have no traceback).",
+        returns: "list[Any]",
+      },
+      {
+        name: "format_tb",
+        signature: "format_tb(tb, limit=None)",
+        description: "The formatted frames of a traceback: always [].",
+        returns: "list[str]",
+      },
+      {
+        name: "print_tb",
+        signature: "print_tb(tb, limit=None, file=None)",
+        description: "Print a traceback's frames: prints nothing.",
+        returns: "None",
+      },
+    ],
+  },
+  {
+    module: "xml",
+    description: "Scriptling xml Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "loads",
+        signature: "loads(content)",
+        description: "Parse an XML string into a nested dict.",
+        returns: "dict",
+      },
+      {
+        name: "dumps",
+        signature: "dumps(data, indent=\"\")",
+        description: "Format a dict into an XML string. The dict should have a single root key.",
+        returns: "str",
+      },
+    ],
+  },
+  {
+    module: "xml.etree",
+    description: "Scriptling xml.etree package - Type stubs for IntelliSense support.",
+  },
+  {
+    module: "xml.etree.ElementTree",
+    description: "Scriptling xml.etree.ElementTree Library - Type stubs for IntelliSense support.",
+    functions: [
+      {
+        name: "SubElement",
+        signature: "SubElement(parent, tag, attrib={}, **extra)",
+        description: "Create an element, append it to parent and return it.",
+        returns: "Element",
+      },
+      {
+        name: "fromstring",
+        signature: "fromstring(text, parser=None)",
+        description: "Parse an XML document and return its root element.",
+        returns: "Element",
+      },
+      {
+        name: "XML",
+        signature: "XML(text, parser=None)",
+        description: "Parse an XML document and return its root element (same as fromstring).",
+        returns: "Element",
+      },
+      {
+        name: "fromstringlist",
+        signature: "fromstringlist(sequence, parser=None)",
+        description: "Parse a document given in pieces.",
+        returns: "Element",
+      },
+      {
+        name: "tostring",
+        signature: "tostring(element, encoding=None, method=None, xml_declaration=None, default_namespace=None, short_empty_elements=True)",
+        description: "Serialize an element: a str with encoding=\"unicode\", else bytes (\"us-ascii\" by default, also \"utf-8\" and \"iso-8859-1\"). method is \"xml\", \"html\" or \"text\".",
+        returns: "Any",
+      },
+      {
+        name: "tostringlist",
+        signature: "tostringlist(element, encoding=None, method=None, xml_declaration=None, default_namespace=None, short_empty_elements=True)",
+        description: "tostring() as a one-item list.",
+        returns: "List[Any]",
+      },
+      {
+        name: "parse",
+        signature: "parse(source, parser=None)",
+        description: "Parse a document from a file-like object with read() (io.StringIO, for example). A path is a TypeError: read the file with os.read_file() and use fromstring() instead.",
+        returns: "ElementTree",
+      },
+      {
+        name: "indent",
+        signature: "indent(tree, space=\"  \", level=0)",
+        description: "Indent a tree in place so tostring() puts each element on its own line.",
+        returns: "None",
+      },
+      {
+        name: "iselement",
+        signature: "iselement(element)",
+        description: "Whether the value is an Element.",
+        returns: "bool",
+      },
+    ],
+    classes: [
+      {
+        name: "ParseError",
+        description: "Raised for XML that is not well-formed; a subclass of SyntaxError.",
+      },
+      {
+        name: "Element",
+        description: "An XML element: a tag, an attribute dict, text, tail and children.",
+        methods: [
+          {
+            name: "get",
+            signature: "get(key, default=None)",
+            description: "An attribute's value, or default.",
+            returns: "Any",
+          },
+          {
+            name: "set",
+            signature: "set(key, value)",
+            description: "Set an attribute.",
+            returns: "None",
+          },
+          {
+            name: "keys",
+            signature: "keys()",
+            description: "The attribute names, in document order.",
+            returns: "List[str]",
+          },
+          {
+            name: "items",
+            signature: "items()",
+            description: "The (name, value) attribute pairs, in document order.",
+            returns: "List[tuple]",
+          },
+          {
+            name: "append",
+            signature: "append(subelement)",
+            description: "Add a child at the end.",
+            returns: "None",
+          },
+          {
+            name: "extend",
+            signature: "extend(elements)",
+            description: "Add children at the end.",
+            returns: "None",
+          },
+          {
+            name: "insert",
+            signature: "insert(index, subelement)",
+            description: "Insert a child before index.",
+            returns: "None",
+          },
+          {
+            name: "remove",
+            signature: "remove(subelement)",
+            description: "Remove a child (ValueError if it is not one).",
+            returns: "None",
+          },
+          {
+            name: "clear",
+            signature: "clear()",
+            description: "Remove children and attributes, and set text and tail to None.",
+            returns: "None",
+          },
+          {
+            name: "makeelement",
+            signature: "makeelement(tag, attrib)",
+            description: "A new element with this tag and attributes (not attached).",
+            returns: "\"Element\"",
+          },
+          {
+            name: "find",
+            signature: "find(path, namespaces=None)",
+            description: "The first element matching an ElementPath expression, or None.",
+            returns: "\"Element\"",
+          },
+          {
+            name: "findall",
+            signature: "findall(path, namespaces=None)",
+            description: "All elements matching an ElementPath expression.",
+            returns: "List[\"Element\"]",
+          },
+          {
+            name: "iterfind",
+            signature: "iterfind(path, namespaces=None)",
+            description: "An iterator over the elements matching an ElementPath expression.",
+            returns: "Iterator[\"Element\"]",
+          },
+          {
+            name: "findtext",
+            signature: "findtext(path, default=None, namespaces=None)",
+            description: "The text of the first match (\"\" if it has none), or default.",
+            returns: "Any",
+          },
+          {
+            name: "iter",
+            signature: "iter(tag=None)",
+            description: "This element and its descendants in document order, optionally only those with tag.",
+            returns: "Iterator[\"Element\"]",
+          },
+          {
+            name: "itertext",
+            signature: "itertext()",
+            description: "The text and tails inside the element, in document order.",
+            returns: "Iterator[str]",
+          },
+        ],
+        properties: [
+        {
+          name: "tag",
+          description: "str",
+        },
+        {
+          name: "attrib",
+          description: "Dict[str, str]",
+        },
+        {
+          name: "text",
+          description: "Optional[str]",
+        },
+        {
+          name: "tail",
+          description: "Optional[str]",
+        },
+        ],
+      },
+      {
+        name: "ElementTree",
+        description: "A whole document: a root element (or a file-like object to parse).",
+        methods: [
+          {
+            name: "getroot",
+            signature: "getroot()",
+            description: "The root element.",
+            returns: "Element",
+          },
+          {
+            name: "write",
+            signature: "write(file_or_filename, encoding=None, xml_declaration=None, default_namespace=None, method=None, short_empty_elements=True)",
+            description: "Serialize the document and pass it to file.write(). file must be a file-like object (a path is a TypeError: there is no file access). With encoding=\"unicode\" it is given a str, otherwise bytes.",
+            returns: "None",
+          },
+        ],
+      },
+    ],
   },
   {
     module: "zipfile",
@@ -6930,6 +7768,52 @@ const scriptlingLibraries = [
             description: "Close the archive.",
             returns: "None",
           },
+        ],
+      },
+    ],
+  },
+  {
+    module: "zoneinfo",
+    description: "Scriptling zoneinfo Library - Type stubs for IntelliSense support.",
+    classes: [
+      {
+        name: "ZoneInfoNotFoundError",
+        description: "Raised when no zone has the key (or the host has no time zone database).",
+      },
+      {
+        name: "ZoneInfo",
+        description: "The IANA time zone with the given key, for use as a datetime tzinfo.",
+        methods: [
+          {
+            name: "utcoffset",
+            signature: "utcoffset(dt)",
+            description: "The offset from UTC at dt's wall time (None for None).",
+            returns: "timedelta",
+          },
+          {
+            name: "dst",
+            signature: "dst(dt)",
+            description: "The daylight saving adjustment at dt's wall time (None for None).",
+            returns: "timedelta",
+          },
+          {
+            name: "tzname",
+            signature: "tzname(dt)",
+            description: "The zone's abbreviation at dt's wall time, e.g. 'BST' (None for None).",
+            returns: "str",
+          },
+          {
+            name: "fromutc",
+            signature: "fromutc(dt)",
+            description: "The datetime in this zone of the instant whose UTC wall time dt holds.",
+            returns: "datetime",
+          },
+        ],
+        properties: [
+        {
+          name: "key",
+          description: "str",
+        },
         ],
       },
     ],
