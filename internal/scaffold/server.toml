@@ -49,9 +49,6 @@ url = "https://knot.internal"
 # file_operations = false
 # space_sessions = false
 
-[server.terminal]
-webgl = true
-
 # MySQL storage
 [server.mysql]
 enabled = false

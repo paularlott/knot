@@ -68,14 +68,6 @@ func HandleTerminalPage(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	var renderer string
-	cfg := config.GetServerConfig()
-	if cfg.TerminalWebGL {
-		renderer = "webgl"
-	} else {
-		renderer = "canvas"
-	}
-
 	// If the last segment of the url is vscode-tunnel or console select it
 	shell := space.Shell
 	consoleView := false
@@ -88,7 +80,6 @@ func HandleTerminalPage(w http.ResponseWriter, r *http.Request) {
 
 	data := map[string]interface{}{
 		"shell":        shell,
-		"renderer":     renderer,
 		"spaceId":      spaceId,
 		"spaceName":    space.Name,
 		"logView":      false,

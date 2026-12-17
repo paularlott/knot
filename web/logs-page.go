@@ -7,7 +7,6 @@ import (
 
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
-	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/startlog"
@@ -55,17 +54,8 @@ func HandleLogsPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var renderer string
-	cfg := config.GetServerConfig()
-	if cfg.TerminalWebGL {
-		renderer = "webgl"
-	} else {
-		renderer = "canvas"
-	}
-
 	data := map[string]interface{}{
 		"shell":        "",
-		"renderer":     renderer,
 		"spaceId":      spaceId,
 		"spaceName":    space.Name,
 		"assetVersion": assetVersionKey(),

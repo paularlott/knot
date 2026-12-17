@@ -895,9 +895,6 @@ function generateTOML() {
   if ($("audit_file_operations").checked) L.push('file_operations = true');
   if ($("audit_space_sessions").checked) L.push('space_sessions = true');
   L.push("");
-  L.push("[server.terminal]");
-  L.push("webgl = true");
-  L.push("");
   if (deployType === "desktop" && !EDITING) {
     // Desktop serves the UI over plain HTTP on loopback. Only emitted for
     // fresh configs — when editing, the config's own [server.tls] (if any)

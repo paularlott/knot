@@ -20,8 +20,8 @@ require (
 	github.com/go-git/go-billy/v5 v5.9.2
 	github.com/go-sql-driver/mysql v1.11.0
 	github.com/go-webauthn/webauthn v0.18.2
-	github.com/go-webgpu/goffi v0.6.8
-	github.com/gogpu/systray v0.3.0
+	github.com/go-webgpu/goffi v0.6.10
+	github.com/gogpu/systray v0.4.2
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/hashicorp/yamux v0.1.2
@@ -33,7 +33,7 @@ require (
 	github.com/paularlott/lmchatkit v0.14.1
 	github.com/paularlott/logger v0.4.0
 	github.com/paularlott/mcp v0.41.0
-	github.com/paularlott/scriptling v0.46.1
+	github.com/paularlott/scriptling v0.46.2
 	github.com/pkg/sftp v1.13.13
 	github.com/shamaton/msgpack/v3 v3.3.0
 	github.com/shirou/gopsutil/v3 v3.24.5
@@ -42,9 +42,9 @@ require (
 	github.com/willscott/go-nfs-client v0.0.1
 	github.com/yeqown/go-qrcode/v2 v2.3.0
 	github.com/yeqown/go-qrcode/writer/standard v1.4.0
-	github.com/yuin/goldmark v1.8.7
-	golang.org/x/crypto v0.61.0
-	golang.org/x/exp v0.0.0-20261210151726-b1bff2ab1152
+	github.com/yuin/goldmark v1.8.8
+	golang.org/x/crypto v0.62.0
+	golang.org/x/exp v0.0.0-20261216152054-b7a3c825e62f
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
 	golang.org/x/term v0.49.0
@@ -67,12 +67,12 @@ require (
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/golang-jwt/jwt/v5 v5.4.0 // indirect
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0 // indirect
-	github.com/google/flatbuffers v25.12.19+incompatible // indirect
+	github.com/google/flatbuffers v26.12.11+incompatible // indirect
 	github.com/google/go-tpm v0.9.8 // indirect
 	github.com/jackc/pgpassfile v1.0.0 // indirect
 	github.com/jackc/pgservicefile v0.0.0-20240606120523-5a60cdf6a761 // indirect
 	github.com/jackc/puddle/v2 v2.2.4 // indirect
-	github.com/klauspost/compress v1.20.5 // indirect
+	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
 	github.com/paularlott/gossiper/client v1.0.0 // indirect

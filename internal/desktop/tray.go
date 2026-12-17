@@ -15,6 +15,7 @@ import (
 // gogpu/systray — the single swap point if the backend ever needs replacing.
 type tray struct {
 	sys      *systray.SystemTray
+	err      error // why the tray couldn't be created; run returns it
 	stopOnce sync.Once
 }
 
@@ -42,7 +43,14 @@ func newTray(url string, openLabel string, setupURL string, onQuit func()) *tray
 		t.stop()
 	})
 
-	t.sys = systray.New()
+	sys, err := systray.New(&systray.Options{ID: "knot"})
+	if err != nil {
+		// No tray (e.g. no status notifier host): run reports it and the
+		// callers carry on headless.
+		t.err = err
+		return t
+	}
+	t.sys = sys
 
 	// Menu bar / notification area icons are monochrome with a transparent
 	// background. macOS template icons adapt to the menu bar theme from the
@@ -67,6 +75,9 @@ func newTray(url string, openLabel string, setupURL string, onQuit func()) *tray
 // run blocks the calling goroutine, pumping the platform message loop until
 // the tray is removed.
 func (t *tray) run() error {
+	if t.sys == nil {
+		return t.err
+	}
 	return t.sys.Run()
 }
 
@@ -74,6 +85,9 @@ func (t *tray) run() error {
 // handler can deadlock the platform message loop, so removal runs in its own
 // goroutine; safe to call multiple times.
 func (t *tray) stop() {
+	if t.sys == nil {
+		return
+	}
 	t.stopOnce.Do(func() {
 		go t.sys.Remove()
 	})
@@ -81,5 +95,8 @@ func (t *tray) stop() {
 
 // notify shows an OS notification from the tray icon.
 func (t *tray) notify(title, message string) {
+	if t.sys == nil {
+		return
+	}
 	go t.sys.ShowNotification(title, message)
 }

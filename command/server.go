@@ -97,13 +97,6 @@ var ServerCmd = &cli.Command{
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_TUNNEL_SERVER"},
 			DefaultValue: "",
 		},
-		&cli.BoolFlag{
-			Name:         "terminal-webgl",
-			Usage:        "Enable WebGL terminal renderer.",
-			ConfigPath:   []string{"server.terminal.webgl"},
-			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_WEBGL"},
-			DefaultValue: true,
-		},
 		&cli.StringFlag{
 			Name:         "download-path",
 			Usage:        "The path to serve download files from if set.",
@@ -1764,7 +1757,6 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		ListenTunnel:           cmd.GetString("listen-tunnel"),
 		TunnelDomain:           cmd.GetString("tunnel-domain"),
 		TunnelServer:           cmd.GetString("tunnel-server"),
-		TerminalWebGL:          cmd.GetBool("terminal-webgl"),
 		EncryptionKey:          cmd.GetString("encrypt"),
 		Zone:                   zone,
 		Hostname:               hostname,

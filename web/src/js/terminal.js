@@ -2,7 +2,6 @@ import { Terminal } from '@xterm/xterm';
 import { WebLinksAddon } from '@xterm/addon-web-links';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebglAddon } from '@xterm/addon-webgl';
-import { CanvasAddon } from '@xterm/addon-canvas';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { AttachAddon } from '@xterm/addon-attach';
 
@@ -10,22 +9,13 @@ window.initializeTerminal = function(options) {
   const terminalElement = document.getElementById("terminal");
   const terminal = new Terminal({
     allowProposedApi: true,
-    useStyle: true,
     cursorBlink: true,
-    fullscreenWin: true,
-    maximizeWin: true,
     screenReaderMode: true,
     cols: 128,
     fontSize: options.logView ? 13 : 15,
     fontFamily: 'JetBrains Mono, courier-new, courier, monospace',
     disableStdin: options.logView
   });
-
-  if (options.renderer === "webgl") {
-    terminal.loadAddon(new WebglAddon());
-  } else {
-    terminal.loadAddon(new CanvasAddon());
-  }
 
   const protocol = (location.protocol === "https:") ? "wss://" : "ws://";
   const path = options.logView
@@ -64,6 +54,34 @@ window.initializeTerminal = function(options) {
     }, delay);
   }
 
+  // Draw with WebGL when the browser has it. Without it (no WebGL2, blocked, or the context fails to start) or once the
+  // GPU drops the context, the addon is disposed and xterm's built-in DOM renderer takes over, so the terminal keeps
+  // working. Loaded after open(): before it, the addon defers its start to open() and a failure would throw from there.
+  function useWebgl() {
+    let webgl;
+    try {
+      webgl = new WebglAddon();
+      webgl.onContextLoss(() => {
+        console.warn('terminal: WebGL context lost, using the DOM renderer');
+        dropWebgl(webgl);
+      });
+      terminal.loadAddon(webgl);
+    } catch (e) {
+      console.warn('terminal: WebGL unavailable, using the DOM renderer:', e?.message ?? e);
+      dropWebgl(webgl);
+    }
+  }
+
+  function dropWebgl(webgl) {
+    try {
+      webgl?.dispose();
+    } catch (e) { /* already gone */ }
+    // The DOM renderer measures cells itself: refit and redraw the whole screen with it.
+    scheduleFit();
+    terminal.refresh(0, terminal.rows - 1);
+  }
+
+  useWebgl();
   scheduleFit();
 
   // Tracks whether the stream ever received data from a live agent session.

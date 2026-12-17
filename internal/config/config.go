@@ -30,7 +30,6 @@ type ServerConfig struct {
 	ListenTunnel           string
 	TunnelDomain           string
 	TunnelServer           string
-	TerminalWebGL          bool
 	EncryptionKey          string
 	Zone                   string
 	Hostname               string
