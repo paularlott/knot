@@ -248,3 +248,57 @@ func TestIntegration_ContainerLifecycle(t *testing.T) {
 		t.Errorf("containerRemove (not-found) unexpected error: %v", err)
 	}
 }
+
+// Removing a container with containerRemove removes its anonymous volume and
+// keeps its named one.
+func TestIntegration_ContainerRemoveKeepsNamedVolumes(t *testing.T) {
+	c := newTestClient(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	if err := c.imagePull(ctx, "hello-world:latest", ""); err != nil {
+		t.Skipf("imagePull: %v", err)
+	}
+	const named = "knot-test-rm-named"
+	_ = c.volumeRemove(ctx, named)
+	defer c.volumeRemove(ctx, named)
+	if _, err := c.volumeCreate(ctx, named, model.LocalVolumeEntry{}); err != nil {
+		t.Fatalf("volumeCreate: %v", err)
+	}
+	req := map[string]interface{}{
+		"Image":   "hello-world:latest",
+		"Volumes": map[string]interface{}{"/anon": map[string]interface{}{}},
+		"HostConfig": map[string]interface{}{
+			"Binds": []string{named + ":/named"},
+		},
+	}
+	var created struct{ Id string }
+	if _, err := c.httpClient.PostJSON(ctx, "/v1.41/containers/create?name=knot-test-rm-volumes", req, &created, 201); err != nil {
+		t.Fatalf("container create: %v", err)
+	}
+	var inspect struct {
+		Mounts []struct{ Type, Name, Destination string }
+	}
+	if _, err := c.httpClient.Get(ctx, "/v1.41/containers/"+created.Id+"/json", &inspect); err != nil {
+		t.Fatalf("container inspect: %v", err)
+	}
+	anon := ""
+	for _, m := range inspect.Mounts {
+		if m.Destination == "/anon" {
+			anon = m.Name
+		}
+	}
+	if anon == "" {
+		t.Fatalf("no anonymous volume: %+v", inspect.Mounts)
+	}
+	if err := c.containerRemove(ctx, created.Id); err != nil {
+		t.Fatalf("containerRemove: %v", err)
+	}
+	var v map[string]interface{}
+	if _, err := c.httpClient.Get(ctx, "/v1.41/volumes/"+named, &v); err != nil {
+		t.Errorf("named volume %s was removed: %v", named, err)
+	}
+	if code, err := c.httpClient.Get(ctx, "/v1.41/volumes/"+anon, &v); err == nil || code != 404 {
+		_ = c.volumeRemove(ctx, anon)
+		t.Errorf("anonymous volume %s was kept (HTTP %d)", anon, code)
+	}
+}

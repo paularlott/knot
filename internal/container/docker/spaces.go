@@ -299,7 +299,10 @@ func (c *DockerClient) containerStop(ctx context.Context, id string) error {
 func (c *DockerClient) containerRemove(ctx context.Context, id string) error {
 	// No ?force=true — matches original SDK behaviour (RemoveOptions{} defaults to force=false).
 	// Callers must ensure the container is stopped before calling this.
-	code, err := c.httpClient.Delete(ctx, fmt.Sprintf("/v1.41/containers/%s", id), nil, nil, http.StatusNoContent)
+	// v=true removes the container's anonymous volumes (an image's VOLUME
+	// paths): the next container gets fresh ones, so without it each stop
+	// left one behind. Named volumes are kept.
+	code, err := c.httpClient.Delete(ctx, fmt.Sprintf("/v1.41/containers/%s?v=true", id), nil, nil, http.StatusNoContent)
 	if err != nil {
 		if code == http.StatusNotFound {
 			return nil
