@@ -1,12 +1,22 @@
 package util
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/paularlott/knot/internal/log"
 )
+
+// sshPrivateKeyRecord is the file, in ~/.ssh, where the agent records which
+// private key file it installed and the SHA-256 of what it wrote. The agent
+// only ever replaces or removes a key file that still matches this record, so
+// a key the user made, or a knot key the user has since changed, is left alone.
+const sshPrivateKeyRecord = ".knot-private-key"
 
 func sshPrivateKeyFilename(privateKey string) string {
 	if strings.Contains(privateKey, "BEGIN OPENSSH PRIVATE KEY") {
@@ -21,26 +31,81 @@ func sshPrivateKeyFilename(privateKey string) string {
 	return "id_ed25519"
 }
 
+func sshPrivateKeyHash(content []byte) string {
+	sum := sha256.Sum256(content)
+	return hex.EncodeToString(sum[:])
+}
+
+// readSSHPrivateKeyRecord returns the key file name and hash knot recorded, or
+// empty strings when there is no usable record.
+func readSSHPrivateKeyRecord(sshDir string) (string, string) {
+	data, err := os.ReadFile(filepath.Join(sshDir, sshPrivateKeyRecord))
+	if err != nil {
+		return "", ""
+	}
+	fields := strings.Fields(string(data))
+	if len(fields) != 2 {
+		return "", ""
+	}
+	switch fields[0] {
+	case "id_ed25519", "id_rsa", "id_ecdsa":
+		return fields[0], fields[1]
+	}
+	return "", ""
+}
+
+// knotInstalledSSHPrivateKey reports whether sshDir/name is the file knot
+// recorded installing and still holds exactly what knot wrote.
+func knotInstalledSSHPrivateKey(sshDir, recName, recHash, name string) bool {
+	if recName == "" || recName != name {
+		return false
+	}
+	content, err := os.ReadFile(filepath.Join(sshDir, name))
+	if err != nil {
+		return false
+	}
+	return sshPrivateKeyHash(content) == recHash
+}
+
+// removeKnotSSHPrivateKey removes the key file knot installed, if it is still
+// unchanged, and the record. Any other key file is left in place.
+func removeKnotSSHPrivateKey(sshDir, recName, recHash string) {
+	if recName == "" {
+		return
+	}
+	if knotInstalledSSHPrivateKey(sshDir, recName, recHash, recName) {
+		log.Debug("Removing SSH private key installed by knot", "path", filepath.Join(sshDir, recName))
+		os.Remove(filepath.Join(sshDir, recName))
+	} else if _, err := os.Stat(filepath.Join(sshDir, recName)); err == nil {
+		log.Info("Leaving SSH private key in place: it was changed after knot installed it", "path", filepath.Join(sshDir, recName))
+	}
+	os.Remove(filepath.Join(sshDir, sshPrivateKeyRecord))
+}
+
+// UpdateSSHPrivateKey installs the space owner's SSH private key in ~/.ssh, or,
+// when privateKey is empty, removes the one knot installed earlier. Only a key
+// file knot wrote, and that is unchanged since, is ever replaced or removed;
+// a key file the user made is never touched.
 func UpdateSSHPrivateKey(privateKey string) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
+	return updateSSHPrivateKeyIn(filepath.Join(home, ".ssh"), privateKey)
+}
 
-	sshDir := filepath.Join(home, ".ssh")
+func updateSSHPrivateKeyIn(sshDir, privateKey string) error {
 	privateKey = strings.TrimSpace(privateKey)
+	recName, recHash := readSSHPrivateKeyRecord(sshDir)
 
 	if privateKey == "" {
-		log.Debug("Removing SSH private key")
-		for _, name := range []string{"id_ed25519", "id_rsa", "id_ecdsa"} {
-			keyPath := filepath.Join(sshDir, name)
-			os.Remove(keyPath)
-		}
+		removeKnotSSHPrivateKey(sshDir, recName, recHash)
 		return nil
 	}
 
 	filename := sshPrivateKeyFilename(privateKey)
 	keyPath := filepath.Join(sshDir, filename)
+	content := []byte(privateKey + "\n")
 
 	log.Debug("Updating SSH private key", "path", keyPath)
 	if err := os.MkdirAll(sshDir, 0700); err != nil {
@@ -50,16 +115,35 @@ func UpdateSSHPrivateKey(privateKey string) error {
 		return err
 	}
 
-	if err := os.WriteFile(keyPath, []byte(privateKey+"\n"), 0600); err != nil {
+	// A file at the target name that knot didn't install, or that was changed
+	// since, belongs to the user: keep it and don't install the owner's key.
+	existing, err := os.ReadFile(keyPath)
+	if err == nil && !bytes.Equal(existing, content) && !knotInstalledSSHPrivateKey(sshDir, recName, recHash, filename) {
+		log.Warn("Not installing the owner's SSH private key: a key the user made is already at its path", "path", keyPath)
+		// A key knot installed under another name is no longer current.
+		if recName != filename {
+			removeKnotSSHPrivateKey(sshDir, recName, recHash)
+		}
+		return nil
+	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
 
-	for _, name := range []string{"id_ed25519", "id_rsa", "id_ecdsa"} {
-		if name == filename {
-			continue
-		}
-		oldPath := filepath.Join(sshDir, name)
-		os.Remove(oldPath)
+	oldIsKnots := recName != "" && recName != filename && knotInstalledSSHPrivateKey(sshDir, recName, recHash, recName)
+
+	// Record before writing, so a key knot wrote is always one it can find.
+	if err := os.WriteFile(filepath.Join(sshDir, sshPrivateKeyRecord), []byte(filename+" "+sshPrivateKeyHash(content)+"\n"), 0600); err != nil {
+		return err
+	}
+	if err := os.WriteFile(keyPath, content, 0600); err != nil {
+		return err
+	}
+	if err := os.Chmod(keyPath, 0600); err != nil {
+		return err
+	}
+
+	if oldIsKnots {
+		os.Remove(filepath.Join(sshDir, recName))
 	}
 
 	return nil
