@@ -179,12 +179,22 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 	// the VM's console (virsh domdisplay / virt-viewer) is usable for
 	// debugging even before the agent connects. SSH stays key-only — the
 	// agent pushes the owner's keys once connected.
+	//
+	// The account's primary group is named explicitly. Without it useradd
+	// makes a group named after the user and fails when the image already
+	// has one (Ubuntu's cloud images ship an "admin" group, so an owner
+	// named admin got no account and no agent). With primary_group set
+	// and a supplementary group listed, cloud-init creates the group when
+	// it is missing and useradd joins it when it exists. An account the
+	// image already has (cloud-init then skips useradd) is normalised in
+	// runcmd below (userNormaliseCmd).
 	osUserEntry := map[string]interface{}{
-		"name":        osUser,
-		"sudo":        "ALL=(ALL) NOPASSWD:ALL",
-		"groups":      []string{"sudo"},
-		"shell":       "/bin/bash",
-		"lock_passwd": true,
+		"name":          osUser,
+		"primary_group": osUser,
+		"sudo":          "ALL=(ALL) NOPASSWD:ALL",
+		"groups":        []string{"sudo"},
+		"shell":         "/bin/bash",
+		"lock_passwd":   true,
 	}
 	if user.ServicePassword != "" {
 		if hash, err := bcrypt.GenerateFromPassword([]byte(user.ServicePassword), bcrypt.DefaultCost); err == nil {
@@ -229,7 +239,8 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 		PackageUpgrade: false,
 		RunCmd: []string{
 			"systemctl daemon-reload",
-			"install -d -o " + osUser + " -g " + osUser + " -m 0750 /home/" + osUser,
+			userNormaliseCmd(osUser),
+			"install -d -o " + osUser + " -g \"$(id -gn " + osUser + ")\" -m 0750 /home/" + osUser,
 			"systemctl disable --now apt-daily.timer apt-daily-upgrade.timer || true",
 			"systemctl enable --now knot-agent.service",
 		},
@@ -332,11 +343,20 @@ export KNOT_SERVER
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 
+# Like the agent itself (and the container images' entrypoint), skip TLS
+# verification unless KNOT_TLS_SKIP_VERIFY says otherwise: a server on its
+# default self-signed certificate must still hand out its agent.
+CURL_INSECURE=-k
+WGET_INSECURE=--no-check-certificate
+case "${KNOT_TLS_SKIP_VERIFY:-true}" in
+  false|0|no|off) CURL_INSECURE= ; WGET_INSECURE= ;;
+esac
+
 URL="$KNOT_SERVER/agents/knot_agent_linux_${AGENT_ARCH}.zip"
 if command -v curl >/dev/null 2>&1; then
-  curl -fsSL "$URL" -o "$TMP/agent.zip"
+  curl -fsSL $CURL_INSECURE "$URL" -o "$TMP/agent.zip"
 elif command -v wget >/dev/null 2>&1; then
-  wget -q -O "$TMP/agent.zip" "$URL"
+  wget -q $WGET_INSECURE -O "$TMP/agent.zip" "$URL"
 else
   echo "knot-agent: no curl or wget available to fetch the agent" >&2
   exit 1
@@ -474,4 +494,16 @@ func quoteEnvEntry(entry string) string {
 	}, value)
 	value = strings.ReplaceAll(value, "'", `'\''`)
 	return key + "='" + value + "'"
+}
+
+// userNormaliseCmd makes an account the image already had (cloud-init
+// skips creating a user that exists, e.g. a system account with the
+// owner's name) look like one knot created: home /home/<user> and a login
+// shell, so the agent, terminals and SSH behave the same. root is left
+// alone. It does nothing for an account cloud-init just created.
+func userNormaliseCmd(osUser string) string {
+	return "if [ \"$(id -u " + osUser + ")\" != 0 ]; then " +
+		"[ \"$(getent passwd " + osUser + " | cut -d: -f6)\" = /home/" + osUser + " ] || usermod -d /home/" + osUser + " " + osUser + " || true; " +
+		"case \"$(getent passwd " + osUser + " | cut -d: -f7)\" in */nologin|*/false|'') usermod -s /bin/bash " + osUser + " || true;; esac; " +
+		"fi"
 }

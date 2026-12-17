@@ -235,7 +235,7 @@ func TestBuildCloudInitNATNilPlan(t *testing.T) {
 	if !strings.Contains(data.UserData, "/run/knot-agent-fetched") {
 		t.Fatalf("installer must gate re-fetching to once per boot: %q", data.UserData)
 	}
-	if !strings.Contains(data.UserData, "install -d -o paul -g paul -m 0750 /home/paul") {
+	if !strings.Contains(data.UserData, `install -d -o paul -g "$(id -gn paul)" -m 0750 /home/paul`) {
 		t.Fatalf("runcmd must normalize the owner's home before the unit starts: %q", data.UserData)
 	}
 	if !strings.Contains(data.MetaData, "instance-id: knot-test-space-") {
