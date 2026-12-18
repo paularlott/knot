@@ -27,6 +27,10 @@ const (
 	// AgentDNSListener is the address the agent resolver listens on; the
 	// container's sole nameserver is pointed here.
 	AgentDNSListener = "127.0.0.1"
+	// PodmanHostAlias is the name podman gives containers for the host. A
+	// rootless podman space is handed it in place of the host's own IP,
+	// which leads back into the container (docker/podmanhost.go).
+	PodmanHostAlias = "host.containers.internal"
 )
 
 // AgentDNSInjection is the set of container-level additions applied to a space

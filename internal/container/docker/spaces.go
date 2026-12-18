@@ -441,6 +441,15 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 		}
 		spec.Environment = append(spec.Environment, agentDNS.Env...)
 		spec.DNS = append(spec.DNS, agentDNS.DNS...)
+
+		// Rootless podman can't reach the host at its own address; see
+		// podmanhost.go.
+		if c.Runtime == "podman" {
+			srvCfg := config.GetServerConfig()
+			hgCtx, hgCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			c.reachServerFromPodman(hgCtx, srvCfg.URL, srvCfg.AgentEndpoint, &spec)
+			hgCancel()
+		}
 	}
 
 	createReq := containerCreateRequest{

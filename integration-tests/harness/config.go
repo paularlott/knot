@@ -13,7 +13,7 @@ import (
 // Config holds the environment driven test configuration, loaded from the
 // environment (and the repo root .env via env.Load in TestMain).
 type Config struct {
-	// Runtime is the local container runtime: "docker" or "apple".
+	// Runtime is the local container runtime: "docker", "podman" or "apple".
 	Runtime string
 	// DockerCache is the registry cache prefix for image pulls, defaulting
 	// to the anaconda hub pull-through cache so first-run image fetches are
@@ -26,7 +26,9 @@ type Config struct {
 	Image string
 	// ContainerHost overrides the host address handed to spaces (agent
 	// endpoint / server URL). Empty means the server resolves its own IP
-	// via the ${{ host_ip }} token — its primary physical interface.
+	// via the ${{ host_ip }} token — its primary physical interface. Podman
+	// needs no override: knot points rootless podman spaces at the host
+	// gateway itself.
 	ContainerHost string
 	// Zone is the knot zone name for test servers.
 	Zone string

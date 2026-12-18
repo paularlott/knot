@@ -26,7 +26,7 @@ Copy `.env.example` to `.env`. The knobs:
 | `KNOT_TEST_RUNTIME` | `docker` (default), `podman` or `apple` containers |
 | `KNOT_TEST_IMAGE_NAMESPACE` / `KNOT_TEST_IMAGE` | base image for spaces |
 | `KNOT_TEST_DOCKER_CACHE` | registry-cache prefix (default `hub.anaconda.ovh/docker`; falls back to docker hub when the cache is unreachable; empty = docker hub direct) |
-| `KNOT_TEST_CONTAINER_HOST` | host address as seen from inside containers |
+| `KNOT_TEST_CONTAINER_HOST` | host address handed to spaces for the server URL and agent endpoint (default: the server's own IP, as in production) |
 | `KNOT_TEST_ZONE` | zone name for test servers |
 | `KNOT_TEST_POSTGRES` | DSN of a PostgreSQL server; when set, every server runs on its own fresh database there instead of BadgerDB |
 | `KNOT_TEST_MYSQL` | the same for MySQL or MariaDB, e.g. `mysql://root:secret@127.0.0.1:3306` |
@@ -48,9 +48,10 @@ Spaces run on rootless Podman (as on a Linux host without Docker) with:
 systemctl --user start podman.socket   # or: podman system service --time=0 unix:///run/user/$UID/podman/knot-it.sock &
 export KNOT_TEST_RUNTIME=podman
 export KNOT_PODMAN_HOST=unix:///run/user/$UID/podman/podman.sock
-export KNOT_TEST_CONTAINER_HOST=host.containers.internal   # the host's own address leads back into the container
-export KNOT_TEST_DOCKER_CACHE=docker.io                    # the Podman API pulls without the CLI's registry login
+export KNOT_TEST_DOCKER_CACHE=docker.io   # the Podman API pulls without the CLI's registry login
 ```
+
+Leave `KNOT_TEST_CONTAINER_HOST` unset so the run takes the default path: rootless Podman containers can't reach the host's own IP, and knot points its podman spaces at `host.containers.internal` or adds a `host-gateway` host entry itself (Podman 5.3 or later).
 
 Where Podman's default `pasta` networking can't be torn down ("rootless netns: kill network process: permission denied", seen on Ubuntu), stopping a space fails and it can't be deleted: run the API service with slirp4netns instead, for it alone, `CONTAINERS_CONF_OVERRIDE` naming a file holding `[network]` / `default_rootless_network_cmd = "slirp4netns"`.
 On Ubuntu 26.04 the cause is the `pasta` AppArmor profile refusing Podman's signal; the fix, as root: put `signal (receive) set=(term, kill) peer=podman,` in `/etc/apparmor.d/local/usr.bin.pasta`, add `include if exists <local/usr.bin.pasta>` inside the profile in `/etc/apparmor.d/usr.bin.pasta` if absent, and reload with `apparmor_parser -r /etc/apparmor.d/usr.bin.pasta`.
