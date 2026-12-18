@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/egress"
 	"gopkg.in/yaml.v3"
 )
 
@@ -132,6 +133,17 @@ func patchContainerYAML(original string, spec *apiclient.UnifiedSpec) (string, e
 		} else {
 			appendMappingEntry(mapping, "auth", authNode)
 		}
+	}
+
+	// Restrictions block: replaced wholesale when set, removed when cleared.
+	if block := restrictionsYAML(spec.Restrictions); block != nil {
+		if idx, ok := existing[egress.BlockName]; ok {
+			mapping.Content[idx+1] = block
+		} else {
+			appendMappingEntry(mapping, egress.BlockName, block)
+		}
+	} else if _, ok := existing[egress.BlockName]; ok {
+		removed[egress.BlockName] = true
 	}
 
 	// Remove marked entries (deferred to avoid index shifts during patching).

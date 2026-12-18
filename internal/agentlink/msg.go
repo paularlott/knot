@@ -37,7 +37,7 @@ const (
 	CommandJobsList
 	CommandJobsRun
 	CommandResolveUserSecret
-	CommandLocked // the reply to a request refused because the space's command line is restricted
+	CommandLocked // the reply to a request refused because the space is locked or restricted; may carry the reason
 	// Sync projects the agent runs (knot file sync-project); answered by a
 	// handler the agent registers. After CommandLocked, so its value holds.
 	CommandSyncProjectStart
@@ -214,7 +214,7 @@ func SendWithResponseMsgTimeout(commandType CommandType, payload interface{}, re
 			return err
 		}
 		if msgRec.Command == CommandLocked {
-			return ErrSpaceLocked
+			return lockedError(msgRec)
 		}
 
 		err = msgRec.Unmarshal(response)
@@ -224,8 +224,18 @@ func SendWithResponseMsgTimeout(commandType CommandType, payload interface{}, re
 	} else if msgRec, err := receiveMsgTimeout(conn, 30*time.Second); err == nil && msgRec.Command == CommandLocked {
 		// No reply is expected, but wait for the agent to finish, so a
 		// request it refused is reported rather than taken as done.
-		return ErrSpaceLocked
+		return lockedError(msgRec)
 	}
 
 	return nil
+}
+
+// lockedError is the error for a CommandLocked reply: the reason it
+// carries (a restricted space's refusal), or ErrSpaceLocked.
+func lockedError(msgRec *CommandMsg) error {
+	var reason string
+	if len(msgRec.Payload) > 0 && msgRec.Unmarshal(&reason) == nil && reason != "" {
+		return errors.New(reason)
+	}
+	return ErrSpaceLocked
 }

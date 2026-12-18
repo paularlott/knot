@@ -123,7 +123,7 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 - `with_run_command` - Run command enabled
 - `with_vnc` - VNC (web desktop) enabled
 - `allow_node_migration` - Whether stopped spaces created from this local-container template can be reassigned to another node. Combined with `health_check_auto_restart`, automatic failed-node recovery is available in Knot Pro {{< pro-badge >}}
-- `kvm_network_mode` - KVM templates only: `bridged` (static IPs from the template's range) or `nat` (libvirt NAT, DHCP) — see the [VM specification](https://getknot.dev/docs/templates/kvm-templates/vm-spec/)
+- `kvm_network_mode` - KVM templates only: `bridged` (static IPs from the template's range), `nat` (libvirt NAT, DHCP) or `none` (a [restricted](https://getknot.dev/docs/templates/restricted-spaces/) template: the VM has no network device) — see the [VM specification](https://getknot.dev/docs/templates/kvm-templates/vm-spec/)
 - `kvm_network_cidr`, `kvm_ip_range_start`, `kvm_ip_range_end`, `kvm_gateway`, `kvm_bridge` - KVM bridged network configuration derived from the template's `network:` block. The IP range is empty when the template uses the network's whole usable address space (the default when no range is set)
 - `runtime_available` - Whether any node in the zone currently offers the runtime this template needs (always true for manual and Nomad templates)
 - `schedule_enabled` - Schedule enabled
@@ -218,6 +218,7 @@ For `health_check_type="agent"`, no `health_check_config` value is required.
 | `network` | string | Network mode. |
 | `privileged` | bool | Run privileged. |
 | `auth` | {username, password} | Optional registry pull credentials. |
+| `restrictions` | {network: {allow: list\[string\]}, ssh_key: bool, user_secrets: bool, events: bool, update_custom_fields: list\[string\]} | Makes the template's spaces [restricted](https://getknot.dev/docs/templates/restricted-spaces/), for the `docker`, `podman`, `apple`, `container` and `kvm` platforms: no network device, and almost none of the knot API from inside. `allow` lists the `host:port` (or `*.domain:port`) destinations the space may reach through knot's egress proxy; with none, only the knot server. `ssh_key` gives the space its owner's SSH private key, `user_secrets` lets it read its owner's personal secrets (Knot Pro), `events` lets it raise custom events (which can run the owner's event scripts on the server), and `update_custom_fields` lists the custom fields it may update itself. Every key is optional and off by default, so `{}` is a restricted space with everything off. For KVM, the spec's own `network` block is dropped. Omit, or pass `None`, for an ordinary space. |
 | `templates` | list\[NomadTemplate\] | Nomad `template {}` blocks (Nomad only). |
 
 When `original_job` / `original_volumes` are provided, the server patches the unified spec into them field-by-field, preserving any hand-written content outside the wizard's surface (just like the UI wizard's "Apply"). Pass empty strings (the default) to build from scratch.
@@ -231,7 +232,7 @@ When `original_job` / `original_volumes` are provided, the server patches the un
 `parse_spec(platform, job, volumes='')` is the reverse of `build_spec()`: it converts a template's native job and volume text into the unified spec, as the spec wizard does when it opens. Needs the **Manage Templates** permission. It returns:
 - `wizardable` - Whether the text could be converted
 - `reason` - Why not, when `wizardable` is `False`
-- `spec` - The unified spec dict, or `None`
+- `spec` - The unified spec dict, or `None`. A template with a `restrictions:` block has `restrictions` as `{network: {allow}, ssh_key, user_secrets, events, update_custom_fields}`, with every key present; `restrictions` is absent for a template without the block
 - `fully_representable` - Whether the unified spec holds everything in the native text; when `False`, pass the original text to `build_spec()` so what the spec cannot represent is kept
 - `advanced_reason` - What the unified spec cannot represent
 

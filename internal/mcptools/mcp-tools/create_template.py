@@ -13,6 +13,8 @@ environment_args = tool.get_string_list("environment", [])
 port_args = tool.get_string_list("ports", [])
 groups = tool.get_string_list("groups", [])
 zones = tool.get_string_list("zones", [])
+allow = tool.get_string_list("allow", [])
+update_custom_fields = tool.get_string_list("update_custom_fields", [])
 
 with_terminal = tool.get_bool("with_terminal", False)
 with_ssh = tool.get_bool("with_ssh", False)
@@ -22,6 +24,11 @@ with_run_command = tool.get_bool("with_run_command", False)
 active = tool.get_bool("active", True)
 compute_units = tool.get_int("compute_units", 0)
 storage_units = tool.get_int("storage_units", 0)
+
+restricted = tool.get_bool("restricted", False) or len(allow) > 0
+ssh_key = tool.get_bool("ssh_key", False)
+user_secrets = tool.get_bool("user_secrets", False)
+events = tool.get_bool("events", False)
 
 if not name:
     tool.return_error("name is required")
@@ -77,6 +84,25 @@ for port in port_args:
 
     ports.append({"name": port_name, "port": port_number, "protocol": protocol})
 
+# The restrictions block: everything off unless given.
+restrictions = None
+if restricted:
+    if platform not in ("docker", "podman", "container", "apple"):
+        tool.return_error("restricted needs the docker, podman, container or apple platform (got: %s)" % platform)
+    if ports:
+        tool.return_error("a restricted template cannot expose ports")
+    restrictions = {}
+    if allow:
+        restrictions["network"] = {"allow": list(allow)}
+    if ssh_key:
+        restrictions["ssh_key"] = True
+    if user_secrets:
+        restrictions["user_secrets"] = True
+    if events:
+        restrictions["events"] = True
+    if update_custom_fields:
+        restrictions["update_custom_fields"] = list(update_custom_fields)
+
 job = ""
 volumes = ""
 if platform != "manual":
@@ -95,6 +121,8 @@ if platform != "manual":
     if cpus:
         spec["cpus"] = cpus
         spec["cpu_type"] = "cores"
+    if restrictions is not None:
+        spec["restrictions"] = restrictions
 
     try:
         built = knot.template.build_spec(platform, spec)
@@ -132,5 +160,7 @@ if image:
     result["image"] = image
 if ports:
     result["ports"] = ports
+if restrictions is not None:
+    result["restrictions"] = restrictions
 
 tool.return_object(result)

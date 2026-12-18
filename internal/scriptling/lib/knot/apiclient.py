@@ -26,16 +26,36 @@
 _client = None
 
 
+def _agent_port():
+    """The port of the space agent's local API, or "" outside a space.
+
+    The agent exports KNOT_API_PORT to everything it runs and starts. A
+    process it did not start (docker exec, cron) finds the agent by its
+    command socket and uses the default port. (The same rule as
+    knot.event.emit.)
+    """
+    try:
+        import os
+    except Exception:
+        return ""
+    port = os.environ.get("KNOT_API_PORT", "")
+    if port:
+        return port
+    home = os.environ.get("HOME", "")
+    if home and os.path.exists(home + "/.knot/agent.sock"):
+        return "12201"
+    return ""
+
+
 def _load_from_agent():
     """Configure from the in-space agent when running inside a knot space.
 
-    The agent listens on 127.0.0.1:KNOT_API_PORT inside the space and hands
-    out the server URL plus a token that acts as the space owner — the HTTP
-    equivalent of the agentlink socket connect the knot CLI uses. Returns
-    True if successful.
+    The agent listens on 127.0.0.1 (see _agent_port) inside the space and
+    hands out the server URL plus a token that acts as the space owner — the
+    HTTP equivalent of the agentlink socket connect the knot CLI uses.
+    Returns True if successful.
     """
-    import os
-    port = os.environ.get("KNOT_API_PORT", "")
+    port = _agent_port()
     if not port:
         return False
     try:

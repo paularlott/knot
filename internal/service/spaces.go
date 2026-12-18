@@ -23,6 +23,23 @@ type SpaceListOptions struct {
 
 var spaceService *SpaceService
 
+// PruneTemporaryForwards drops the space's temporary forwards, the grants of
+// forwards from a restricted space that end with its agent, and saves and
+// gossips the space when it held any.
+func PruneTemporaryForwards(space *model.Space) error {
+	if !space.DropTemporaryForwards() {
+		return nil
+	}
+	space.UpdatedAt = hlc.Now()
+	if err := database.GetInstance().SaveSpace(space, []string{"PortForwards", "UpdatedAt"}); err != nil {
+		return err
+	}
+	if transport := GetTransport(); transport != nil {
+		transport.GossipSpace(space)
+	}
+	return nil
+}
+
 func GetSpaceService() *SpaceService {
 	if spaceService == nil {
 		spaceService = &SpaceService{}

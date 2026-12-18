@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/egress"
 	"gopkg.in/yaml.v3"
 )
 
@@ -25,6 +26,10 @@ type kvmJobSpec struct {
 	Network     *networkBlock `yaml:"network,omitempty"`
 	Devices     []string      `yaml:"devices,omitempty"`
 	Environment []string      `yaml:"environment,omitempty"`
+	// The restrictions block is read with restrictionsFromJob; it is only
+	// set here for emitting. A restricted VM has no NIC, so it carries no
+	// network block.
+	Restrictions *yaml.Node `yaml:"restrictions,omitempty"`
 }
 
 // networkBlock is the job spec's `network:` mapping — mirrors the spec's
@@ -99,6 +104,10 @@ func ParseKvmYAML(job, volumes string) (spec *apiclient.UnifiedSpec, wizardable 
 		HostDevices: js.Devices,
 		KvmNetwork:  &apiclient.SpecKvmNetwork{},
 	}
+	var restrictionsReason string
+	if spec.Restrictions, restrictionsReason = restrictionsFromJob(job); restrictionsReason != "" {
+		return nil, false, restrictionsReason
+	}
 	if js.Network != nil {
 		spec.KvmNetwork = &apiclient.SpecKvmNetwork{
 			Mode:         js.Network.Mode,
@@ -131,6 +140,11 @@ func BuildKvmYAML(spec *apiclient.UnifiedSpec, originalJob, originalVolumes stri
 		Network:     networkFromSpec(spec.KvmNetwork),
 		Devices:     spec.HostDevices,
 		Environment: keyValueStrings(spec.Environment),
+	}
+	js.Restrictions = restrictionsYAML(spec.Restrictions)
+	if spec.Restrictions != nil {
+		// No NIC: the network block is dropped.
+		js.Network = nil
 	}
 
 	if strings.TrimSpace(originalJob) != "" {
@@ -229,6 +243,23 @@ func patchKvmMapping(mapping *yaml.Node, js *kvmJobSpec) {
 			&yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "environment"},
 			kvmEnvSequence(js.Environment),
 		)
+	}
+
+	// The restrictions block is replaced wholesale when set, removed when
+	// cleared; a restricted VM has no network block.
+	if js.Restrictions != nil {
+		if idx := kvmMappingKeyIndex(mapping, egress.BlockName); idx >= 0 {
+			mapping.Content[idx+1] = js.Restrictions
+		} else {
+			mapping.Content = append(mapping.Content, scalarStr(egress.BlockName), js.Restrictions)
+		}
+		if js.Network == nil {
+			if idx := kvmMappingKeyIndex(mapping, "network"); idx >= 0 {
+				mapping.Content = append(mapping.Content[:idx], mapping.Content[idx+2:]...)
+			}
+		}
+	} else if idx := kvmMappingKeyIndex(mapping, egress.BlockName); idx >= 0 {
+		mapping.Content = append(mapping.Content[:idx], mapping.Content[idx+2:]...)
 	}
 
 	// The network block is replaced wholesale when the wizard carries one —

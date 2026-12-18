@@ -9,11 +9,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 
+	"github.com/paularlott/knot/internal/agentapi/relay"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 	"golang.org/x/crypto/bcrypt"
 	"gopkg.in/yaml.v3"
 )
@@ -23,7 +26,14 @@ type cloudInitData struct {
 	UserData      string
 	NetworkConfig string
 	MetaData      string
+	// AgentArchive, when set, is put on the seed as agentArchiveName: a
+	// restricted VM cannot download its agent.
+	AgentArchive []byte
 }
+
+// agentArchiveName is the agent archive's file name on a restricted VM's
+// seed ISO.
+const agentArchiveName = "knot-agent.zip"
 
 // networkPlan is the resolved static network configuration handed to the VM.
 type networkPlan struct {
@@ -151,7 +161,15 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 	}
 	env = append(env, container.AgentRegistrationEnv(cfg, space.Id)...)
 	env = append(env, container.BuildPortEnvVars(template)...)
-	env = append(env, spec.Environment...)
+	if spec.netRestricted {
+		// The agent dials the relay on the host over vsock, and software
+		// in the VM uses the agent's egress proxy; the spec cannot
+		// override either.
+		env = append(env, container.RemoveEnv(spec.Environment, container.NetRestrictionEnvNames...)...)
+		env = append(env, container.NetRestrictionEnv(relay.VsockDialSpec(cfg.RestrictedVsockPort), netrestrictenv.EgressProxyPort())...)
+	} else {
+		env = append(env, spec.Environment...)
+	}
 	if user.ServicePassword != "" {
 		env = append(env, "KNOT_SERVICE_PASSWORD="+user.ServicePassword)
 	}
@@ -203,6 +221,11 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 		}
 	}
 
+	installScript, unit := agentInstallScript, agentUnit
+	if spec.netRestricted {
+		installScript, unit = agentInstallScriptNetworkRestricted, agentUnitNetworkRestricted
+	}
+
 	ud := userData{
 		Hostname:  hostname,
 		Timezone:  timezone,
@@ -220,7 +243,7 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 				"path":        "/usr/local/sbin/knot-agent-install.sh",
 				"owner":       "root:root",
 				"permissions": "0755",
-				"content":     agentInstallScript,
+				"content":     installScript,
 			},
 			{
 				"path":        "/usr/local/sbin/knot-agent-run.sh",
@@ -232,7 +255,7 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 				"path":        "/etc/systemd/system/knot-agent.service",
 				"owner":       "root:root",
 				"permissions": "0644",
-				"content":     agentUnit,
+				"content":     unit,
 			},
 		},
 		PackageUpdate:  false,
@@ -245,6 +268,62 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 			"systemctl enable --now knot-agent.service",
 		},
 	}
+	if spec.netRestricted {
+		// No NIC: the space's only nameserver is the agent's resolver on
+		// 127.0.0.1, which answers local names and refuses the rest at
+		// once; proxy-aware software hands names to the egress proxy. The
+		// marker lets knot's own tools find the proxy in shells whose
+		// environment was reset; sessions get the proxy variables.
+		proxyEnv := container.RemoveEnv(container.NetRestrictionEnv(relay.VsockDialSpec(cfg.RestrictedVsockPort), netrestrictenv.EgressProxyPort()),
+			netrestrictenv.DialEnvVar, netrestrictenv.EgressProxyPortEnvVar)
+		var profile, environment strings.Builder
+		profile.WriteString("# written by knot: this restricted VM reaches the network only through the agent's egress proxy\n")
+		for _, entry := range proxyEnv {
+			profile.WriteString("export " + quoteEnvEntry(entry) + "\n")
+			// pam_env reads /etc/environment for every session, including
+			// commands run over SSH without a login shell, such as the
+			// script VS Code Remote-SSH uses to install its server.
+			environment.WriteString(strings.Map(func(r rune) rune {
+				if r == '\n' || r == '\r' {
+					return -1
+				}
+				return r
+			}, entry) + "\n")
+		}
+		ud.WriteFiles = append(ud.WriteFiles,
+			map[string]interface{}{
+				"path":        netrestrictenv.MarkerFile,
+				"owner":       "root:root",
+				"permissions": "0644",
+				"content":     "# this virtual machine is a restricted knot space: no network device, egress through the agent's proxy\n",
+			},
+			map[string]interface{}{
+				"path":        "/etc/knot/resolv.conf",
+				"owner":       "root:root",
+				"permissions": "0644",
+				"content":     container.NetRestrictionResolvConfContent,
+			},
+			map[string]interface{}{
+				"path":        "/etc/profile.d/knot-restricted.sh",
+				"owner":       "root:root",
+				"permissions": "0644",
+				"content":     profile.String(),
+			},
+			map[string]interface{}{
+				"path":    "/etc/environment",
+				"append":  true,
+				"content": environment.String(),
+			},
+		)
+		// runcmd runs once per instance, before the agent is enabled; the
+		// resolv.conf replaces systemd-resolved's stub, which has no
+		// upstream to ask.
+		ud.RunCmd = append([]string{
+			"rm -f /etc/resolv.conf && cp /etc/knot/resolv.conf /etc/resolv.conf",
+		}, ud.RunCmd...)
+
+	}
+
 	// The guest agent lets operators see a bridged VM's address via
 	// 'virsh domifaddr --source agent' — with purely static cloud-init
 	// networking the DHCP lease table is always empty. NAT mode is served
@@ -318,6 +397,17 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 	}
 }
 
+// withAgentArchive adds the agent archive for the node's architecture to
+// a restricted VM's seed. KVM guests run the host's architecture.
+func withAgentArchive(data *cloudInitData) (*cloudInitData, error) {
+	archive, err := container.AgentArchive(goruntime.GOARCH)
+	if err != nil {
+		return nil, err
+	}
+	data.AgentArchive = archive
+	return data, nil
+}
+
 // agentInstallScript fetches the agent binary from the knot server. It is
 // idempotent and tolerates cloud images without unzip (python3 is present
 // wherever cloud-init is).
@@ -370,6 +460,71 @@ fi
 
 install -m 0755 "$TMP/out/knot-agent" /usr/local/bin/knot
 touch /run/knot-agent-fetched
+`
+
+// agentInstallScriptNetworkRestricted installs the agent in a restricted VM, which
+// has no network to fetch it over: knot puts the archive on the cloud-init
+// seed ISO, and this copies it from there on every boot (so a restarted
+// space runs the agent of the server that started it). It also lets the
+// agent, which runs as the space owner, bind its resolver on 127.0.0.1:53.
+const agentInstallScriptNetworkRestricted = `#!/bin/sh
+set -e
+
+if [ -x /usr/local/bin/knot ] && [ -f /run/knot-agent-fetched ]; then
+  exit 0
+fi
+
+TMP=$(mktemp -d)
+cleanup() {
+  umount "$TMP/seed" 2>/dev/null || true
+  rm -rf "$TMP"
+}
+trap cleanup EXIT
+
+# The NoCloud seed is the ISO labelled cidata.
+DEV=$(blkid -L cidata 2>/dev/null || true)
+[ -n "$DEV" ] || DEV=/dev/disk/by-label/cidata
+mkdir -p "$TMP/seed"
+mount -o ro "$DEV" "$TMP/seed"
+if [ ! -f "$TMP/seed/` + agentArchiveName + `" ]; then
+  echo "knot-agent: no agent archive on the cloud-init seed ($DEV)" >&2
+  exit 1
+fi
+cp "$TMP/seed/` + agentArchiveName + `" "$TMP/agent.zip"
+umount "$TMP/seed"
+
+if command -v unzip >/dev/null 2>&1; then
+  unzip -o "$TMP/agent.zip" -d "$TMP/out"
+else
+  python3 -c "import zipfile; zipfile.ZipFile('$TMP/agent.zip').extractall('$TMP/out')"
+fi
+
+install -m 0755 "$TMP/out/knot-agent" /usr/local/bin/knot
+
+# The agent's resolver listens on 127.0.0.1:53 as the space owner.
+if command -v setcap >/dev/null 2>&1; then
+  setcap cap_net_bind_service=+ep /usr/local/bin/knot
+else
+  sysctl -q -w net.ipv4.ip_unprivileged_port_start=53
+fi
+touch /run/knot-agent-fetched
+`
+
+// agentUnitNetworkRestricted runs the agent of a restricted VM. There is no network
+// to wait for: the agent reaches the server over vsock.
+const agentUnitNetworkRestricted = `[Unit]
+Description=Knot space agent (restricted)
+After=local-fs.target
+
+[Service]
+Type=simple
+ExecStartPre=/bin/sh /usr/local/sbin/knot-agent-install.sh
+ExecStart=/bin/sh /usr/local/sbin/knot-agent-run.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
 `
 
 // agentUnit runs the space agent. The unit itself runs as root — no User=,
@@ -430,6 +585,16 @@ func (c *KVMClient) writeCloudInitSeed(ctx context.Context, dir string, data *cl
 	files := map[string]string{
 		"user-data": data.UserData,
 		"meta-data": data.MetaData,
+	}
+	// The agent archive rides on a restricted VM's seed; a seed rebuilt for
+	// a VM that is no longer restricted drops it.
+	archivePath := filepath.Join(dir, agentArchiveName)
+	if len(data.AgentArchive) > 0 {
+		if err := os.WriteFile(archivePath, data.AgentArchive, 0600); err != nil {
+			return "", err
+		}
+	} else if err := os.Remove(archivePath); err != nil && !os.IsNotExist(err) {
+		return "", err
 	}
 	// Absent in NAT mode: without a network-config file the guest falls
 	// back to DHCP on the libvirt network.

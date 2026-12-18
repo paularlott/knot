@@ -3,10 +3,11 @@ package agent_server
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/paularlott/knot/internal/util/audit"
 	"net"
 	"strings"
 	"time"
+
+	"github.com/paularlott/knot/internal/util/audit"
 
 	"github.com/paularlott/knot/build"
 	agentlogger "github.com/paularlott/knot/internal/agentapi/logger"
@@ -14,6 +15,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spaceusage"
@@ -22,6 +24,7 @@ import (
 	"github.com/paularlott/knot/internal/tunnel_server"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/crypt"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 
 	"github.com/hashicorp/yamux"
 	"github.com/paularlott/gossip/hlc"
@@ -33,13 +36,22 @@ const (
 	AGENT_SESSION_LOG_HISTORY = 1000 // Number of lines of log history to keep
 )
 
-func handleAgentConnection(conn net.Conn) {
+// handleAgentConnection serves one agent connection; relayed is set when it
+// came through the relay, i.e. from a restricted space.
+func handleAgentConnection(conn net.Conn, relayed bool) {
 	logger := log.WithGroup("agent")
 	defer conn.Close()
 
-	// New connection therefore we just wait for the registration message
+	// New connection therefore we just wait for the registration message.
+	// Nothing about the peer is known yet, so the message is held to the
+	// pre-authentication size limit.
 	var registerMsg msg.Register
-	if err := msg.ReadMessage(conn, &registerMsg); err != nil {
+	if err := msg.ReadMessageLimit(conn, &registerMsg, 5*time.Second, msg.MaxPreAuthMessageSize); err != nil {
+		if agentRejectedCertificate(err) {
+			logger.Warn("an agent rejected this server's agent TLS certificate: the space was started by a server with a different encryption key; every server in a zone must use the same encryption key (server.encrypt / --encrypt)",
+				"remote", conn.RemoteAddr().String())
+			return
+		}
 		logger.WithError(err).Error("Error reading register message:")
 		return
 	}
@@ -126,11 +138,14 @@ func handleAgentConnection(conn net.Conn) {
 		return
 	}
 
+	dropRestrictedOffers(&registerMsg, space, relayed)
+
 	// Create a new session and start listening
 	session = NewSession(registerMsg.SpaceId, registerMsg.Version)
 	session.UserId = space.UserId
 	session.Username = user.Username
 	session.SpaceName = space.Name
+	session.ViaRelay = relayed
 	clearAgentLossFailures(registerMsg.SpaceId)
 	sessionMutex.Lock()
 	sessions[registerMsg.SpaceId] = session
@@ -158,7 +173,11 @@ func handleAgentConnection(conn net.Conn) {
 	if user.SSHPublicKey != "" {
 		response.SSHKeys = append(response.SSHKeys, util.SplitSSHPublicKeys(user.SSHPublicKey)...)
 	}
-	response.SSHPrivateKey = util.DecryptSSHPrivateKey(config.GetServerConfig().EncryptionKey, user.SSHPrivateKey)
+	// A restricted space gets the owner's private key only with restrictions
+	// ssh_key: true; the public keys always go.
+	if service.GivesSSHKey(space, template, relayed) {
+		response.SSHPrivateKey = util.DecryptSSHPrivateKey(config.GetServerConfig().EncryptionKey, user.SSHPrivateKey)
+	}
 	if user.GitHubUsername != "" {
 		response.GitHubUsernames = append(response.GitHubUsernames, user.GitHubUsername)
 	}
@@ -200,9 +219,23 @@ func handleAgentConnection(conn net.Conn) {
 	response.HealthCheckInterval = template.HealthCheckInterval
 	response.HealthCheckMaxFailures = template.HealthCheckMaxFailures
 	response.HealthCheckAutoRestart = template.HealthCheckAutoRestart
+	// A temporary forward ends with the agent that ran it: an agent
+	// registering for the first time since it started runs none of the
+	// space's earlier forwards, so their grants go. A reconnect to one
+	// server keeps them, the agent still runs them; either way the agent
+	// is never asked to restore one.
+	if registerMsg.FirstRegistration {
+		if err := service.PruneTemporaryForwards(space); err != nil {
+			logger.WithError(err).Error("failed to drop temporary port forwards", "space_id", space.Id)
+		}
+	}
+
 	// Translate port forward space UUIDs to names for the agent
 	portForwards := make([]model.PortForwardEntry, 0, len(space.PortForwards))
 	for _, pf := range space.PortForwards {
+		if pf.Temporary {
+			continue
+		}
 		name := pf.Space
 		if targetSpace, err := db.GetSpace(pf.Space); err == nil && targetSpace != nil {
 			name = targetSpace.Name
@@ -296,6 +329,13 @@ func handleAgentSession(stream net.Conn, session *Session) {
 		cmd, err := msg.ReadCommand(stream)
 		if err != nil {
 			log.WithError(err).Error("session reading command:")
+			return
+		}
+
+		// A restricted space's agent may initiate only what
+		// restrictedCommandAllowed lists.
+		if !restrictedCommandAllowed(cmd) && sessionRestrictions(session) != nil {
+			log.Warn("refused agent command from a restricted space", "space_id", session.Id, "cmd", cmd)
 			return
 		}
 
@@ -463,12 +503,22 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				log.WithError(err).Error("reading space var message:")
 				return
 			}
+			// The agent waits for the outcome, so knot agent set-field
+			// reports what happened.
+			reply := func(errText string) {
+				msg.WriteMessage(stream, &msg.SpaceVarResponse{Error: errText})
+			}
+			if res := sessionRestrictions(session); res != nil && !res.FieldListed(spaceVar.Name) {
+				reply(fmt.Sprintf("this space is restricted: custom field %q is not one it may update", spaceVar.Name))
+				return
+			}
 
 			// Load the space from the database
 			db := database.GetInstance()
 			space, err := db.GetSpace(session.Id)
 			if err != nil {
 				log.Error("unknown space:", "agent", session.Id)
+				reply("unknown space")
 				return
 			}
 
@@ -476,6 +526,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			template, err := db.GetTemplate(space.TemplateId)
 			if err != nil {
 				log.WithError(err).Error("failed to get template:")
+				reply("the space's template cannot be read")
 				return
 			}
 
@@ -490,6 +541,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 			if !fieldDefined {
 				log.Error("custom field not defined in template:", "name", spaceVar.Name)
+				reply(fmt.Sprintf("custom field %q is not defined in the space's template", spaceVar.Name))
 				return
 			}
 
@@ -514,10 +566,12 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			space.UpdatedAt = hlc.Now()
 			if err := db.SaveSpace(space, []string{"CustomFields", "UpdatedAt"}); err != nil {
 				log.WithError(err).Error("updating space var:")
+				reply("the custom field could not be saved")
 				return
 			}
 
 			service.GetTransport().GossipSpace(space)
+			reply("")
 
 			// Single shot command so done
 			return
@@ -526,6 +580,11 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			var spaceGetVar msg.SpaceGetVar
 			if err := msg.ReadMessage(stream, &spaceGetVar); err != nil {
 				log.WithError(err).Error("reading space get var message:")
+				return
+			}
+			if res := sessionRestrictions(session); res != nil && !res.FieldListed(spaceGetVar.Name) {
+				log.Warn("refused reading a custom field from a restricted space", "space_id", session.Id, "name", spaceGetVar.Name)
+				msg.WriteMessage(stream, &msg.SpaceGetVarResponse{Error: fmt.Sprintf("this space is restricted: custom field %q is not one it may read", spaceGetVar.Name)})
 				return
 			}
 
@@ -555,6 +614,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 			if !fieldDefined {
 				log.Error("custom field not defined in template:", "name", spaceGetVar.Name)
+				msg.WriteMessage(stream, &msg.SpaceGetVarResponse{Error: fmt.Sprintf("custom field %q is not defined in the space's template", spaceGetVar.Name)})
 				return
 			}
 
@@ -653,6 +713,14 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		default:
 			if handler := streamHandler(cmd); handler != nil {
+				// Personal secrets, answered by Knot Pro's handler, reach a
+				// restricted space only with restrictions user_secrets: true.
+				if cmd == byte(msg.CmdResolveUserSecret) {
+					if res := sessionRestrictions(session); res != nil && !res.UserSecrets {
+						refuseUserSecret(stream, session)
+						return
+					}
+				}
 				handler(stream, session)
 				return
 			}
@@ -666,6 +734,14 @@ func handleEvent(stream net.Conn, session *Session) {
 	var eventMsg msg.Event
 	if err := msg.ReadMessage(stream, &eventMsg); err != nil {
 		log.WithError(err).Error("reading event message:")
+		return
+	}
+
+	// A restricted space raises events only with restrictions events: true:
+	// an event can run the owner's event scripts.
+	if res := sessionRestrictions(session); res != nil && !res.Events {
+		log.Warn("refused an event from a restricted space", "space_id", session.Id, "event_type", eventMsg.EventType)
+		msg.WriteMessage(stream, &msg.EventReply{Error: netrestrictenv.EventRefusal})
 		return
 	}
 
@@ -830,7 +906,7 @@ func authenticateRegistration(conn net.Conn, logger logger.Logger, registerMsg *
 	}
 
 	var proofMsg msg.Register
-	if err := msg.ReadMessage(conn, &proofMsg); err != nil {
+	if err := msg.ReadMessageLimit(conn, &proofMsg, 5*time.Second, msg.MaxPreAuthMessageSize); err != nil {
 		return fmt.Errorf("proof read failed")
 	}
 
@@ -916,4 +992,73 @@ func templateSyncProject(template *model.Template, space *model.Space, user *mod
 		return nil
 	}
 	return p
+}
+
+// restrictedCommandAllowed reports whether a restricted space's agent may
+// initiate cmd: what keeps the link and its services working, and what the
+// handlers narrow to the template's restrictions (custom fields, personal
+// secrets, events) or to relayed sessions (egress). Everything else, and any
+// command added later, is refused.
+func restrictedCommandAllowed(cmd byte) bool {
+	switch msg.CmdType(cmd) {
+	case msg.CmdUpdateState, msg.CmdSSHPortAuthResult, msg.CmdLogMessage, msg.CmdPortForwardNotify,
+		msg.CmdTunnelPortConnection, msg.CmdEgressConnect,
+		msg.CmdUpdateSpaceVar, msg.CmdGetSpaceVar, msg.CmdResolveUserSecret, msg.CmdEvent:
+		return true
+	}
+	return false
+}
+
+// dropRestrictedOffers clears what a restricted space's agent may not offer
+// at registration: a direct peer port (it has no network for one, and a
+// direct path would be network reach) and a log sink (it would receive the
+// owner's other spaces' logs). Both are Knot Pro, which reads them after
+// this.
+func dropRestrictedOffers(reg *msg.Register, space *model.Space, relayed bool) {
+	if relayed || service.SpaceRestrictions(space) != nil {
+		reg.PeerPort, reg.LogSinkPort = 0, 0
+	}
+}
+
+// sessionRestrictions returns the restrictions of the session's space, or
+// nil when it is not restricted. A session that came through the relay is
+// restricted whatever the template says now.
+func sessionRestrictions(session *Session) *egress.Restrictions {
+	space, err := database.GetInstance().GetSpace(session.Id)
+	if err != nil || space == nil {
+		if session.ViaRelay {
+			return &egress.Restrictions{}
+		}
+		return nil
+	}
+	if session.ViaRelay {
+		return service.RestrictedOrNone(space)
+	}
+	return service.SpaceRestrictions(space)
+}
+
+// UserSecretRefusedHook, set by Knot Pro, audits a personal secret request
+// refused because the space's template doesn't give it personal secrets.
+var UserSecretRefusedHook func(session *Session, path, refusal string)
+
+// refuseUserSecret answers a personal secret request from a restricted
+// space whose template does not give them.
+func refuseUserSecret(stream net.Conn, session *Session) {
+	var req msg.UserSecretRequest
+	if err := msg.ReadMessage(stream, &req); err != nil {
+		return
+	}
+	const refusal = "this space is restricted: its template does not give it personal secrets"
+	if UserSecretRefusedHook != nil {
+		UserSecretRefusedHook(session, req.Path, refusal)
+	}
+	msg.WriteMessage(stream, &msg.UserSecretResponse{Error: refusal})
+}
+
+// agentRejectedCertificate reports whether err is the agent's TLS alert
+// refusing this server's certificate: it pins the fingerprint of the
+// certificate of the server that started its space, and this server's
+// differs.
+func agentRejectedCertificate(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "remote error: tls: bad certificate")
 }

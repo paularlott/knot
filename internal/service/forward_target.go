@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/paularlott/knot/internal/database"
@@ -191,4 +192,56 @@ func authorizeForwardPort(requester *model.User, space *model.Space, port uint16
 		return &ForwardTargetError{http.StatusForbidden, fmt.Sprintf("port %d is not a shared port on space %s", port, space.Name)}
 	}
 	return nil
+}
+
+// ForwardGranted reports whether a forward from source to port on the
+// space or pool ref names was set up from outside the space: an entry in
+// the source's recorded forwards, or in its template's, with the same
+// target and remote port. A restricted space cannot record a forward
+// itself (the server refuses its agent and its credential that), so every
+// recorded entry is a grant. This is what lets a restricted space reach
+// another space's port: exactly the ports forwarded to it. Both refs are
+// resolved for the source's owner, so a name, user--name and id naming the
+// same space match.
+func ForwardGranted(source *model.Space, port string, ref string) bool {
+	if source == nil {
+		return false
+	}
+	p, err := strconv.ParseUint(port, 10, 16)
+	if err != nil {
+		return false
+	}
+	db := database.GetInstance()
+	owner, err := db.GetUser(source.UserId)
+	if err != nil || owner == nil {
+		return false
+	}
+	want, ferr := AuthorizeForwardTarget(owner, ref, uint16(p))
+	if ferr != nil || want == nil {
+		return false
+	}
+	entries := source.PortForwards
+	if template, err := db.GetTemplate(source.TemplateId); err == nil && template != nil {
+		entries = append(append([]model.PortForwardEntry{}, entries...), template.PortForwards...)
+	}
+	for _, pf := range entries {
+		if pf.RemotePort != uint16(p) {
+			continue
+		}
+		got, ferr := AuthorizeForwardTarget(owner, pf.Space, pf.RemotePort)
+		if ferr == nil && got != nil && sameForwardTarget(want, got) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameForwardTarget(a, b *ForwardTarget) bool {
+	if a.IsPool != b.IsPool {
+		return false
+	}
+	if !a.IsPool {
+		return a.Space != nil && b.Space != nil && a.Space.Id == b.Space.Id
+	}
+	return a.OwnerId == b.OwnerId && poolNameFromRef(a.Ref) == poolNameFromRef(b.Ref)
 }

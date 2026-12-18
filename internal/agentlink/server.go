@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/agent_client"
 
 	"github.com/paularlott/knot/internal/log"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 )
 
 const (
@@ -106,6 +107,24 @@ func handleCommandConnection(conn net.Conn) {
 			log.WithError(err).Error("Failed to receive message")
 		}
 		return
+	}
+
+	// In a restricted space port forwards and tunnels are set up, changed
+	// and stopped from outside only: the commands answer with the refusal.
+	switch msg.Command {
+	case CommandForwardPort, CommandStopPortForward, CommandThrottlePort, CommandStartTunnel, CommandStopTunnel:
+		if netrestrictenv.InNetworkRestrictedSpace() {
+			sendMsg(conn, CommandLocked, netrestrictenv.ForwardRefusal)
+			return
+		}
+	// The server refuses these from a restricted space without an answer,
+	// which would read as done or as a failed connection: give its refusal.
+	case CommandSpaceNote, CommandSpaceStop, CommandSpaceRestart,
+		CommandRegisterMethods, CommandRegisterMethodsTOML, CommandRegisterMethodsScript, CommandUnregisterMethods:
+		if netrestrictenv.InNetworkRestrictedSpace() {
+			sendMsg(conn, CommandLocked, netrestrictenv.APIRefusal)
+			return
+		}
 	}
 
 	// A locked space (knot restrict --lock) answers only what it still

@@ -64,6 +64,26 @@ func removePortForwardFromDB(space *model.Space, localPort uint16) error {
 	return nil
 }
 
+// restrictedSource reports whether forwards from space are recorded by the
+// server: a restricted space's agent may not record them itself, and the
+// recorded forwards are the grants that let it reach other spaces
+// (service.ForwardGranted), so every forward set up from outside that the
+// agent runs is recorded, one asked for without persistent as temporary.
+func restrictedSource(space *model.Space, session *agent_server.Session) bool {
+	return (session != nil && session.ViaRelay) || service.SpaceRestrictions(space) != nil
+}
+
+// keptForward reports whether the space records a forward on localPort that
+// is kept and restored, not a temporary one.
+func keptForward(space *model.Space, localPort uint16) bool {
+	for _, pf := range space.PortForwards {
+		if pf.LocalPort == localPort {
+			return !pf.Temporary
+		}
+	}
+	return false
+}
+
 // targetDisplayName renders a resolved forward target for display: the
 // space name, or the bare pool name for pool targets.
 func targetDisplayName(target *service.ForwardTarget) string {
@@ -149,20 +169,17 @@ func HandlePortForward(w http.ResponseWriter, r *http.Request) {
 
 	// Store the canonical dial reference in DB (survives target space
 	// recreation), send the same reference to the agent.
+	entry := model.PortForwardEntry{
+		LocalPort:  request.LocalPort,
+		Space:      target.Ref,
+		RemotePort: request.RemotePort,
+	}
 	if agentSession == nil {
-
-		entry := model.PortForwardEntry{
-			LocalPort:  request.LocalPort,
-			Space:      target.Ref,
-			RemotePort: request.RemotePort,
-		}
-
 		if err := savePortForwardToDB(space, entry); err != nil {
 			log.WithError(err).Error("Failed to save port forward to database")
 			writeJSONError(w, r, http.StatusInternalServerError, "Failed to save port forward")
 			return
 		}
-
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -170,11 +187,12 @@ func HandlePortForward(w http.ResponseWriter, r *http.Request) {
 	// Space is running — forward to agent using the target reference. The
 	// agent's own pre-flight checks only understand same-user spaces, so
 	// the fact that this request is server-validated rides along as Force.
+	restricted := restrictedSource(space, agentSession)
 	portForwardMsg := &msg.PortForwardRequest{
 		LocalPort:  uint16(request.LocalPort),
 		Space:      target.Ref,
 		RemotePort: uint16(request.RemotePort),
-		Persistent: request.Persistent,
+		Persistent: request.Persistent && !restricted, // recorded below
 		Force:      true,
 	}
 
@@ -184,12 +202,22 @@ func HandlePortForward(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, r, http.StatusInternalServerError, "Failed to send command to agent")
 		return
 	}
-
-	if response.Success {
-		w.WriteHeader(http.StatusOK)
-	} else {
+	if !response.Success {
 		writeJSONError(w, r, http.StatusInternalServerError, response.Error)
+		return
 	}
+	// A restricted space's forward is recorded by the server once the agent
+	// runs it: the record is the grant. One asked for without persistent is
+	// temporary, dropped when the space stops or its agent restarts.
+	if restricted {
+		entry.Temporary = !request.Persistent
+		if err := savePortForwardToDB(space, entry); err != nil {
+			log.WithError(err).Error("Failed to save port forward to database")
+			writeJSONError(w, r, http.StatusInternalServerError, "Failed to save port forward")
+			return
+		}
+	}
+	w.WriteHeader(http.StatusOK)
 }
 
 func HandlePortList(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +253,7 @@ func HandlePortList(w http.ResponseWriter, r *http.Request) {
 				LocalPort:  pf.LocalPort,
 				Space:      name,
 				RemotePort: pf.RemotePort,
-				Persistent: true,
+				Persistent: !pf.Temporary,
 			})
 		}
 
@@ -243,6 +271,9 @@ func HandlePortList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A restricted space's forwards are kept by the server, not the agent:
+	// its record says whether one is persistent or temporary.
+	restricted := restrictedSource(space, agentSession)
 	forwards := make([]apiclient.PortForwardInfo, 0, len(response.Forwards))
 	for _, fwd := range response.Forwards {
 		mode := fwd.Mode
@@ -251,11 +282,15 @@ func HandlePortList(w http.ResponseWriter, r *http.Request) {
 			// empty mode as unknown rather than relay.
 			mode = "—"
 		}
+		persistent := fwd.Persistent
+		if restricted {
+			persistent = keptForward(space, fwd.LocalPort)
+		}
 		forwards = append(forwards, apiclient.PortForwardInfo{
 			LocalPort:   fwd.LocalPort,
 			Space:       fwd.Space,
 			RemotePort:  fwd.RemotePort,
-			Persistent:  fwd.Persistent,
+			Persistent:  persistent,
 			Mode:        mode,
 			LatencyMs:   fwd.LatencyMs,
 			JitterMs:    fwd.JitterMs,
@@ -313,6 +348,15 @@ func HandlePortStop(w http.ResponseWriter, r *http.Request) {
 
 		w.WriteHeader(http.StatusOK)
 		return
+	}
+
+	// A restricted space's agent may not remove the record itself.
+	if restrictedSource(space, agentSession) {
+		if err := removePortForwardFromDB(space, request.LocalPort); err != nil {
+			log.WithError(err).Error("Failed to remove port forward from database")
+			writeJSONError(w, r, http.StatusInternalServerError, "Failed to remove port forward")
+			return
+		}
 	}
 
 	// Space is running — forward to agent (agent handles both live forward + DB removal)
@@ -521,13 +565,7 @@ func HandlePortApply(w http.ResponseWriter, r *http.Request) {
 
 	// Space is running — use agent for apply
 	// Build resolved forwards with target refs for agent communication
-	type agentForward struct {
-		LocalPort  uint16
-		TargetRef  string
-		RemotePort uint16
-		Persistent bool
-		Force      bool
-	}
+	restricted := restrictedSource(space, agentSession)
 	agentForwards := make(map[uint16]agentForward)
 	for _, fwd := range request.Forwards {
 		ts := targetLookup[fwd.Space]
@@ -535,7 +573,8 @@ func HandlePortApply(w http.ResponseWriter, r *http.Request) {
 			LocalPort:  fwd.LocalPort,
 			TargetRef:  ts.Ref,
 			RemotePort: fwd.RemotePort,
-			Persistent: fwd.Persistent,
+			Persistent: fwd.Persistent && !restricted, // recorded below
+			Temporary:  !fwd.Persistent,
 			Force:      true, // this request is already server-validated
 		}
 	}
@@ -574,11 +613,15 @@ func HandlePortApply(w http.ResponseWriter, r *http.Request) {
 				if mode == "" {
 					mode = "—"
 				}
+				persistent := current.Persistent
+				if restricted {
+					persistent = keptForward(space, port)
+				}
 				stopped = append(stopped, apiclient.PortForwardInfo{
 					LocalPort:   current.LocalPort,
 					Space:       current.Space,
 					RemotePort:  current.RemotePort,
-					Persistent:  current.Persistent,
+					Persistent:  persistent,
 					Mode:        mode,
 					LatencyMs:   current.LatencyMs,
 					JitterMs:    current.JitterMs,
@@ -591,34 +634,21 @@ func HandlePortApply(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Phase 2: Start forwards that are new or were just stopped
-	for _, fwd := range agentForwards {
-		current, exists := currentMap[fwd.LocalPort]
-		needsStart := !exists || current.Space != fwd.TargetRef || current.RemotePort != fwd.RemotePort
+	started, running, startErrors := startForwards(agentForwards, currentMap, agentSession.SendPortForward)
+	applied = append(applied, started...)
+	errors = append(errors, startErrors...)
 
-		if needsStart {
-			portForwardMsg := &msg.PortForwardRequest{
-				LocalPort:  uint16(fwd.LocalPort),
-				Space:      fwd.TargetRef,
-				RemotePort: uint16(fwd.RemotePort),
-				Persistent: fwd.Persistent,
-				Force:      fwd.Force,
-			}
-			resp, err := agentSession.SendPortForward(portForwardMsg)
-			if err != nil {
-				errors = append(errors, fmt.Sprintf("Failed to forward port %d: %v", fwd.LocalPort, err))
-			} else if !resp.Success {
-				errors = append(errors, fmt.Sprintf("Failed to forward port %d: %s", fwd.LocalPort, resp.Error))
-			} else {
-				// A forward just started has carried no connection yet and
-				// has no throttle
-				applied = append(applied, apiclient.PortForwardInfo{
-					LocalPort:  uint16(fwd.LocalPort),
-					Space:      fwd.TargetRef,
-					RemotePort: uint16(fwd.RemotePort),
-					Persistent: fwd.Persistent,
-					Mode:       "—",
-				})
-			}
+	// A restricted space's agent may not record forwards itself: the
+	// server records those the agent is running, and nothing that failed
+	// to start, since a record is a grant; those asked for without
+	// persistent as temporary.
+	if restricted {
+		space.PortForwards = running
+		space.UpdatedAt = hlc.Now()
+		if err := db.SaveSpace(space, []string{"PortForwards", "UpdatedAt"}); err != nil {
+			errors = append(errors, fmt.Sprintf("Failed to save port forwards: %v", err))
+		} else {
+			service.GetTransport().GossipSpace(space)
 		}
 	}
 
@@ -628,4 +658,57 @@ func HandlePortApply(w http.ResponseWriter, r *http.Request) {
 		Errors:  errors,
 	}
 	rest.WriteResponse(http.StatusOK, w, r, response)
+}
+
+// agentForward is a forward an apply asks the agent to run. Persistent is
+// what the agent is told; Temporary is set when the forward was asked for
+// without persistent, and is what a restricted space's record carries.
+type agentForward struct {
+	LocalPort  uint16
+	TargetRef  string
+	RemotePort uint16
+	Persistent bool
+	Temporary  bool
+	Force      bool
+}
+
+// startForwards starts the desired forwards the agent is not already
+// running as asked, with send. It returns those it started, every desired
+// forward now running (already running or just started), and the errors of
+// those that failed.
+func startForwards(desired map[uint16]agentForward, current map[uint16]*msg.PortForwardInfo,
+	send func(*msg.PortForwardRequest) (*msg.PortForwardResponse, error)) (started []apiclient.PortForwardInfo, running []model.PortForwardEntry, errors []string) {
+	for _, fwd := range desired {
+		entry := model.PortForwardEntry{LocalPort: fwd.LocalPort, Space: fwd.TargetRef, RemotePort: fwd.RemotePort, Temporary: fwd.Temporary}
+		if cur, ok := current[fwd.LocalPort]; ok && cur.Space == fwd.TargetRef && cur.RemotePort == fwd.RemotePort {
+			running = append(running, entry)
+			continue
+		}
+		resp, err := send(&msg.PortForwardRequest{
+			LocalPort:  fwd.LocalPort,
+			Space:      fwd.TargetRef,
+			RemotePort: fwd.RemotePort,
+			Persistent: fwd.Persistent,
+			Force:      fwd.Force,
+		})
+		if err != nil {
+			errors = append(errors, fmt.Sprintf("Failed to forward port %d: %v", fwd.LocalPort, err))
+			continue
+		}
+		if !resp.Success {
+			errors = append(errors, fmt.Sprintf("Failed to forward port %d: %s", fwd.LocalPort, resp.Error))
+			continue
+		}
+		running = append(running, entry)
+		// A forward just started has carried no connection yet and has no
+		// throttle.
+		started = append(started, apiclient.PortForwardInfo{
+			LocalPort:  fwd.LocalPort,
+			Space:      fwd.TargetRef,
+			RemotePort: fwd.RemotePort,
+			Persistent: !fwd.Temporary,
+			Mode:       "—",
+		})
+	}
+	return started, running, errors
 }

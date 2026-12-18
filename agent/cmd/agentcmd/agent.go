@@ -23,6 +23,7 @@ import (
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spacejobs"
 	"github.com/paularlott/knot/internal/syslogd"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 
 	"github.com/paularlott/cli"
 	"github.com/paularlott/knot/internal/log"
@@ -218,11 +219,27 @@ var agentServerCmd = &cli.Command{
 			log.Fatal("space-id is required and must be a valid space ID")
 		}
 
+		// Everything the agent runs or starts (its scripts, terminals, SSH
+		// sessions, commands) inherits KNOT_API_PORT, the port of the local
+		// API below, which is how knot event and knot.event tell they are in
+		// a space and where to deliver.
+		if cfg.APIPort > 0 {
+			os.Setenv(config.CONFIG_ENV_PREFIX+"_API_PORT", fmt.Sprint(cfg.APIPort))
+		} else {
+			os.Unsetenv(config.CONFIG_ENV_PREFIX + "_API_PORT")
+		}
+
 		// Start the resident DNS resolver first (if enabled) so the
 		// entrypoint's wait for :53 resolves quickly and the space has DNS as
 		// soon as the agent is up.
+		// A restricted space has no network to forward queries to: its
+		// resolver answers local names only.
 		var stopResolver func()
-		if cfg.DNSResolver {
+		if netrestrictenv.InNetworkRestrictedSpace() {
+			if _, stop := startNetworkRestrictedResolver(); stop != nil {
+				stopResolver = stop
+			}
+		} else if cfg.DNSResolver {
 			if _, stop := startResidentResolver(); stop != nil {
 				stopResolver = stop
 			}
@@ -238,6 +255,10 @@ var agentServerCmd = &cli.Command{
 		// projects start: knot.files.sync waits for them.
 		knotscriptling.ExpectSyncProjectAgent()
 		agentClient.ConnectAndServe()
+
+		// In a restricted space, outbound traffic goes through the egress
+		// proxy, which carries it to the server over the agent link.
+		agentClient.StartEgressProxyIfNetworkRestricted()
 
 		// Start the syslog server if enabled
 		if cfg.SyslogPort > 0 {

@@ -225,7 +225,12 @@ func (auu *ApiUtilsUsers) UpdateSpaceSSHKeys(space *model.Space, user *model.Use
 					return
 				}
 			}
-			sshPrivateKey := util.DecryptSSHPrivateKey(cfg.EncryptionKey, owner.SSHPrivateKey)
+			// A restricted space gets the owner's private key only with
+			// restrictions ssh_key: true.
+			sshPrivateKey := ""
+			if service.GivesSSHKey(space, template, agentState.ViaRelay) {
+				sshPrivateKey = util.DecryptSSHPrivateKey(cfg.EncryptionKey, owner.SSHPrivateKey)
+			}
 			if owner.SSHPublicKey != "" {
 				keys = append(keys, util.SplitSSHPublicKeys(owner.SSHPublicKey)...)
 			}

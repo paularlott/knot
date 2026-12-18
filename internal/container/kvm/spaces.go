@@ -2,6 +2,7 @@ package kvm
 
 import (
 	"context"
+	"encoding/xml"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,6 +55,11 @@ type jobSpec struct {
 	// (usb_002_003) or vendor:product hex pairs (0x8086:0x1234). The host
 	// must have the device bound to vfio (and IOMMU enabled) for PCI.
 	Devices []string `yaml:"devices,omitempty"`
+
+	// netRestricted is set for a restricted space: the VM gets no NIC, a
+	// vsock device to reach the server's relay, and its agent from the
+	// cloud-init seed (see checkRestriction).
+	netRestricted bool `yaml:"-"`
 }
 
 // ---- ContainerManager implementation ----
@@ -71,6 +77,9 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 
 	if spec.Image == "" {
 		return fmt.Errorf("image must be set")
+	}
+	if err := checkRestriction(job, template, &spec); err != nil {
+		return err
 	}
 	if template.IsKvmBridged() && space.IPAddress == "" {
 		return fmt.Errorf("space has no IP address assigned")
@@ -185,7 +194,9 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		// falls back somewhere the space's static IP is unreachable. NAT
 		// templates attach straight to their libvirt network.
 		var attach *attachment
-		if template.IsKvmNat() {
+		if spec.netRestricted {
+			// No NIC at all: the agent reaches the relay over vsock.
+		} else if template.IsKvmNat() {
 			name := template.KvmBridge
 			if name == "" {
 				name = "default"
@@ -198,7 +209,9 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 				return
 			}
 		}
-		c.ensureAttachmentActive(ctx, attach)
+		if attach != nil {
+			c.ensureAttachmentActive(ctx, attach)
+		}
 
 		needsDefine := false
 
@@ -212,13 +225,17 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 				c.logger.Error("ensuring space disk error", "domain", domain, "error", err)
 				return
 			}
-		} else if previousHash != "" && previousHash != template.Hash {
+		} else if (previousHash != "" && previousHash != template.Hash) || c.restrictedDomainNeedsRedefine(ctx, domain, &spec) {
 			// The VM already exists (stopped) but the template spec
 			// changed: redefine the domain over the existing disk with a
 			// fresh cloud-init seed so new resources and agent environment
 			// take effect — the disk and everything on it persist.
 			needsDefine = true
-			c.logger.Info("template changed since last deploy, redefining stopped domain", "domain", domain, "previous_hash", previousHash, "new_hash", template.Hash)
+			if previousHash != "" && previousHash != template.Hash {
+				c.logger.Info("template changed since last deploy, redefining stopped domain", "domain", domain, "previous_hash", previousHash, "new_hash", template.Hash)
+			} else {
+				c.logger.Info("redefining stopped domain to restrict it", "domain", domain)
+			}
 			if _, err := c.runVirsh(ctx, "undefine", domain); err != nil && !virshErrorIsNotFound(err) {
 				c.logger.Error("undefining existing domain error", "domain", domain, "error", err)
 				return
@@ -236,7 +253,12 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 				c.logger.Error("creating space directory error", "dir", spaceDir, "error", err)
 				return
 			}
-			if _, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), buildCloudInit(template, space, user, &spec, plan)); err != nil {
+			data, err := c.cloudInitFor(template, space, user, &spec, plan)
+			if err != nil {
+				c.logger.Error("building cloud-init seed error", "domain", domain, "error", err)
+				return
+			}
+			if _, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), data); err != nil {
 				c.logger.Error("writing cloud-init seed error", "domain", domain, "error", err)
 				return
 			}
@@ -254,7 +276,12 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		if needsDefine {
 			// First boot or redefinition: fresh seed, then virt-install
 			// (over the existing disk when redefining).
-			seed, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), buildCloudInit(template, space, user, &spec, plan))
+			data, err := c.cloudInitFor(template, space, user, &spec, plan)
+			if err != nil {
+				c.logger.Error("building cloud-init seed error", "domain", domain, "error", err)
+				return
+			}
+			seed, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), data)
 			if err != nil {
 				c.logger.Error("writing cloud-init seed error", "domain", domain, "error", err)
 				return
@@ -267,11 +294,9 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 				"--vcpus", strconv.Itoa(vcpus),
 				"--disk", "path=" + diskPath + ",format=qcow2,bus=virtio",
 				"--disk", "path=" + seed + ",device=cdrom,readonly=on",
-				"--network", attach.arg(),
-				// The guest-agent channel is what qemu-guest-agent (installed
-				// by cloud-init) talks over; without it 'virsh domifaddr
-				// --source agent' can never see the VM's static address.
-				"--channel", "unix,target_type=virtio,name=org.qemu.guest_agent.0",
+			}
+			installArgs = append(installArgs, networkArgs(attach)...)
+			installArgs = append(installArgs,
 				// Explicit localhost VNC: the framebuffer QEMU renders is the
 				// display knot's VNC bridge proxies to the browser (the
 				// listen address is pinned so the only door is the node
@@ -284,11 +309,11 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 				"--os-variant", "generic",
 				"--import",
 				"--noautoconsole",
-			}
+			)
 			for _, device := range spec.Devices {
 				installArgs = append(installArgs, "--hostdev", device)
 			}
-			c.logger.Debug("starting domain", "domain", domain, "memory_mib", memoryMiB, "vcpus", vcpus, "network", attach.arg(), "hostdevs", len(spec.Devices))
+			c.logger.Debug("starting domain", "domain", domain, "memory_mib", memoryMiB, "vcpus", vcpus, "network_restricted", spec.netRestricted, "network", strings.Join(networkArgs(attach), " "), "hostdevs", len(spec.Devices))
 			if _, err := c.runCommand(ctx, "virt-install", installArgs...); err != nil {
 				c.logger.Error("starting domain error", "domain", domain, "error", err)
 				return
@@ -311,6 +336,14 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		}
 		if display, err := c.runVirsh(ctx, "domdisplay", domain); err == nil && display != "" {
 			c.logger.Info("domain console available", "domain", domain, "display", display)
+		}
+		if spec.netRestricted {
+			if cid, err := c.domainCID(ctx, domain); err == nil {
+				rememberCID(cid, domain)
+				c.logger.Info("restricted domain running, agent connects over vsock", "domain", domain, "vsock_cid", cid)
+			} else {
+				c.logger.Warn("restricted domain has no vsock CID", "domain", domain, "error", err)
+			}
 		}
 
 		oldSpace := *space
@@ -380,7 +413,12 @@ func (c *KVMClient) DeleteSpaceJob(space *model.Space, onStopped func()) error {
 		space.IsPending = false
 		space.IsDeployed = false
 		space.UpdatedAt = hlc.Now()
-		if err := db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"}); err != nil {
+		// A stopped space's temporary forwards have ended with its agent.
+		fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+		if space.DropTemporaryForwards() {
+			fields = append(fields, "PortForwards")
+		}
+		if err := db.SaveSpace(space, fields); err != nil {
 			c.logger.Error("deleting space job error", "space_id", space.Id)
 			return
 		}
@@ -456,11 +494,82 @@ func (c *KVMClient) destroyDomain(ctx context.Context, domain string) error {
 	// Remove the space's disk overlay, seed ISO and cloud-init files. The
 	// domain name is sanitized on create so it cannot traverse paths.
 	spaceDir := filepath.Join(imagesDir(), sanitizeDomainName(domain))
+	c.removeSpacePools(ctx, spaceDir)
 	if err := os.RemoveAll(spaceDir); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 
 	return nil
+}
+
+// removeSpacePools destroys and undefines the libvirt storage pools that
+// target the space's own directory (or a directory inside it). knot never
+// defines pools itself: virt-install defines and autostarts a dir pool for a
+// --disk path whose directory no pool covers yet, so every space leaves one
+// behind for <images>/<domain>. Pools are matched by target path, never by
+// name, so shared pools (the images path itself, the cloud image and base
+// caches, anything an admin defined elsewhere) are left alone. Failures are
+// logged, not returned: a pool already gone must not fail the delete.
+func (c *KVMClient) removeSpacePools(ctx context.Context, spaceDir string) {
+	all, err := c.runVirsh(ctx, "pool-list", "--all", "--name")
+	if err != nil {
+		c.logger.Warn("listing storage pools error", "dir", spaceDir, "error", err)
+		return
+	}
+	activeOut, _ := c.runVirsh(ctx, "pool-list", "--name")
+	active := make(map[string]bool)
+	for _, name := range strings.Split(activeOut, "\n") {
+		active[strings.TrimSpace(name)] = true
+	}
+
+	for _, name := range strings.Split(all, "\n") {
+		if name = strings.TrimSpace(name); name == "" {
+			continue
+		}
+		xmlDesc, err := c.runVirsh(ctx, "pool-dumpxml", name)
+		if err != nil {
+			c.logger.Warn("reading storage pool error", "pool", name, "error", err)
+			continue
+		}
+		if !poolBelongsToSpace(poolTargetPath(xmlDesc), spaceDir) {
+			continue
+		}
+		if active[name] {
+			if _, err := c.runVirsh(ctx, "pool-destroy", name); err != nil {
+				c.logger.Warn("stopping space storage pool error", "pool", name, "error", err)
+			}
+		}
+		if _, err := c.runVirsh(ctx, "pool-undefine", name); err != nil {
+			c.logger.Warn("undefining space storage pool error", "pool", name, "error", err)
+			continue
+		}
+		c.logger.Debug("removed space storage pool", "pool", name, "dir", spaceDir)
+	}
+}
+
+// poolTargetPath returns the <target><path> of a storage pool's XML, or ""
+// when it has none (or the XML cannot be parsed).
+func poolTargetPath(xmlDesc string) string {
+	var pool struct {
+		Target struct {
+			Path string `xml:"path"`
+		} `xml:"target"`
+	}
+	if err := xml.Unmarshal([]byte(xmlDesc), &pool); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(pool.Target.Path)
+}
+
+// poolBelongsToSpace reports whether a pool targeting path is the space's
+// own: its target is the space directory or lies inside it.
+func poolBelongsToSpace(path, spaceDir string) bool {
+	if path == "" || spaceDir == "" {
+		return false
+	}
+	path = filepath.Clean(path)
+	spaceDir = filepath.Clean(spaceDir)
+	return path == spaceDir || strings.HasPrefix(path, spaceDir+string(filepath.Separator))
 }
 
 func (c *KVMClient) CreateSpaceVolumes(user *model.User, template *model.Template, space *model.Space, variables map[string]interface{}) error {

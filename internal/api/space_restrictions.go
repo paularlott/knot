@@ -45,13 +45,17 @@ func restrictionsSpace(w http.ResponseWriter, r *http.Request) (*model.Space, *m
 }
 
 // spaceOwnerPrincipal is the file storage principal of the space's owner,
-// as the space itself sees file storage: limited by its restrictions.
-func spaceOwnerPrincipal(space *model.Space) *filestore.Principal {
+// limited, when limited is set, to what the space reaches: its run-time
+// restrictions and, for a restricted space, no bucket it is not granted, so
+// narrowing never grants one. Unlimited, it is what the owner grants from.
+func spaceOwnerPrincipal(space *model.Space, limited bool) *filestore.Principal {
 	p, ok := filestore.PrincipalFor(spaceOwner(space))
 	if !ok {
 		return nil
 	}
-	limitToSpace(p, space)
+	if limited {
+		limitToSpace(p, space, service.SpaceRestrictions(space) != nil)
+	}
 	return p
 }
 
@@ -76,6 +80,15 @@ func restrictionsResponse(space *model.Space) *apiclient.SpaceRestrictions {
 		if template, err := database.GetInstance().GetTemplate(space.TemplateId); err == nil && template != nil {
 			out.TemplateNoFiles = template.DisableFileStorage
 			out.TemplateNoSecrets = template.DisableUserSecrets
+		}
+	}
+	if tr := service.SpaceRestrictions(space); tr != nil {
+		out.TemplateRestrictions = &apiclient.SpaceTemplateRestrictions{
+			Allow:              nonNil(tr.Network.Allow),
+			UserSecrets:        tr.UserSecrets,
+			SSHKey:             tr.SSHKey,
+			Events:             tr.Events,
+			UpdateCustomFields: nonNil(tr.UpdateCustomFields),
 		}
 	}
 	if res.LimitBuckets {
@@ -128,6 +141,16 @@ func HandleRestrictSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	request.Files = strings.ToLower(strings.TrimSpace(request.Files))
+	if spaceId, _ := r.Context().Value("space_id").(string); request.SetBuckets && spaceId != "" {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "a space's bucket list is set from outside it; from inside it can only be narrowed"})
+		return
+	}
+	// Setting the list grants from the owner's file storage, so it is the
+	// owner's alone: not a user the space is shared with, nor a manager.
+	if request.SetBuckets && space.UserId != user.Id {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "only the space's owner can set its bucket list"})
+		return
+	}
 	// The secrets restriction only means something where there are
 	// personal secrets (Knot Pro, which answers the request).
 	if !agent_server.HasStreamHandler(byte(msg.CmdResolveUserSecret)) {
@@ -173,16 +196,22 @@ func HandleRestrictSpace(w http.ResponseWriter, r *http.Request) {
 		SecretsAllow: request.SecretsAllow,
 		SecretsDeny:  request.SecretsDeny,
 	}
+	var grants []model.SpaceBucketGrant
 	if len(request.Buckets) > 0 {
-		grants, err := resolveRestrictBuckets(space, request.Buckets)
+		grants, err = resolveRestrictBuckets(space, request.Buckets, !request.SetBuckets)
 		if err != nil {
 			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 			return
 		}
-		more.LimitBuckets, more.Buckets = true, grants
+		more.LimitBuckets, more.Buckets = !request.SetBuckets, grants
 	}
 
 	space.Restrictions = space.Restrictions.Narrow(more)
+	// The owner sets the bucket list from outside, adding, removing or
+	// making read-only as they choose.
+	if request.SetBuckets {
+		space.Restrictions.LimitBuckets, space.Restrictions.Buckets = true, append([]model.SpaceBucketGrant{}, grants...)
+	}
 	space.UpdatedAt = hlc.Now()
 	if err := db.SaveSpace(space, []string{"Restrictions", "UpdatedAt"}); err != nil {
 		log.WithError(err).Error("HandleRestrictSpace:")
@@ -196,8 +225,9 @@ func HandleRestrictSpace(w http.ResponseWriter, r *http.Request) {
 	rest.WriteResponse(http.StatusOK, w, r, response)
 }
 
-// HandleClearSpaceRestrictions lifts a space's restrictions. Only from
-// outside a space: a space can't lift its own, or any other space's.
+// HandleClearSpaceRestrictions lifts a space's restrictions. Only by its
+// owner, and only from outside a space: a space can't lift its own, or any
+// other space's.
 func HandleClearSpaceRestrictions(w http.ResponseWriter, r *http.Request) {
 	if fromSpace, _ := r.Context().Value("space_id").(string); fromSpace != "" {
 		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "restrictions can't be lifted from inside a space, only from the web interface or the knot command outside it"})
@@ -205,6 +235,13 @@ func HandleClearSpaceRestrictions(w http.ResponseWriter, r *http.Request) {
 	}
 	space, user, ok := restrictionsSpace(w, r)
 	if !ok {
+		return
+	}
+	// Lifting gives the space back the owner's access (all of their buckets,
+	// for an ordinary space), so it is the owner's alone: not a user the
+	// space is shared with, nor a manager.
+	if space.UserId != user.Id {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "only the space's owner can lift its restrictions"})
 		return
 	}
 
@@ -239,14 +276,15 @@ func HandleClearSpaceRestrictions(w http.ResponseWriter, r *http.Request) {
 
 // resolveRestrictBuckets turns the bucket names a space is limited to into
 // grants by bucket id, so they follow the buckets through renames. Names
-// are resolved as the space sees file storage, so a bucket it can no longer
-// reach is unknown to it.
-func resolveRestrictBuckets(space *model.Space, buckets []apiclient.SpaceRestrictBucket) ([]model.SpaceBucketGrant, error) {
+// are resolved as the space sees file storage when narrowing, so a bucket
+// it can no longer reach is unknown to it, and as its owner does when the
+// owner sets the list.
+func resolveRestrictBuckets(space *model.Space, buckets []apiclient.SpaceRestrictBucket, narrowing bool) ([]model.SpaceBucketGrant, error) {
 	store := filestore.Get()
 	if store == nil {
 		return nil, filestore.ErrDisabled
 	}
-	p := spaceOwnerPrincipal(space)
+	p := spaceOwnerPrincipal(space, narrowing)
 	if p == nil {
 		return nil, fmt.Errorf("the space's owner can't use file storage")
 	}

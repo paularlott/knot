@@ -418,16 +418,30 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 	// registration for this space from now on.
 	spec.Environment = append(spec.Environment, container.AgentRegistrationEnv(config.GetServerConfig(), space.Id)...)
 
+	// A restricted space gets no network device: its agent reaches the
+	// server over the relay socket and everything else goes through the
+	// egress proxy. See applyRestriction.
+	restrictCtx, restrictCancel := context.WithTimeout(context.Background(), 10*time.Second)
+	netRestricted, err := c.applyRestriction(restrictCtx, template, job, &spec)
+	restrictCancel()
+	if err != nil {
+		return err
+	}
+
 	// When agent DNS is enabled, point the container's sole nameserver at the
 	// in-container agent resolver (127.0.0.1) and expose KNOT_SERVER_RESOLVE so
 	// the entrypoint's agent fetch reaches the server without DNS. If the
 	// server can't resolve its own hostname, refuse to start the space.
-	agentDNS, err := container.BuildAgentDNSInjection()
-	if err != nil {
-		return err
+	// Restricted spaces have nowhere to forward queries to, and get their own
+	// resolv.conf instead.
+	if !netRestricted {
+		agentDNS, err := container.BuildAgentDNSInjection()
+		if err != nil {
+			return err
+		}
+		spec.Environment = append(spec.Environment, agentDNS.Env...)
+		spec.DNS = append(spec.DNS, agentDNS.DNS...)
 	}
-	spec.Environment = append(spec.Environment, agentDNS.Env...)
-	spec.DNS = append(spec.DNS, agentDNS.DNS...)
 
 	createReq := containerCreateRequest{
 		Image:        spec.Image,
@@ -544,6 +558,18 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 			c.Logger.Error("creating container error", "name", spec.ContainerName, "error", err)
 			startlog.Error(space.Id, "Couldn't create the container: %v", err)
 			return
+		}
+
+		// The restricted space can't download its agent, so copy it in
+		// before the container starts.
+		if netRestricted {
+			startlog.Info(space.Id, "Copying the knot agent into the restricted space")
+			if err := c.copyAgentIntoContainer(ctx, containerID, spec.Image); err != nil {
+				c.containerRemove(ctx, containerID)
+				c.Logger.Error("copying agent into container", "name", spec.ContainerName, "error", err)
+				startlog.Error(space.Id, "Couldn't copy the knot agent into the space: %v", err)
+				return
+			}
 		}
 
 		select {
@@ -680,7 +706,12 @@ func (c *DockerClient) DeleteSpaceJob(space *model.Space, onStopped func()) erro
 		space.IsPending = false
 		space.IsDeployed = false
 		space.UpdatedAt = hlc.Now()
-		if err := db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"}); err != nil {
+		// A stopped space's temporary forwards have ended with its agent.
+		fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+		if space.DropTemporaryForwards() {
+			fields = append(fields, "PortForwards")
+		}
+		if err := db.SaveSpace(space, fields); err != nil {
 			c.Logger.Error("deleting space job error", "space_id", space.Id)
 			return
 		}

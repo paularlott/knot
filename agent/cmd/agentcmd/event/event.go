@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,9 @@ import (
 	"github.com/paularlott/cli"
 )
 
+// agentAPIPort is the port of the agent's local API: KNOT_API_PORT, which
+// the agent exports to everything it runs and starts, else the default for
+// a shell it did not start. knot.event.emit follows the same rule.
 func agentAPIPort() int {
 	if v := os.Getenv("KNOT_API_PORT"); v != "" {
 		if p, err := strconv.Atoi(v); err == nil {
@@ -91,6 +95,11 @@ var EventCmd = &cli.Command{
 
 		if resp.StatusCode != http.StatusAccepted {
 			respBody, _ := io.ReadAll(resp.Body)
+			// A refusal (a restricted space whose template does not enable
+			// events) is the server's reason, given as it is.
+			if resp.StatusCode == http.StatusForbidden && len(bytes.TrimSpace(respBody)) > 0 {
+				return errors.New(string(bytes.TrimSpace(respBody)))
+			}
 			return fmt.Errorf("agent rejected event (status %d): %s", resp.StatusCode, string(respBody))
 		}
 

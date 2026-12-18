@@ -214,7 +214,10 @@ def build_spec(platform, spec, original_job="", original_volumes=""):
             name, command (list), environment (list of {key, value}), ports
             (list of {host_port, container_port, protocol, label}), storage
             (list of StorageEntry dicts), devices, memory, cpus, cpu_type,
-            cap_add, cap_drop, network, privileged, auth, templates.
+            cap_add, cap_drop, network, privileged, auth, templates, and
+            restrictions ({network: {allow}, ssh_key, user_secrets, events,
+            update_custom_fields}, any key optional; {} for a restricted
+            space with everything off, None or absent for an ordinary one).
         original_job: Existing native job text to patch (default "").
         original_volumes: Existing native volume text to patch (default "").
 

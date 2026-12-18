@@ -17,7 +17,7 @@ import (
 )
 
 const restrictDescription = "Any restriction also confines the space: it can then act only on itself, the buckets it's allowed, tunnels and port forwards, and start or stop other spaces. " +
-	"Repeat --bucket to keep only the buckets listed, adding :ro to make one read-only. " +
+	"Repeat --bucket to keep only the buckets listed, adding :ro to make one read-only; with --set-buckets, from outside the space, the list replaces the space's, so buckets can be added back. " +
 	"--lock locks the space's processes out of everything else: beyond the files they're allowed, they can only restart or shut the space down, while port forwards and scripts started from outside the space keep working. "
 
 // secretsEnabled is set by Knot Pro, which has personal secrets; until then
@@ -68,6 +68,10 @@ func RestrictCmd(spaceArg bool) *cli.Command {
 				Name:  "bucket",
 				Usage: "Keep only this bucket, as name or name:ro (can be specified multiple times).",
 			},
+			&cli.BoolFlag{
+				Name:  "set-buckets",
+				Usage: "Make the --bucket list the space's bucket list, replacing the one it has (none given: no buckets). Not from inside the space.",
+			},
 			&cli.StringFlag{
 				Name:  "files",
 				Usage: "File storage for every bucket: ro (read-only) or none.",
@@ -95,7 +99,7 @@ func RestrictCmd(spaceArg bool) *cli.Command {
 
 			var res *apiclient.SpaceRestrictions
 			if spaceArg && cmd.GetBool("clear") {
-				if len(cmd.GetStringSlice("bucket")) > 0 || cmd.GetString("files") != "" || cmd.GetBool("no-files") || cmd.GetBool("no-secrets") ||
+				if len(cmd.GetStringSlice("bucket")) > 0 || cmd.GetString("files") != "" || cmd.GetBool("no-files") || cmd.GetBool("no-secrets") || cmd.GetBool("set-buckets") ||
 					len(cmd.GetStringSlice("secret-allow")) > 0 || len(cmd.GetStringSlice("secret-deny")) > 0 || cmd.GetBool("lock") {
 					return fmt.Errorf("--clear can't be used with other restrictions")
 				}
@@ -126,13 +130,13 @@ func RestrictCmd(spaceArg bool) *cli.Command {
 		cmd.Usage = "Restrict what a space can reach"
 		cmd.Description = "Restrict what a space's own credential can do, until the restrictions are lifted. Run inside a space, it restricts that space; elsewhere, name the space. " +
 			"From inside a space restrictions only ever tighten, and they hold across restarts. " +
-			restrictDescription + "--clear lifts every restriction, and works only from outside the space."
+			restrictDescription + "--clear lifts every restriction; only the space's owner can, from outside the space."
 		cmd.Arguments = []cli.Argument{
 			&cli.StringArg{Name: "space", Usage: "The space to restrict, default the space this runs in"},
 		}
 		cmd.Flags = append(cmd.Flags, &cli.BoolFlag{
 			Name:  "clear",
-			Usage: "Lift every restriction (not from inside the space).",
+			Usage: "Lift every restriction (the space's owner only, not from inside the space).",
 		})
 	} else {
 		cmd.Usage = "Restrict what this space can reach"
@@ -211,6 +215,7 @@ func restrictRequest(cmd *cli.Command) (*apiclient.SpaceRestrictRequest, error) 
 		Files:        strings.ToLower(strings.TrimSpace(cmd.GetString("files"))),
 		SecretsAllow: cmd.GetStringSlice("secret-allow"),
 		SecretsDeny:  cmd.GetStringSlice("secret-deny"),
+		SetBuckets:   cmd.GetBool("set-buckets"),
 	}
 	switch request.Files {
 	case "", "ro", "none":
@@ -239,6 +244,7 @@ func restrictRequest(cmd *cli.Command) (*apiclient.SpaceRestrictRequest, error) 
 
 func printRestrictions(res *apiclient.SpaceRestrictions) {
 	fmt.Printf("Space:       %s\n", res.SpaceName)
+	fmt.Print(formatTemplateRestrictions(res.TemplateRestrictions, secretsEnabled))
 	if !res.Restricted {
 		fmt.Println("Restricted:  no")
 	} else {
@@ -271,6 +277,9 @@ func printRestrictions(res *apiclient.SpaceRestrictions) {
 
 	files := "all buckets"
 	switch {
+	case res.TemplateRestrictions != nil && !res.LimitBuckets && !res.TemplateNoFiles && res.Files != "none":
+		// A restricted space reaches no bucket it is not granted.
+		files = "no buckets (set them with knot space restrict --set-buckets --bucket NAME, or by editing the space)"
 	case res.TemplateNoFiles:
 		files = "off (template)"
 	case res.Files == "none":
@@ -309,4 +318,39 @@ func printJSON(v any) error {
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// formatTemplateRestrictions describes what a restricted space's template
+// allows it, or "" for a space whose template does not restrict it.
+func formatTemplateRestrictions(t *apiclient.SpaceTemplateRestrictions, withSecrets bool) string {
+	if t == nil {
+		return ""
+	}
+	onOff := func(b bool) string {
+		if b {
+			return "allowed"
+		}
+		return "off"
+	}
+	var b strings.Builder
+	b.WriteString("Template:    restricted, no knot API from inside\n")
+	if len(t.Allow) == 0 {
+		b.WriteString("  Network:   the knot server only\n")
+	} else {
+		b.WriteString("  Network:   the knot server and:\n")
+		for _, e := range t.Allow {
+			fmt.Fprintf(&b, "    %s\n", e)
+		}
+	}
+	fmt.Fprintf(&b, "  SSH key:   %s\n", onOff(t.SSHKey))
+	if withSecrets {
+		fmt.Fprintf(&b, "  Secrets:   %s\n", onOff(t.UserSecrets))
+	}
+	fmt.Fprintf(&b, "  Events:    %s\n", onOff(t.Events))
+	if len(t.UpdateCustomFields) == 0 {
+		b.WriteString("  Fields:    none it may update\n")
+	} else {
+		fmt.Fprintf(&b, "  Fields:    may update %s\n", strings.Join(t.UpdateCustomFields, ", "))
+	}
+	return b.String()
 }

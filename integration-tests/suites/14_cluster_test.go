@@ -136,7 +136,9 @@ func TestClusterGossip(t *testing.T) {
 
 	// And a template created on B replicates to A.
 	tmplName := uniqueName("it-cluster-tpl")
-	tmplId, err := harness.CreateTemplate(nodeB, adminB.Client, tmplName, harness.TemplateOptions{})
+	tmplId, err := harness.CreateTemplate(nodeB, adminB.Client, tmplName, harness.TemplateOptions{
+		CustomFields: []apiclient.CustomFieldDef{{Name: "note"}},
+	})
 	if err != nil {
 		t.Fatalf("create template on B: %v", err)
 	}
@@ -156,7 +158,7 @@ func TestClusterGossip(t *testing.T) {
 	harness.DeleteSpaceAsync(t, adminA.Client, space)
 	harness.WaitForSpaceReady(t, nodeA, adminA.Client, space)
 	setField := func() string {
-		out, _ := harness.TryRunCommand(adminA.Client, space, 60, "sh", "-c", "/usr/local/bin/knot agent set-field x y 2>&1; echo EXIT=$?")
+		out, _ := harness.TryRunCommand(adminA.Client, space, 60, "sh", "-c", "/usr/local/bin/knot agent set-field note y 2>&1; echo EXIT=$?")
 		return out
 	}
 	ctx3, cancel3 := testCtx(60)

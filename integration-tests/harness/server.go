@@ -40,6 +40,10 @@ type Server struct {
 	DataDir string
 	LogPath string
 
+	// socketDir is the restriction socket directory of an Apple container
+	// run: short, as macOS limits unix socket paths to 104 bytes.
+	socketDir string
+
 	// database is the server's own database when the run uses PostgreSQL
 	// or MySQL.
 	database *testDatabase
@@ -191,6 +195,17 @@ func StartServerAt(cfg *Config, bins *Binaries, name, hostAddr string, extraArgs
 	}
 	if cfg.Runtime == "docker" && cfg.DockerHost != "" {
 		args = append(args, "--docker-host", cfg.DockerHost)
+	}
+	if cfg.Runtime == "apple" {
+		// Restricted Apple containers publish their agent's socket under the
+		// restriction socket directory; under the temp data dir the path
+		// would pass macOS's 104-byte limit.
+		dir, err := os.MkdirTemp("/tmp", "kis")
+		if err != nil {
+			return nil, fmt.Errorf("create restricted socket dir: %w", err)
+		}
+		srv.socketDir = dir
+		args = append(args, "--restricted-socket-dir", filepath.Join(dir, "r"))
 	}
 	if name == "default" {
 		// The shared server runs auth rate limiting as part of the journey:
@@ -397,6 +412,9 @@ func (s *Server) cleanup() {
 	}
 	if !s.Config.Keep {
 		os.RemoveAll(s.DataDir)
+		if s.socketDir != "" {
+			os.RemoveAll(s.socketDir)
+		}
 		if s.database != nil {
 			s.database.drop()
 		}
@@ -475,15 +493,18 @@ func truncate(s string, n int) string {
 }
 
 // PruneTestContainers force-removes any containers left behind by the run
-// (safety net when server-side deletion failed). Space containers belong to
-// the runtime under test, so both docker and apple containers are pruned —
-// a docker-only prune would leak apple containers into the next run.
+// (safety net when server-side deletion failed), with their anonymous
+// volumes. Space containers belong to the runtime under test, so docker,
+// podman and apple containers are all pruned — a docker-only prune would
+// leak the others into the next run.
 func PruneTestContainers(namePrefix string) {
-	out, err := exec.Command("docker", "ps", "-a", "--filter", "name="+namePrefix,
-		"--format", "{{.ID}}").Output()
-	if err == nil {
-		for _, id := range strings.Fields(string(out)) {
-			exec.Command("docker", "rm", "-f", id).Run()
+	for _, cli := range []string{"docker", "podman"} {
+		out, err := exec.Command(cli, "ps", "-a", "--filter", "name="+namePrefix,
+			"--format", "{{.ID}}").Output()
+		if err == nil {
+			for _, id := range strings.Fields(string(out)) {
+				exec.Command(cli, "rm", "-f", "-v", id).Run()
+			}
 		}
 	}
 
@@ -526,7 +547,7 @@ func PruneTestContainersByImage(imageRef string) {
 		return
 	}
 	for _, id := range strings.Fields(string(out)) {
-		exec.Command("docker", "rm", "-f", id).Run()
+		exec.Command("docker", "rm", "-f", "-v", id).Run()
 	}
 }
 
@@ -547,9 +568,9 @@ func RunHelperContainer(cfg *Config, name string, hostPort int, image string, ar
 	return strings.TrimSpace(string(out)), nil
 }
 
-// RemoveContainer force-removes a helper container.
+// RemoveContainer force-removes a helper container and its anonymous volumes.
 func RemoveContainer(idOrName string) {
-	exec.Command("docker", "rm", "-f", idOrName).Run()
+	exec.Command("docker", "rm", "-f", "-v", idOrName).Run()
 }
 
 // baseListenHost picks the host clients should use to reach the server:

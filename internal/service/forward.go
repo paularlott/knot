@@ -126,8 +126,12 @@ func ForwardToNode(w http.ResponseWriter, r *http.Request, nodeId string) error 
 	}
 	cfg := config.GetServerConfig()
 	req.Header.Set("X-Cluster-Key", cfg.Cluster.Key)
+	req.Header.Del("X-Cluster-Space-Id")
+	req.Header.Del("X-Cluster-Space-Cli")
+	req.Header.Del("X-Cluster-Space-Restricted")
 	if user, ok := r.Context().Value("user").(*model.User); ok && user != nil {
 		req.Header.Set("X-Cluster-User-Id", user.Id)
+		setClusterSpaceHeaders(req.Header, r)
 	}
 
 	// Forward request using shared HTTP client
@@ -173,4 +177,24 @@ func ShouldForwardToNode(nodeId string) (bool, string) {
 	}
 
 	return true, nodeId
+}
+
+// setClusterSpaceHeaders marks a request forwarded for a space's own
+// credential with that space, so it keeps its limits on the other node,
+// and with whether this node treats it as restricted: the other node may
+// not know (the request came through the space's channel here, and its
+// template may have dropped the block while it runs), so it takes this
+// node's word, which the cluster key vouches for.
+func setClusterSpaceHeaders(h http.Header, r *http.Request) {
+	spaceId, _ := r.Context().Value("space_id").(string)
+	if spaceId == "" {
+		return
+	}
+	h.Set("X-Cluster-Space-Id", spaceId)
+	if cli, _ := r.Context().Value("space_cli").(bool); cli {
+		h.Set("X-Cluster-Space-Cli", "1")
+	}
+	if restricted, _ := r.Context().Value("space_restricted").(bool); restricted {
+		h.Set("X-Cluster-Space-Restricted", "1")
+	}
 }

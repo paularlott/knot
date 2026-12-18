@@ -3,6 +3,7 @@ package space
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/paularlott/knot/internal/agentlink"
 
@@ -32,9 +33,14 @@ var SpaceSetFieldCmd = &cli.Command{
 			Value: cmd.GetStringArg("value"),
 		}
 
-		err := agentlink.SendWithResponseMsg(agentlink.CommandSpaceSetField, &varRequest, nil)
+		// The agent answers once the server has, with its refusal if any.
+		var response agentlink.RunCommandResponse
+		err := agentlink.SendWithResponseMsgTimeout(agentlink.CommandSpaceSetField, &varRequest, &response, 20*time.Second)
 		if err != nil {
 			return fmt.Errorf("error setting custom field: %w", err)
+		}
+		if !response.Success {
+			return fmt.Errorf("error setting custom field: %s", response.Error)
 		}
 
 		fmt.Println("Custom field set.")

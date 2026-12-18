@@ -34,6 +34,17 @@ type TemplateOptions struct {
 	// for spaces created from the template.
 	DisableFileStorage bool
 	DisableUserSecrets bool
+	// Restricted gives the spec a restrictions block, allowing Allow
+	// (host:port entries) through knot's egress proxy, letting the space
+	// update UpdateCustomFields and, with Events, raise events.
+	Restricted         bool
+	Allow              []string
+	UpdateCustomFields []string
+	Events             bool
+	// CustomFields are added to the template's "env" field.
+	CustomFields []apiclient.CustomFieldDef
+	// PortForwards are the template's port forwards.
+	PortForwards []model.PortForwardEntry
 }
 
 // imageRef resolves the template image: an explicit override or the harness
@@ -75,6 +86,28 @@ environment:
 			job += "  - " + m + "\n"
 		}
 	}
+	if opts.Restricted {
+		job += "restrictions:"
+		if len(opts.Allow) == 0 && len(opts.UpdateCustomFields) == 0 && !opts.Events {
+			job += " {}"
+		}
+		job += "\n"
+		if len(opts.Allow) > 0 {
+			job += "  network:\n    allow:\n"
+			for _, e := range opts.Allow {
+				job += fmt.Sprintf("      - %q\n", e)
+			}
+		}
+		if opts.Events {
+			job += "  events: true\n"
+		}
+		if len(opts.UpdateCustomFields) > 0 {
+			job += "  update_custom_fields:\n"
+			for _, f := range opts.UpdateCustomFields {
+				job += fmt.Sprintf("    - %q\n", f)
+			}
+		}
+	}
 	return job
 }
 
@@ -93,9 +126,10 @@ func CreateTemplate(s *Server, client *apiclient.ApiClient, name string, opts Te
 		Name:  name,
 		Job:   TemplateJobYAML(s.Config, opts),
 		Ports: ports,
-		CustomFields: []apiclient.CustomFieldDef{
+		CustomFields: append([]apiclient.CustomFieldDef{
 			{Name: "env", Description: "integration test custom field"},
-		},
+		}, opts.CustomFields...),
+		PortForwards:           opts.PortForwards,
 		Volumes:                opts.Volumes,
 		Description:            "integration test template",
 		Platform:               "container",

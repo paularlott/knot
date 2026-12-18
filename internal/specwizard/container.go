@@ -17,6 +17,7 @@ import (
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"gopkg.in/yaml.v3"
 )
 
@@ -46,6 +47,62 @@ type jobSpec struct {
 	DNSSearch     []string    `yaml:"dns_search,omitempty"`
 	Memory        string      `yaml:"memory,omitempty"`
 	CPUs          interface{} `yaml:"cpus,omitempty"`
+	// The restrictions block is read with restrictionsFromJob; it is only
+	// set here for emitting.
+	Restrictions *yaml.Node `yaml:"restrictions,omitempty"`
+}
+
+// restrictionsFromJob reads a spec's restrictions block for the wizard: nil
+// when there is none, or a reason the wizard cannot show the spec when the
+// block cannot be read (it may use template expressions).
+func restrictionsFromJob(job string) (*apiclient.SpecRestrictions, string) {
+	r, present, err := egress.ParseRestrictions(job)
+	if err != nil {
+		return nil, "the restrictions block cannot be shown in the wizard: " + err.Error()
+	}
+	if !present {
+		return nil, ""
+	}
+	return &apiclient.SpecRestrictions{
+		Network:            apiclient.SpecNetworkRestrictions{Allow: nonNilStrings(r.Network.Allow)},
+		UserSecrets:        r.UserSecrets,
+		SSHKey:             r.SSHKey,
+		Events:             r.Events,
+		UpdateCustomFields: nonNilStrings(r.UpdateCustomFields),
+	}, ""
+}
+
+// restrictionsYAML is the YAML of a restrictions block as the wizard writes
+// it: only what is given, so everything off is `restrictions: {}`. It
+// returns nil for an ordinary space.
+func restrictionsYAML(r *apiclient.SpecRestrictions) *yaml.Node {
+	if r == nil {
+		return nil
+	}
+	n := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
+	if allow := nonNilStrings(r.Network.Allow); len(allow) > 0 {
+		n.Content = append(n.Content, scalarStr("network"), &yaml.Node{
+			Kind:    yaml.MappingNode,
+			Tag:     "!!map",
+			Content: []*yaml.Node{scalarStr("allow"), sequenceNode(allow)},
+		})
+	}
+	if r.UserSecrets {
+		n.Content = append(n.Content, scalarStr("user_secrets"), scalarBool(true))
+	}
+	if r.SSHKey {
+		n.Content = append(n.Content, scalarStr("ssh_key"), scalarBool(true))
+	}
+	if r.Events {
+		n.Content = append(n.Content, scalarStr("events"), scalarBool(true))
+	}
+	if fields := nonNilStrings(r.UpdateCustomFields); len(fields) > 0 {
+		n.Content = append(n.Content, scalarStr("update_custom_fields"), sequenceNode(fields))
+	}
+	if len(n.Content) == 0 {
+		n.Style = yaml.FlowStyle
+	}
+	return n
 }
 
 type authConfig struct {
@@ -120,6 +177,10 @@ func ParseContainerYAML(job, volumes string) (spec *apiclient.UnifiedSpec, wizar
 			Username: js.Auth.Username,
 			Password: js.Auth.Password,
 		}
+	}
+	var restrictionsReason string
+	if spec.Restrictions, restrictionsReason = restrictionsFromJob(job); restrictionsReason != "" {
+		return nil, false, restrictionsReason
 	}
 
 	defs, defsReason := parseLocalStorageDefinitions(volumes)
@@ -363,6 +424,7 @@ func BuildContainerYAML(spec *apiclient.UnifiedSpec, originalJob, originalVolume
 			Password: spec.Auth.Password,
 		}
 	}
+	js.Restrictions = restrictionsYAML(spec.Restrictions)
 
 	out, err := yaml.Marshal(js)
 	if err != nil {
@@ -372,6 +434,18 @@ func BuildContainerYAML(spec *apiclient.UnifiedSpec, originalJob, originalVolume
 
 	volumes = buildLocalStorageDefinitions(spec.Storage, originalVolumes)
 	return job, volumes, nil
+}
+
+// nonNilStrings trims and drops blank entries, returning an empty (not nil)
+// slice.
+func nonNilStrings(in []string) []string {
+	out := []string{}
+	for _, v := range in {
+		if v = strings.TrimSpace(v); v != "" {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // stringToNumericInterface converts a numeric string like "6" or "0.5" to a

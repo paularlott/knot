@@ -26,6 +26,10 @@ const (
 
 	KvmNetworkModeBridged = "bridged"
 	KvmNetworkModeNat     = "nat"
+	// KvmNetworkModeNone is a restricted KVM template's: the VM has no NIC
+	// (its agent reaches the server over vsock), so there is nothing to
+	// address.
+	KvmNetworkModeNone = "none"
 
 	LeafNodeZone = "<leaf-node>"
 
@@ -453,7 +457,13 @@ func (template *Template) IsKvmNat() bool {
 // IsKvmBridged reports whether KVM spaces of this template carry a static
 // IP from the template's network range.
 func (template *Template) IsKvmBridged() bool {
-	return template.Platform == PlatformKvm && template.KvmNetworkMode != KvmNetworkModeNat
+	return template.Platform == PlatformKvm && template.KvmNetworkMode != KvmNetworkModeNat && template.KvmNetworkMode != KvmNetworkModeNone
+}
+
+// IsKvmNoNetwork reports whether KVM spaces of this template have no NIC
+// (a restricted template).
+func (template *Template) IsKvmNoNetwork() bool {
+	return template.Platform == PlatformKvm && template.KvmNetworkMode == KvmNetworkModeNone
 }
 
 // IsNodeRuntime reports whether spaces of this template run directly on a

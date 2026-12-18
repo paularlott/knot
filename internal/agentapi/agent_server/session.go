@@ -47,6 +47,7 @@ type Session struct {
 	UserId                string // owner of the space, used for log sink scoping
 	Username              string // owner's username, attached to mirrored/forwarded logs
 	SpaceName             string // space name, attached to mirrored/forwarded logs
+	ViaRelay              bool   // the agent connected through the relay: the space runs restricted
 	HasCodeServer         bool
 	SSHPort               int
 	VNCHttpPort           int

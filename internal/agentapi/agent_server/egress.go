@@ -1,0 +1,436 @@
+package agent_server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"github.com/paularlott/gossip"
+	"net"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/paularlott/knot/internal/agentapi/msg"
+	"github.com/paularlott/knot/internal/agentapi/relay"
+	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/database"
+	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
+	"github.com/paularlott/knot/internal/log"
+	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/util/audit"
+)
+
+// Egress for restricted spaces. The agent in a restricted space runs an HTTP
+// and SOCKS5 proxy on 127.0.0.1 and asks for each outbound connection over
+// its link with CmdEgressConnect. Every decision is made here: the agent is
+// inside the space being contained and is not trusted.
+
+const (
+	// maxEgressPerSpace caps a space's concurrent egress connections.
+	maxEgressPerSpace = 64
+	// maxEgressTotal caps this server's egress connections, all spaces.
+	maxEgressTotal = 4096
+	// egressIdleTimeout closes an egress connection nothing has moved over
+	// for this long.
+	egressIdleTimeout = 15 * time.Minute
+	// egressDialTimeout bounds resolving and connecting.
+	egressDialTimeout = 10 * time.Second
+)
+
+// Reasons sent back into the space. They are deliberately general: the
+// detail (resolved addresses, dial errors) goes to the server log and the
+// audit log only, so the proxy cannot be used to map the network.
+const (
+	denyInvalid       = "invalid destination"
+	denyNotRestricted = "space is not restricted"
+	denyPolicy        = "egress policy unavailable"
+	denyNotListed     = "not on the template's network allow list"
+	denyRestricted    = "destination not allowed"
+	denyResolve       = "cannot resolve host"
+	denyConnect       = "cannot connect to destination"
+	denyTooMany       = "too many concurrent egress connections"
+)
+
+var (
+	egressActiveMu    sync.Mutex
+	egressActive      = map[string]int{} // by space id
+	egressActiveTotal int
+
+	egressAuditor = &egress.Auditor{Sink: auditEgress}
+)
+
+func init() {
+	RegisterStreamHandler(byte(msg.CmdEgressConnect), handleEgressConnect)
+	egressAuditor.Start()
+}
+
+// egressPolicyForSpace returns the egress policy of a relayed session's
+// space, or nil for a session that did not come through the relay: only a
+// restricted space's agent does, and for any other space the proxy would
+// be a route through the server into its networks. The allowlist is read
+// from the space's resolved spec on every connection, so a template or
+// custom field edit applies at once; a space whose template no longer
+// restricts it gets nothing but the knot server until it restarts.
+func egressPolicyForSpace(session *Session) (*egress.Policy, error) {
+	if !session.ViaRelay {
+		return nil, nil
+	}
+	space, err := database.GetInstance().GetSpace(session.Id)
+	if err != nil || space == nil {
+		return nil, fmt.Errorf("unknown space")
+	}
+	return service.RestrictedOrNone(space).Policy()
+}
+
+// isAgentEndpoint reports whether host:port is the agent listener of this
+// server or of a cluster member. A restricted space must reach those only
+// through the relay, which marks its connections as restricted; reaching one
+// through the proxy (when it shares the server URL's host and port, or is
+// on the allowlist) would register an unmarked session.
+func isAgentEndpoint(host string, port uint16) bool {
+	endpoints := []string{}
+	if cfg := config.GetServerConfig(); cfg != nil {
+		endpoints = append(endpoints, cfg.AgentEndpoint)
+	}
+	if t := service.GetTransport(); t != nil {
+		endpoints = append(endpoints, t.GetAgentEndpoints()...)
+	}
+	for _, ep := range endpoints {
+		h, p, err := net.SplitHostPort(strings.TrimPrefix(strings.ToLower(ep), "srv+"))
+		if err != nil {
+			continue
+		}
+		if strings.TrimSuffix(h, ".") == host && p == strconv.Itoa(int(port)) {
+			return true
+		}
+	}
+	return false
+}
+
+// validEgressHost reports whether host is a DNS name (letters, digits,
+// '-', '_' and dots) or an IP literal. Anything else is refused before it
+// reaches the policy or a resolver.
+func validEgressHost(host string) bool {
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	if net.ParseIP(host) != nil {
+		return true
+	}
+	for _, label := range strings.Split(host, ".") {
+		if label == "" || len(label) > 63 {
+			return false
+		}
+		for _, c := range label {
+			switch {
+			case c >= 'a' && c <= 'z', c >= '0' && c <= '9', c == '-', c == '_':
+			default:
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// serverURLHostPort is the knot server's own URL as host and port; it is
+// always reachable from a restricted space, so file storage, MCP and
+// scripts can call the API.
+func serverURLHostPort() (string, uint16) {
+	cfg := config.GetServerConfig()
+	if cfg == nil {
+		return "", 0
+	}
+	return urlHostPort(cfg.URL)
+}
+
+// urlHostPort returns a URL's lower-case host and its port (the scheme's
+// default when none is given), or "", 0.
+func urlHostPort(raw string) (string, uint16) {
+	if raw == "" {
+		return "", 0
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Hostname() == "" {
+		return "", 0
+	}
+	port := u.Port()
+	if port == "" {
+		if strings.EqualFold(u.Scheme, "https") {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	p, err := strconv.Atoi(port)
+	if err != nil {
+		return "", 0
+	}
+	return strings.ToLower(u.Hostname()), uint16(p)
+}
+
+// clusterAPIEndpoints returns the URLs of the alive members of this
+// server's zone (their api_endpoint gossip metadata). A space's KNOT_SERVER
+// is the URL of the server that started it, but its agent's egress may be
+// served by any server it is connected to.
+var clusterAPIEndpoints = func() []string {
+	t := service.GetTransport()
+	cfg := config.GetServerConfig()
+	if t == nil || cfg == nil {
+		return nil
+	}
+	var out []string
+	for _, n := range t.Nodes() {
+		if n.GetObservedState() != gossip.NodeAlive || n.Metadata.GetString("zone") != cfg.Zone {
+			continue
+		}
+		if ep := n.Metadata.GetString("api_endpoint"); ep != "" {
+			out = append(out, ep)
+		}
+	}
+	return out
+}
+
+// isKnotServerURL reports whether host:port is this server's URL or that
+// of a member of its zone. Such connections are served in process by this
+// server's API, which answers as any server of the cluster would; they are
+// never dialled.
+func isKnotServerURL(host string, port uint16) bool {
+	if h, p := serverURLHostPort(); h != "" && host == h && port == p {
+		return true
+	}
+	for _, ep := range clusterAPIEndpoints() {
+		if h, p := urlHostPort(ep); h != "" && host == h && port == p {
+			return true
+		}
+	}
+	return false
+}
+
+func acquireEgressSlot(spaceId string) bool {
+	egressActiveMu.Lock()
+	defer egressActiveMu.Unlock()
+	if egressActive[spaceId] >= maxEgressPerSpace || egressActiveTotal >= maxEgressTotal {
+		return false
+	}
+	egressActive[spaceId]++
+	egressActiveTotal++
+	return true
+}
+
+func releaseEgressSlot(spaceId string) {
+	egressActiveMu.Lock()
+	defer egressActiveMu.Unlock()
+	egressActive[spaceId]--
+	egressActiveTotal--
+	if egressActive[spaceId] <= 0 {
+		delete(egressActive, spaceId)
+	}
+}
+
+// auditEgress writes an aggregated egress decision to the audit log. It
+// is recorded by the server that made the decision, so needs no leader
+// gating.
+func auditEgress(e egress.AuditEntry) {
+	props := map[string]interface{}{
+		"space_id":   e.SpaceId,
+		"space_name": e.SpaceName,
+		"allowed":    e.Allowed,
+		"count":      e.Count,
+	}
+	if !e.Overflow {
+		props["host"] = e.Host
+		props["port"] = e.Port
+	}
+	if e.Reason != "" {
+		props["reason"] = e.Reason
+	}
+	if e.Summary {
+		props["window_seconds"] = int(e.Window.Seconds())
+	}
+	actor := e.User
+	if actor == "" {
+		actor = e.SpaceName
+	}
+	if err := audit.Log(actor, model.AuditActorTypeUser, model.AuditEventSpaceEgress, e.Details(), &props); err != nil {
+		log.WithGroup("egress").WithError(err).Debug("recording egress audit entry")
+	}
+}
+
+// egressTarget is where an allowed connection goes.
+type egressTarget struct {
+	addrs     []string // host:port to try in order
+	rule      string   // what allowed it
+	inProcess bool     // the knot server URL: served by this server's own HTTP handler, never dialled
+}
+
+// decideEgress applies the policy to host:port: the knot server's own URL
+// is always allowed and served in process (egress_server.go), never
+// dialled; anything else must match an allowlist entry and, once resolved
+// here, be a public address unless the entry names the address. It
+// returns the addresses to dial, or the reason for the space and the
+// detail for the log.
+func decideEgress(ctx context.Context, policy *egress.Policy, host string, port uint16, lookup func(ctx context.Context, host string) ([]net.IP, error)) (*egressTarget, string, string) {
+	portStr := strconv.Itoa(int(port))
+	if isKnotServerURL(host, port) {
+		return &egressTarget{inProcess: true, rule: "knot server URL (served in process)"}, "", ""
+	}
+
+	entry, ok := policy.Match(host, port)
+	if !ok {
+		return nil, denyNotListed, ""
+	}
+
+	var ips []net.IP
+	if entry.IP != nil {
+		ips = []net.IP{entry.IP}
+	} else {
+		var err error
+		ips, err = lookup(ctx, host)
+		if err != nil || len(ips) == 0 {
+			detail := "no addresses"
+			if err != nil {
+				detail = err.Error()
+			}
+			return nil, denyResolve, detail
+		}
+	}
+
+	var addrs []string
+	var refused []string
+	for _, ip := range ips {
+		if egress.AllowedAddress(entry, ip) {
+			addrs = append(addrs, net.JoinHostPort(ip.String(), portStr))
+		} else {
+			refused = append(refused, ip.String())
+		}
+	}
+	if len(addrs) == 0 {
+		return nil, denyRestricted, "resolves only to restricted addresses: " + strings.Join(refused, ", ")
+	}
+	return &egressTarget{addrs: addrs, rule: entry.String()}, "", ""
+}
+
+func lookupIPs(ctx context.Context, host string) ([]net.IP, error) {
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		ips = append(ips, a.IP)
+	}
+	return ips, nil
+}
+
+func handleEgressConnect(stream net.Conn, session *Session) {
+	logger := log.WithGroup("egress")
+
+	stream.SetReadDeadline(time.Now().Add(30 * time.Second))
+	var req msg.EgressConnect
+	if err := msg.ReadMessage(stream, &req); err != nil {
+		logger.WithError(err).Warn("reading egress request")
+		return
+	}
+	stream.SetReadDeadline(time.Time{})
+	host := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(req.Host), "."))
+
+	decision := egress.Decision{SpaceId: session.Id, SpaceName: session.SpaceName, User: session.Username, Host: host, Port: req.Port}
+
+	// deny answers the space with a general reason and keeps the detail
+	// for the log and audit.
+	deny := func(reason, detail string) {
+		logger.Warn("egress denied", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
+			"host", host, "port", req.Port, "reason", reason, "detail", detail)
+		decision.Reason = reason
+		if detail != "" {
+			decision.Reason = reason + ": " + detail
+		}
+		egressAuditor.Record(decision)
+		msg.WriteMessage(stream, &msg.EgressConnectResponse{Allowed: false, Error: reason})
+	}
+
+	if req.Port == 0 || !validEgressHost(host) {
+		deny(denyInvalid, "")
+		return
+	}
+
+	policy, err := egressPolicyForSpace(session)
+	if err != nil {
+		deny(denyPolicy, err.Error())
+		return
+	}
+	if policy == nil {
+		deny(denyNotRestricted, "")
+		return
+	}
+
+	if !acquireEgressSlot(session.Id) {
+		deny(denyTooMany, "")
+		return
+	}
+	defer releaseEgressSlot(session.Id)
+
+	ctx, cancel := context.WithTimeout(context.Background(), egressDialTimeout)
+	defer cancel()
+
+	if isAgentEndpoint(host, req.Port) {
+		deny(denyRestricted, "an agent listener is reached through the relay, not the proxy")
+		return
+	}
+
+	target, reason, detail := decideEgress(ctx, policy, host, req.Port, lookupIPs)
+	if target == nil {
+		deny(reason, detail)
+		return
+	}
+
+	if target.inProcess {
+		api := getInProcessAPI()
+		if api == nil {
+			deny(denyConnect, "the in-process API server is not running")
+			return
+		}
+		logger.Debug("egress to the knot server URL, served in process", "space_id", session.Id, "space", session.SpaceName, "user", session.Username)
+		// Not recorded as Space Egress: this is the knot server itself
+		// (API calls, and port forwards set up from outside the space), not
+		// network access; what it does is audited where it is done.
+		if err := msg.WriteMessage(stream, &msg.EgressConnectResponse{Allowed: true}); err != nil {
+			return
+		}
+		if err := api.serve(stream, session.Id); err != nil {
+			logger.WithError(err).Debug("in-process API connection", "space_id", session.Id)
+		}
+		return
+	}
+
+	// Dial the checked addresses themselves, so the name cannot be
+	// re-resolved to somewhere else.
+	var upstream net.Conn
+	var dialErrs []error
+	for _, addr := range target.addrs {
+		upstream, err = (&net.Dialer{}).DialContext(ctx, "tcp", addr)
+		if err == nil {
+			break
+		}
+		dialErrs = append(dialErrs, err)
+	}
+	if upstream == nil {
+		deny(denyConnect, errors.Join(dialErrs...).Error())
+		return
+	}
+
+	logger.Info("egress allowed", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
+		"host", host, "port", req.Port, "addr", upstream.RemoteAddr().String(), "rule", target.rule)
+	decision.Allowed = true
+	decision.Reason = target.rule
+	egressAuditor.Record(decision)
+
+	if err := msg.WriteMessage(stream, &msg.EgressConnectResponse{Allowed: true}); err != nil {
+		upstream.Close()
+		return
+	}
+	relay.Pipe(stream, upstream, egressIdleTimeout)
+}

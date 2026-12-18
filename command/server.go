@@ -12,18 +12,22 @@ import (
 	"os/signal"
 	"path/filepath"
 	"regexp"
+	goruntime "runtime"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/paularlott/knot/build"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
+	"github.com/paularlott/knot/internal/agentapi/relay"
 	"github.com/paularlott/knot/internal/api"
 	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/chat"
 	"github.com/paularlott/knot/internal/cluster"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	containerHelper "github.com/paularlott/knot/internal/container/helper"
+	"github.com/paularlott/knot/internal/container/kvm"
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -74,6 +78,25 @@ var ServerCmd = &cli.Command{
 			ConfigPath:   []string{"server.listen_agent"},
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_LISTEN_AGENT"},
 			DefaultValue: "127.0.0.1:3010",
+		},
+		&cli.BoolFlag{
+			Name:       "restricted-selinux-relabel",
+			Usage:      "Add the SELinux relabel option (:z) to the relay socket and resolv.conf mounts of restricted spaces. Needed on SELinux hosts; leave off elsewhere.",
+			ConfigPath: []string{"server.restricted.selinux_relabel"},
+			EnvVars:    []string{config.CONFIG_ENV_PREFIX + "_RESTRICTED_SELINUX_RELABEL"},
+		},
+		&cli.StringFlag{
+			Name:       "restricted-socket-dir",
+			Usage:      "The directory holding the relay socket restricted spaces' agents reach the server through; it is mounted into those spaces (default ~/.knot/relay). On macOS, restricted Apple containers publish their sockets under its apple/ subdirectory instead.",
+			ConfigPath: []string{"server.restricted.socket_dir"},
+			EnvVars:    []string{config.CONFIG_ENV_PREFIX + "_RESTRICTED_SOCKET_DIR"},
+		},
+		&cli.IntFlag{
+			Name:         "restricted-vsock-port",
+			Usage:        "The vsock port the relay listens on for the agents of restricted KVM spaces, which have no network device. 0 disables restricted KVM spaces on this server.",
+			ConfigPath:   []string{"server.restricted.vsock_port"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_RESTRICTED_VSOCK_PORT"},
+			DefaultValue: relay.DefaultVsockPort,
 		},
 		&cli.StringFlag{
 			Name:         "listen-tunnel",
@@ -1499,6 +1522,10 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 			return serverCtx
 		},
 	}
+	// Restricted spaces reach the server URL through their egress proxy;
+	// those connections are served by this handler in process, behind the
+	// restricted spaces' allowlist.
+	agent_server.SetInProcessAPI(server, middleware.RestrictedChannel)
 
 	go func() {
 		for {
@@ -1567,10 +1594,66 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	if err != nil {
 		logger.WithError(err).Fatal("failed to build agent TLS certificate")
 	}
-	agent_server.ListenAndServe(util.FixListenAddress(cfg.ListenAgent), &tls.Config{
+	agentListen := util.FixListenAddress(cfg.ListenAgent)
+	agent_server.ListenAndServe(agentListen, &tls.Config{
 		Certificates: []tls.Certificate{agentCert},
 		MinVersion:   tls.VersionTLS12,
 	})
+
+	// Start the relay restricted spaces' agents reach the agent listeners
+	// through: they have no network device, only this socket's directory
+	// mounted in.
+	container.SetAgentZipSource(web.AgentZip)
+	netRestrictionRelay := &relay.Server{
+		Dir:              cfg.RestrictedSocketDir,
+		OwnEndpoint:      cfg.AgentEndpoint,
+		OwnListen:        agentListen,
+		ClusterEndpoints: cluster.GetAgentEndpoints,
+	}
+	// Only a Linux server can share a socket with its containers; elsewhere
+	// they run in a VM the socket can't reach, and placement keeps restricted
+	// spaces off this node.
+	if goruntime.GOOS == "linux" {
+		if err := netRestrictionRelay.Start(); err != nil {
+			logger.WithError(err).Warn("restricted spaces unavailable: relay socket not started")
+		} else {
+			runtime.SetNetRestrictionRelayReady(true)
+			if !cfg.RestrictedRelabel && selinuxEnforcing() {
+				logger.Warn("SELinux is enforcing: restricted spaces' agents may be denied the relay socket; set server.restricted.selinux_relabel")
+			}
+		}
+		// Restricted KVM spaces have no NIC either: their agent reaches the
+		// same relay over vsock.
+		// A host without vsock support only matters if it runs KVM.
+		if cfg.RestrictedVsockPort > 0 {
+			netRestrictionRelay.VsockPeerName = kvm.DomainForCID
+			if err := netRestrictionRelay.StartVsock(uint32(cfg.RestrictedVsockPort)); err != nil {
+				if runtime.DetectKVMAvailable() {
+					logger.WithError(err).Warn("restricted KVM spaces unavailable: relay vsock listener not started")
+				} else {
+					logger.WithError(err).Debug("relay vsock listener not started")
+				}
+			} else {
+				runtime.SetKVMNetRestrictionRelayReady(true)
+			}
+		}
+		defer netRestrictionRelay.Close()
+	}
+	// Apple containers each run in their own VM, out of the socket's
+	// reach; the agent of a restricted one listens on a socket Apple
+	// publishes on the host, and the relay dials it.
+	if goruntime.GOOS == "darwin" {
+		if _, err := netRestrictionRelay.StartReverse(); err != nil {
+			logger.WithError(err).Warn("restricted Apple container spaces unavailable: relay not started")
+		} else {
+			runtime.SetAppleNetRestrictionRelayReady(true)
+		}
+		defer netRestrictionRelay.Close()
+	}
+
+	// Advertise the runtimes the relay made available for restricted spaces now, not at the
+	// next metadata refresh.
+	cluster.RefreshRuntimeMetadata()
 
 	// Start a tunnel server only if using different addresses
 	if cfg.ListenTunnel != "" && !sameAddress {
@@ -1617,6 +1700,24 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	fmt.Print("\r")
 	logger.Info("shutdown")
 	return nil
+}
+
+// selinuxEnforcing reports whether SELinux is enforcing on this host.
+func selinuxEnforcing() bool {
+	b, err := os.ReadFile("/sys/fs/selinux/enforce")
+	return err == nil && strings.TrimSpace(string(b)) == "1"
+}
+
+// netRestrictionSocketDir returns the relay socket directory: the configured
+// one, else ~/.knot/relay.
+func netRestrictionSocketDir(dir string) string {
+	if dir != "" {
+		return absPath(dir)
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, ".knot", "relay")
+	}
+	return filepath.Join(os.TempDir(), "knot-relay")
 }
 
 // envFallback returns v when non-empty, otherwise the named environment
@@ -1736,6 +1837,9 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		DesktopMode:            cmd.Name == "knot",
 		Listen:                 cmd.GetString("listen"),
 		ListenAgent:            cmd.GetString("listen-agent"),
+		RestrictedSocketDir:    netRestrictionSocketDir(cmd.GetString("restricted-socket-dir")),
+		RestrictedRelabel:      cmd.GetBool("restricted-selinux-relabel"),
+		RestrictedVsockPort:    cmd.GetInt("restricted-vsock-port"),
 		URL:                    cmd.GetString("url"),
 		AgentEndpoint:          cmd.GetString("agent-endpoint"),
 		WildcardDomain:         cmd.GetString("wildcard-domain"),

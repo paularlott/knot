@@ -121,6 +121,7 @@ window.spacesListComponent = function (
       show: false,
       loading: false,
       clearing: false,
+      isOwner: false, // only the owner may lift restrictions
       spaceId: "",
       spaceName: "",
       data: null,
@@ -1069,6 +1070,7 @@ window.spacesListComponent = function (
       target.has_jobs = space.has_jobs === true;
       target.jobs_enabled = space.jobs_enabled === true;
       target.restricted = space.restricted === true;
+      target.network_restricted = space.network_restricted === true;
       target.is_deployed = space.is_deployed;
       target.is_pending = space.is_pending;
       target.is_deleting = space.is_deleting;
@@ -1396,7 +1398,7 @@ window.spacesListComponent = function (
     },
     async openRestrictions(s) {
       const m = this.spaceRestrictions;
-      Object.assign(m, { show: true, loading: true, spaceId: s.space_id, spaceName: s.name, data: null });
+      Object.assign(m, { show: true, loading: true, spaceId: s.space_id, spaceName: s.name, isOwner: s.user_id === userId, data: null });
       try {
         const response = await fetch(`/api/spaces/${s.space_id}/restrictions`);
         if (response.status === 401) {
@@ -1421,6 +1423,7 @@ window.spacesListComponent = function (
       if (r.files === "none") return "Off";
       let text = "All buckets";
       if (r.limit_buckets) text = r.buckets.length ? "Only these buckets" : "No buckets";
+      else if (r.template_restrictions) text = "No buckets unless granted";
       return r.files === "ro" ? `${text}, read-only` : text;
     },
     async clearRestrictions() {
@@ -2558,11 +2561,12 @@ window.spacesListComponent = function (
 
         // Pools can't back bridged KVM templates — their spaces need an IP
         // address chosen at creation, which nothing picks for a pool member.
-        // NAT KVM templates are fine (no addresses to assign).
+        // NAT and restricted (no NIC) KVM templates are fine (no addresses
+        // to assign).
         if (
           this.templateSelector.intent === "pool" &&
           template.platform === "kvm" &&
-          (template.kvm_network_mode || "") !== "nat"
+          !["nat", "none"].includes(template.kvm_network_mode || "")
         ) {
           showRow = false;
         }

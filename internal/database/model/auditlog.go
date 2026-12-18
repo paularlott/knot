@@ -152,6 +152,10 @@ const (
 	// server.audit.space_sessions.
 	AuditEventSpaceSessionOpen = "Space Session Open"
 
+	// Outbound connections a restricted space asked its egress proxy for,
+	// allowed or denied; repeats are aggregated per minute.
+	AuditEventSpaceEgress = "Space Egress"
+
 	// API tokens (user-managed; OAuth flow tokens are not audited)
 	AuditEventTokenCreate = "Token Create"
 	AuditEventTokenUpdate = "Token Update"

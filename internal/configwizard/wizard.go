@@ -30,6 +30,13 @@ type Form struct {
 	DockerHost string `json:"docker_host" msgpack:"docker_host"`
 	PodmanHost string `json:"podman_host" msgpack:"podman_host"`
 
+	// Restricted spaces: the relay socket directory (blank for the default),
+	// the SELinux relabel option and the relay's vsock port for restricted
+	// KVM spaces (nil for the default; 0 turns them off).
+	RestrictedSocketDir string `json:"restricted_socket_dir" msgpack:"restricted_socket_dir"`
+	RestrictedRelabel   bool   `json:"restricted_selinux_relabel" msgpack:"restricted_selinux_relabel"`
+	RestrictedVsockPort *int   `json:"restricted_vsock_port" msgpack:"restricted_vsock_port"`
+
 	DBType       string `json:"db_type" msgpack:"db_type"`
 	SessionRedis bool   `json:"session_redis" msgpack:"session_redis"`
 	Nameservers  string `json:"nameservers" msgpack:"nameservers"`

@@ -79,9 +79,12 @@ func HandleGetClusterInfo(w http.ResponseWriter, r *http.Request) {
 		metadata["allocated_spaces"] = fmt.Sprintf("%d", allocated)
 		metadata["running_spaces"] = fmt.Sprintf("%d", running)
 		if nodeId == localNodeId {
-			if runtimes := runtime.DetectAllAvailableRuntimes(); len(runtimes) > 0 {
+			// The gossiped runtimes include kvm; report the same, and the
+			// runtimes this node can restrict spaces on.
+			if runtimes := runtime.DetectAllAvailableRuntimesWithKVM(); len(runtimes) > 0 {
 				metadata["runtimes"] = strings.Join(runtimes, ",")
 			}
+			metadata["restricted"] = strings.Join(runtime.DetectNetRestrictionRuntimes(), ",")
 		}
 
 		response = append(response, apiclient.ClusterNodeInfo{
@@ -103,9 +106,10 @@ func HandleGetClusterInfo(w http.ResponseWriter, r *http.Request) {
 			"allocated_spaces": fmt.Sprintf("%d", allocated),
 			"running_spaces":   fmt.Sprintf("%d", running),
 		}
-		if runtimes := runtime.DetectAllAvailableRuntimes(); len(runtimes) > 0 {
+		if runtimes := runtime.DetectAllAvailableRuntimesWithKVM(); len(runtimes) > 0 {
 			metadata["runtimes"] = strings.Join(runtimes, ",")
 		}
+		metadata["restricted"] = strings.Join(runtime.DetectNetRestrictionRuntimes(), ",")
 		response = append(response, apiclient.ClusterNodeInfo{
 			Id:       localNodeId,
 			Address:  cfg.Cluster.AdvertiseAddr,

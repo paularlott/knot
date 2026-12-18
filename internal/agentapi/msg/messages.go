@@ -1,7 +1,11 @@
 package msg
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
 	"net"
 	"time"
 
@@ -65,7 +69,8 @@ const (
 	CmdUpdateJobs
 	CmdResolveUserSecret
 	CmdUpdateRestrictions
-	CmdSyncFlush // the server asks the agent's sync projects to send their local changes, as the space is about to stop
+	CmdSyncFlush     // the server asks the agent's sync projects to send their local changes, as the space is about to stop
+	CmdEgressConnect // a restricted space's agent asks the server to open an outbound connection for its egress proxy
 )
 
 func WriteCommand(conn net.Conn, cmdType CmdType) error {
@@ -79,11 +84,46 @@ func ReadCommand(conn net.Conn) (byte, error) {
 	return cmdTypeBuf[0], err
 }
 
+// Message size limits. A message is a 4-byte big-endian length followed by
+// that many bytes of MessagePack.
+//
+// The largest legitimate messages carry file content: a whole-file copy
+// into or out of a space (CmdCopyFile without a byte range, as older
+// clients and server-side scripts still send) holds the entire file, and
+// the API puts no limit on its size. Ranged reads are 4 MB (apiclient) to
+// 8 MB (the agent's cap), script runs carry a script and its libraries,
+// and find/grep results can run to tens of megabytes on a large tree.
+// Everything else is well under a megabyte.
+const (
+	// MaxMessageSize caps any message. Larger file transfers must use
+	// ranged reads; a whole-file copy beyond it fails with
+	// ErrMessageTooLarge rather than having the reader allocate it.
+	MaxMessageSize = 1 << 30 // 1 GiB
+
+	// MaxPreAuthMessageSize caps the messages a server reads from an agent
+	// connection before the agent has proved its registration key (the
+	// Register message and its proof). They hold a space id, a version
+	// and two nonces.
+	MaxPreAuthMessageSize = 64 << 10
+
+	// initialReadBuffer is the most a reader allocates up front; beyond
+	// it the buffer grows only as bytes arrive, so a length field alone
+	// cannot make the reader allocate.
+	initialReadBuffer = 1 << 20
+)
+
+// ErrMessageTooLarge is returned for a message over the reader's or the
+// writer's limit.
+var ErrMessageTooLarge = errors.New("agent protocol message too large")
+
 func WriteMessage(conn net.Conn, payload interface{}) error {
 	// Serialize the payload using MessagePack
 	encodedPayload, err := msgpack.Marshal(payload)
 	if err != nil {
 		return err
+	}
+	if len(encodedPayload) > MaxMessageSize {
+		return fmt.Errorf("%w: %d bytes, the limit is %d", ErrMessageTooLarge, len(encodedPayload), MaxMessageSize)
 	}
 
 	// Write the size of the payload using binary.BigEndian
@@ -107,7 +147,14 @@ func ReadMessage(conn net.Conn, v interface{}) error {
 }
 
 func ReadMessageWithTimeout(conn net.Conn, v interface{}, timeout time.Duration) error {
-	payloadBuf, err := readPayload(conn, timeout)
+	return ReadMessageLimit(conn, v, timeout, MaxMessageSize)
+}
+
+// ReadMessageLimit reads a message of at most maxSize bytes. Use it with
+// MaxPreAuthMessageSize for anything read from a peer that has not
+// authenticated yet.
+func ReadMessageLimit(conn net.Conn, v interface{}, timeout time.Duration, maxSize uint32) error {
+	payloadBuf, err := readPayloadLimit(conn, timeout, maxSize)
 	if err != nil {
 		return err
 	}
@@ -121,30 +168,41 @@ func ReadMessageWithTimeout(conn net.Conn, v interface{}, timeout time.Duration)
 }
 
 func readPayload(conn net.Conn, timeout time.Duration) ([]byte, error) {
+	return readPayloadLimit(conn, timeout, MaxMessageSize)
+}
+
+// readPayloadLimit reads one length-prefixed payload of at most maxSize
+// bytes. The buffer starts at no more than initialReadBuffer and grows as
+// bytes actually arrive, so a peer has to send the bytes it announces
+// before the reader holds memory for them.
+func readPayloadLimit(conn net.Conn, timeout time.Duration, maxSize uint32) ([]byte, error) {
 	// Set a read deadline
 	conn.SetReadDeadline(time.Now().Add(timeout))
 	defer conn.SetReadDeadline(time.Time{})
 
-	// Read the size of the payload
-	sizeBytes := make([]byte, 4)
-	if _, err := conn.Read(sizeBytes); err != nil {
+	// Read the size of the payload; a stream may deliver it in pieces.
+	var sizeBytes [4]byte
+	if _, err := io.ReadFull(conn, sizeBytes[:]); err != nil {
 		return nil, err
 	}
-	payloadSize := binary.BigEndian.Uint32(sizeBytes)
-
-	// Read the payload
-	payloadBuf := make([]byte, payloadSize)
-	var totalRead uint32 = 0
-
-	for totalRead < payloadSize {
-		n, err := conn.Read(payloadBuf[totalRead:])
-		if err != nil {
-			return nil, err
-		}
-		totalRead += uint32(n)
+	payloadSize := binary.BigEndian.Uint32(sizeBytes[:])
+	if payloadSize > maxSize {
+		return nil, fmt.Errorf("%w: %d bytes announced, the limit is %d", ErrMessageTooLarge, payloadSize, maxSize)
 	}
 
-	return payloadBuf, nil
+	initial := payloadSize
+	if initial > initialReadBuffer {
+		initial = initialReadBuffer
+	}
+	buf := bytes.NewBuffer(make([]byte, 0, initial))
+	n, err := io.CopyN(buf, conn, int64(payloadSize))
+	if err != nil {
+		if errors.Is(err, io.EOF) && n < int64(payloadSize) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		return nil, err
+	}
+	return buf.Bytes(), nil
 }
 
 // RegistrationReplyTimeout is how long an agent waits for the server to

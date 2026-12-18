@@ -41,6 +41,10 @@ type PortForwardEntry struct {
 	LocalPort  uint16 `json:"local_port" yaml:"local_port" msgpack:"local_port"`
 	Space      string `json:"space" yaml:"space" msgpack:"space"`
 	RemotePort uint16 `json:"remote_port" yaml:"remote_port" msgpack:"remote_port"`
+	// Temporary marks a forward from a restricted space asked for without
+	// persistent: the server records it only as the grant while it runs,
+	// and drops it when the space stops or its agent restarts.
+	Temporary bool `json:"temporary,omitempty" yaml:"-" msgpack:"temporary,omitempty"`
 }
 
 // Value implements the driver.Valuer interface.
@@ -185,6 +189,22 @@ func (s *Space) LeaseClear() {
 	s.LeaseUserId = ""
 	s.LeaseExpiresAt = nil
 	s.LeaseExtensions = 0
+}
+
+// DropTemporaryForwards removes the temporary forwards from the space's
+// recorded forwards, reporting whether it held any.
+func (s *Space) DropTemporaryForwards() bool {
+	kept := make([]PortForwardEntry, 0, len(s.PortForwards))
+	for _, pf := range s.PortForwards {
+		if !pf.Temporary {
+			kept = append(kept, pf)
+		}
+	}
+	if len(kept) == len(s.PortForwards) {
+		return false
+	}
+	s.PortForwards = kept
+	return true
 }
 
 func NewSpace(name string, description string, userId string, templateId string, shell string, altNames *[]AltNameEntry, zone string, iconURL string, customFields []SpaceCustomField) *Space {

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
+	"net"
 	"sync"
 	"time"
 
@@ -472,7 +473,7 @@ func ListenAndServe(listen string, tlsConfig *tls.Config) {
 			logger.Fatal("agent listener requires a TLS configuration")
 		}
 
-		listener, err := tls.Listen("tcp", listen, tlsConfig)
+		listener, err := net.Listen("tcp", listen)
 		if err != nil {
 			logger.Fatal("Error starting agent listener", "err", err)
 		}
@@ -486,8 +487,17 @@ func ListenAndServe(listen string, tlsConfig *tls.Config) {
 				continue
 			}
 
-			// Start a new goroutine to handle the connection
-			go handleAgentConnection(conn)
+			// Start a new goroutine to handle the connection: note whether
+			// it came through the relay, then run TLS over it.
+			go func(conn net.Conn) {
+				raw, relayed, err := readRelayedMarker(conn)
+				if err != nil {
+					logger.WithError(err).Debug("agent connection closed before TLS")
+					conn.Close()
+					return
+				}
+				handleAgentConnection(tls.Server(raw, tlsConfig), relayed)
+			}(conn)
 		}
 	}()
 }

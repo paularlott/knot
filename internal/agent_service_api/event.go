@@ -2,6 +2,7 @@ package agent_service_api
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 
@@ -53,12 +54,20 @@ func handleEvent(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent client not available", http.StatusServiceUnavailable)
 		return
 	}
+	writeEventOutcome(w, agentClient.ReportEvent(event))
+}
 
-	if err := agentClient.ReportEvent(event); err != nil {
+// writeEventOutcome answers with the delivery outcome; a server's refusal (a
+// restricted space without restrictions events: true) is passed on.
+func writeEventOutcome(w http.ResponseWriter, err error) {
+	var refused *msg.ServerRefusal
+	switch {
+	case err == nil:
+		w.WriteHeader(http.StatusAccepted)
+	case errors.As(err, &refused):
+		http.Error(w, refused.Message, http.StatusForbidden)
+	default:
 		log.Error("failed to deliver event to any server", "error", err)
 		http.Error(w, "failed to deliver event: "+err.Error(), http.StatusBadGateway)
-		return
 	}
-
-	w.WriteHeader(http.StatusAccepted)
 }

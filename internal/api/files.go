@@ -38,17 +38,30 @@ func filesContext(w http.ResponseWriter, r *http.Request) (*filestore.Store, *mo
 		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "Account is not active"})
 		return nil, nil, nil, false
 	}
-	limitToSpace(p, api_utils.RequestSpace(r))
+	limitToSpace(p, api_utils.RequestSpace(r), api_utils.RequestRestrictions(r) != nil)
 	p.Writer = r.Header.Get(apiclient.FileWriterHeader)
 	return store, user, p, true
 }
 
-// limitToSpace caps p to the buckets a restricted space may still reach.
-func limitToSpace(p *filestore.Principal, space *model.Space) {
-	if space == nil || !space.Restrictions.Active {
+// limitToSpace caps p to the buckets a space may still reach: those its
+// run-time restrictions grant, and for a restricted space (restricted)
+// none unless granted.
+func limitToSpace(p *filestore.Principal, space *model.Space, restricted bool) {
+	if space == nil {
 		return
 	}
 	restrictions := space.Restrictions
+	if restricted {
+		if !restrictions.Active {
+			restrictions = model.SpaceRestrictions{Active: true}
+		}
+		if !restrictions.LimitBuckets {
+			restrictions.LimitBuckets, restrictions.Buckets = true, nil
+		}
+	}
+	if !restrictions.Active {
+		return
+	}
 	p.IsAdmin, p.CanShare, p.CanTransfer = false, false, false
 	p.Limit = func(bucketId string) int {
 		switch allowed, readOnly := restrictions.BucketAccess(bucketId); {

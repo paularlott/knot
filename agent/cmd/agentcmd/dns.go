@@ -67,3 +67,53 @@ func startResidentResolver() (*dns.DNSServer, func()) {
 		}
 	}
 }
+
+// netRestrictedResolverRecords are the names a restricted space's resolver
+// answers: localhost and the space's own host name, all on loopback.
+func netRestrictedResolverRecords(hostname string) []string {
+	names := []string{"localhost", "localhost.localdomain", "ip6-localhost"}
+	if h := strings.TrimSuffix(strings.TrimSpace(hostname), "."); h != "" && !strings.ContainsAny(h, "| ") {
+		names = append(names, h)
+	}
+	records := make([]string, 0, len(names)*2)
+	for _, n := range names {
+		records = append(records, "A|"+n+"|127.0.0.1", "AAAA|"+n+"|::1")
+	}
+	return records
+}
+
+// startNetworkRestrictedResolver starts the resolver of a restricted space on
+// 127.0.0.1:53, the only nameserver in the resolv.conf knot mounts into the
+// space. The space has no network, so there is nowhere to forward to: it
+// answers localhost and the space's host name, and gives every other name
+// an immediate negative answer so tools that resolve before connecting fail
+// at once instead of timing out. Proxy-aware software hands names to the
+// egress proxy and never asks.
+func startNetworkRestrictedResolver() (*dns.DNSServer, func()) {
+	hostname, _ := os.Hostname()
+	return startNetworkRestrictedResolverOn("127.0.0.1:53", hostname)
+}
+
+func startNetworkRestrictedResolverOn(addr, hostname string) (*dns.DNSServer, func()) {
+	logger := log.WithGroup("agent-dns")
+
+	server, err := dns.NewDNSServer(dns.DNSServerConfig{
+		ListenAddr: addr,
+		DefaultTTL: 300,
+		Records:    netRestrictedResolverRecords(hostname),
+	})
+	if err != nil {
+		logger.WithError(err).Error("failed to create restricted space DNS resolver")
+		return nil, nil
+	}
+	if err := server.Start(); err != nil {
+		logger.WithError(err).Error("failed to start restricted space DNS resolver")
+		return nil, nil
+	}
+	logger.Info("restricted space DNS resolver listening, answering local names only", "address", addr)
+	return server, func() {
+		if err := server.Stop(); err != nil {
+			logger.WithError(err).Warn("error stopping restricted space DNS resolver")
+		}
+	}
+}

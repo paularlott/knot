@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/agentapi/relay"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
@@ -150,16 +151,28 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 	}
 	spec.Volumes = container.ResolveManagedPathBinds(spec.Volumes, space.VolumeData)
 
+	// A restricted space gets no network: its agent listens on a socket
+	// published to the host, which the relay dials, and everything else
+	// goes through the agent's egress proxy. See applyRestriction.
+	iso, err := applyRestriction(template, job, space, &spec)
+	if err != nil {
+		return err
+	}
+
 	// When agent DNS is enabled, point the container's sole nameserver at the
 	// in-container agent resolver (127.0.0.1) and expose KNOT_SERVER_RESOLVE so
 	// the entrypoint's agent fetch reaches the server without DNS. If the
 	// server can't resolve its own hostname, refuse to start the space.
-	agentDNS, err := container.BuildAgentDNSInjection()
-	if err != nil {
-		return err
+	// Restricted spaces have nowhere to forward queries to, and get their own
+	// resolv.conf.
+	if iso == nil {
+		agentDNS, err := container.BuildAgentDNSInjection()
+		if err != nil {
+			return err
+		}
+		spec.Environment = append(spec.Environment, agentDNS.Env...)
+		spec.DNS = append(spec.DNS, agentDNS.DNS...)
 	}
-	spec.Environment = append(spec.Environment, agentDNS.Env...)
-	spec.DNS = append(spec.DNS, agentDNS.DNS...)
 
 	db := database.GetInstance()
 	space.IsPending = true
@@ -243,6 +256,10 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 			args = append(args, "--cpus", spec.CPUs)
 		}
 
+		if iso != nil {
+			args = append(args, iso.args()...)
+		}
+
 		args = append(args, spec.Image)
 		args = append(args, spec.Command...)
 
@@ -273,6 +290,11 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 			return
 		}
 		c.logger.Debug("container running,", "spec_containername", spec.ContainerName, "containerid", containerID)
+		if iso != nil {
+			// Start dialling the agent's published socket now rather than
+			// at the next scan.
+			relay.KickReverse()
+		}
 
 		db := database.GetInstance()
 		oldSpace := *space
@@ -447,11 +469,18 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 			}
 		}
 
+		removeNetRestrictionFiles(space.Id)
+
 		oldSpace := *space
 		space.IsPending = false
 		space.IsDeployed = false
 		space.UpdatedAt = hlc.Now()
-		err = db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"})
+		// A stopped space's temporary forwards have ended with its agent.
+		fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+		if space.DropTemporaryForwards() {
+			fields = append(fields, "PortForwards")
+		}
+		err = db.SaveSpace(space, fields)
 		if err != nil {
 			c.logger.Error("deleting space job error", "space_id", space.Id)
 			return
@@ -764,6 +793,7 @@ func (c *AppleClient) CleanupSpaceArtifacts(space *model.Space) error {
 			return appleCleanupError("remove migrated space container", containerRef, err, output)
 		}
 	}
+	removeNetRestrictionFiles(space.Id)
 
 	for volName, data := range space.VolumeData {
 		if data.Type == container.ManagedPathType {
@@ -835,6 +865,7 @@ func (c *AppleClient) StopSpaceRuntime(space *model.Space) error {
 	if err != nil && !isIgnorableAppleCleanupOutput(string(output)) {
 		return err
 	}
+	removeNetRestrictionFiles(space.Id)
 
 	return nil
 }

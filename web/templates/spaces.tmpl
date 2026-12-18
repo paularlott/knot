@@ -654,7 +654,31 @@
             <p x-show="spaceRestrictions.loading" class="text-gray-500 dark:text-gray-400">Loading…</p>
             <template x-if="spaceRestrictions.data">
               <div>
-                <p class="mb-4 text-gray-600 dark:text-gray-300">This space has these restrictions, until they're lifted:</p>
+                <template x-if="spaceRestrictions.data.template_restrictions">
+                  <div class="mb-4">
+                    <p class="mb-2 text-gray-600 dark:text-gray-300">Its template restricts it: no network device, and no knot API from inside. Edit the template to change this.</p>
+                    <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
+                      <dt class="font-medium text-gray-900 dark:text-white">Network</dt>
+                      <dd>
+                        <span x-text="spaceRestrictions.data.template_restrictions.allow.length ? 'The knot server and these destinations' : 'The knot server only'"></span>
+                        <ul x-show="spaceRestrictions.data.template_restrictions.allow.length" class="mt-1 space-y-0.5">
+                          <template x-for="e in spaceRestrictions.data.template_restrictions.allow" :key="e">
+                            <li class="font-mono break-all" x-text="e"></li>
+                          </template>
+                        </ul>
+                      </dd>
+                      <dt class="font-medium text-gray-900 dark:text-white">SSH key</dt>
+                      <dd x-text="spaceRestrictions.data.template_restrictions.ssh_key ? 'Given' : 'Withheld'"></dd>
+                      <dt class="font-medium text-gray-900 dark:text-white">Secrets</dt>
+                      <dd x-text="spaceRestrictions.data.template_restrictions.user_secrets ? 'Allowed' : 'Withheld'"></dd>
+                      <dt class="font-medium text-gray-900 dark:text-white">Events</dt>
+                      <dd x-text="spaceRestrictions.data.template_restrictions.events ? 'Allowed' : 'Withheld'"></dd>
+                      <dt class="font-medium text-gray-900 dark:text-white">Custom fields</dt>
+                      <dd x-text="spaceRestrictions.data.template_restrictions.update_custom_fields.length ? 'May update ' + spaceRestrictions.data.template_restrictions.update_custom_fields.join(', ') : 'None it may update'"></dd>
+                    </dl>
+                  </div>
+                </template>
+                <p x-show="spaceRestrictions.data.restricted" class="mb-4 text-gray-600 dark:text-gray-300">This space has these restrictions, until they're lifted:</p>
                 <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2">
                   {{ if .filesEnabled }}
                   <dt class="font-medium text-gray-900 dark:text-white">Files</dt>
@@ -672,15 +696,16 @@
                     </template>
                   </dd>
                   {{ end }}
-                  <dt class="font-medium text-gray-900 dark:text-white">Other access</dt>
-                  <dd x-text="spaceRestrictions.data.locked ? 'Locked: restart and shut down only' : 'Confined to this space'"></dd>
+                  <dt x-show="spaceRestrictions.data.restricted" class="font-medium text-gray-900 dark:text-white">Other access</dt>
+                  <dd x-show="spaceRestrictions.data.restricted" x-text="spaceRestrictions.data.locked ? 'Locked: restart and shut down only' : 'Confined to this space'"></dd>
                 </dl>
+                <p x-show="spaceRestrictions.data.template_restrictions" class="mt-4 text-gray-600 dark:text-gray-300">Edit the space to choose the buckets it reaches.</p>
               </div>
             </template>
           </div>
           <div class="ui-modal-footer">
               <button @click="spaceRestrictions.show = false" type="button" class="ui-button-secondary">Close</button>
-              <button @click="clearRestrictions()" type="button" class="ui-button-danger whitespace-nowrap" :disabled="spaceRestrictions.clearing || !spaceRestrictions.data?.restricted">Lift restrictions</button>
+              <button x-show="spaceRestrictions.isOwner" @click="clearRestrictions()" type="button" class="ui-button-danger whitespace-nowrap" :disabled="spaceRestrictions.clearing || !spaceRestrictions.data?.restricted">Lift restrictions</button>
           </div>
         </div>
       </div>

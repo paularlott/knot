@@ -10,6 +10,8 @@ import (
 type DockerClient struct {
 	httpClient *rest.HTTPClient
 	Logger     logger.Logger
+	// Runtime is "docker", or "podman" for the embedding podman client.
+	Runtime string
 }
 
 // SetHTTPClient allows embedding types (e.g. PodmanClient) to override the HTTP client.
@@ -31,5 +33,6 @@ func NewClient() *DockerClient {
 	return &DockerClient{
 		httpClient: hc,
 		Logger:     log.WithGroup("docker"),
+		Runtime:    "docker",
 	}
 }

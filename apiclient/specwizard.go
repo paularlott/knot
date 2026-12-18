@@ -152,6 +152,10 @@ type UnifiedSpec struct {
 	// at save time. Ignored by the container and Nomad emitters.
 	KvmNetwork *SpecKvmNetwork `json:"kvm_network,omitempty" msgpack:"kvm_network,omitempty"`
 
+	// Restrictions is the spec's restrictions block (container and KVM
+	// platforms), nil when it has none (an ordinary space).
+	Restrictions *SpecRestrictions `json:"restrictions,omitempty" msgpack:"restrictions,omitempty"`
+
 	// Auth, when non-nil, toggles registry auth for the image pull. The
 	// username/password are stored in the spec as-is; admins who want secret
 	// handling should reference ${{ .var.* }} or ${{ .custom.* }} values.
@@ -174,6 +178,27 @@ type UnifiedSpec struct {
 	// and an optional Docker mount that binds the rendered file into the
 	// container.
 	Templates []NomadTemplate `json:"templates,omitempty" msgpack:"templates,omitempty"`
+}
+
+// SpecRestrictions is a spec's `restrictions:` block; its presence makes
+// the template's spaces restricted, with everything off unless given.
+type SpecRestrictions struct {
+	Network SpecNetworkRestrictions `json:"network" msgpack:"network"`
+	// UserSecrets lets the space read its owner's personal secrets (Knot Pro).
+	UserSecrets bool `json:"user_secrets" msgpack:"user_secrets"`
+	// SSHKey delivers the owner's SSH private key into the space.
+	SSHKey bool `json:"ssh_key" msgpack:"ssh_key"`
+	// Events lets the space raise custom events.
+	Events bool `json:"events" msgpack:"events"`
+	// UpdateCustomFields are the custom fields the space itself may update.
+	UpdateCustomFields []string `json:"update_custom_fields" msgpack:"update_custom_fields"`
+}
+
+// SpecNetworkRestrictions is the `network:` entry of a restrictions block.
+type SpecNetworkRestrictions struct {
+	// Allow is the allowlist, "host:port" or "*.domain:port"; empty means
+	// nothing but the knot server.
+	Allow []string `json:"allow" msgpack:"allow"`
 }
 
 // NomadTemplate models a single Nomad `template {}` block as the wizard

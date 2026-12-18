@@ -31,6 +31,9 @@ var SpaceGetFieldCmd = &cli.Command{
 		if err != nil {
 			return fmt.Errorf("error getting custom field: %w", err)
 		}
+		if response.Error != "" {
+			return fmt.Errorf("error getting custom field: %s", response.Error)
+		}
 
 		fmt.Println(response.Value)
 		return nil

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/paularlott/knot/build"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 
 	"github.com/shamaton/msgpack/v3"
 	"golang.org/x/net/http2"
@@ -78,6 +79,10 @@ type HTTPClient struct {
 	headers     map[string]string
 	accept      []string
 
+	// socketPath is the unix socket a container runtime client talks
+	// over, "" for TCP and for ordinary clients.
+	socketPath string
+
 	// responseCheck, when set, vets every reply before it's read; an error
 	// fails the request.
 	responseCheck func(*http.Response) error
@@ -138,6 +143,9 @@ func NewClient(baseURL string, token string, insecureSkipVerify bool) (*HTTPClie
 	}
 
 	httpClient.HTTPClient.Transport = &http.Transport{
+		// In a restricted space the server is only reachable through the
+		// agent's egress proxy; everywhere else this is no proxy, as before.
+		Proxy:               netrestrictenv.Proxy,
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: insecureSkipVerify},
 		MaxConnsPerHost:     32 * 2,
 		MaxIdleConns:        32 * 2,
@@ -150,6 +158,10 @@ func NewClient(baseURL string, token string, insecureSkipVerify bool) (*HTTPClie
 	if err := http2.ConfigureTransport(httpClient.HTTPClient.Transport.(*http.Transport)); err != nil {
 		return nil, fmt.Errorf("failed to configure HTTP/2: %w", err)
 	}
+
+	// In a restricted space the server URL itself is reached as plain HTTP
+	// through the egress proxy and served in process by the server.
+	netrestrictenv.ConfigureServerTransport(httpClient.HTTPClient.Transport.(*http.Transport), parsed)
 
 	return httpClient, nil
 }
@@ -182,7 +194,8 @@ func parseDockerHost(host string) (socketPath string, isTCP bool, tcpBaseURL str
 
 // NewUnixSocketClient creates an HTTPClient that communicates over a Unix socket
 // or plain TCP, depending on the host string format (same formats Docker accepts).
-// No TLS, no HTTP/2 — Docker/Podman sockets don't use them.
+// No TLS, no HTTP/2 — Docker/Podman sockets don't use them. No proxy either:
+// the runtime is never reached through one.
 func NewUnixSocketClient(host string) (*HTTPClient, error) {
 	socketPath, isTCP, tcpBaseURL := parseDockerHost(host)
 
@@ -225,9 +238,23 @@ func NewUnixSocketClient(host string) (*HTTPClient, error) {
 			Timeout:   10 * time.Second,
 			Transport: transport,
 		},
-		headers: make(map[string]string),
-		accept:  []string{ContentTypeJSON},
+		headers:    make(map[string]string),
+		accept:     []string{ContentTypeJSON},
+		socketPath: socketPath,
 	}, nil
+}
+
+// UnixSocketPath is the unix socket the client talks over, or "" when it
+// talks TCP.
+func (c *HTTPClient) UnixSocketPath() string {
+	return c.socketPath
+}
+
+// IsUnixSocketHost reports whether a Docker-style host string names a unix
+// socket (the default when empty) rather than a TCP endpoint.
+func IsUnixSocketHost(host string) bool {
+	_, isTCP, _ := parseDockerHost(host)
+	return !isTCP
 }
 
 func (c *HTTPClient) SetTimeout(timeout time.Duration) RESTClient {

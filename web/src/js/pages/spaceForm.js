@@ -18,6 +18,13 @@ window.spaceForm = function (
   canSetSpaceStartupScript,
 ) {
   return {
+    // A restricted template's space reaches only the buckets its owner
+    // grants it: buckets lists the owner's, each with granted and readOnly.
+    bucketPicker: false,
+    bucketsError: false,
+    buckets: [],
+    bucketsLoaded: "",
+    spaceOwnerId: "",
     iconList: [],
     scriptList: [],
     dependencyCatalog: [],
@@ -73,6 +80,7 @@ window.spaceForm = function (
     volume_size_valid: {},
     volume_size_label: {},
     isEdit,
+    spaceId,
     stayOnPage: true,
     altNameValid: [],
     descValid: true,
@@ -333,6 +341,7 @@ window.spaceForm = function (
           const space = await spaceResponse.json();
 
           this.formData.name = space.name;
+          this.spaceOwnerId = space.user_id;
           this.formData.description = space.description;
           this.formData.template_id = this.template_id = space.template_id;
           this.formData.shell = space.shell;
@@ -433,16 +442,19 @@ window.spaceForm = function (
         this.customFieldValid = [];
       }
 
+      await this.loadBuckets();
+
       // Get if the template is manual
       this.isManual = this.template
         ? this.template.platform === "manual"
         : false;
       this.isKvm = !!this.template && this.template.platform === "kvm";
-      // Bridged KVM templates take an IP; NAT ones DHCP — no IP to pick.
+      // Bridged KVM templates take an IP; NAT ones DHCP and restricted ones
+      // have no NIC — no IP to pick.
       this.isKvmBridged =
         !!this.template &&
         this.template.platform === "kvm" &&
-        (this.template.kvm_network_mode || "") !== "nat";
+        !["nat", "none"].includes(this.template.kvm_network_mode || "");
       this.startOnCreate = !this.isManual;
 
       if (!isEdit) {
@@ -680,6 +692,61 @@ window.spaceForm = function (
       );
       return this.customFieldValid.every(Boolean);
     },
+    // loadBuckets offers the owner's buckets for a restricted template's
+    // space, ticked as the space is granted them.
+    async loadBuckets() {
+      this.bucketPicker = false;
+      this.bucketsError = false;
+      const own = (isEdit ? this.spaceOwnerId : this.formData.user_id || userId) === userId;
+      if (!this.template.restricted || !own) return;
+      // A failed load shows an error, not an empty picker that a save would
+      // then use to overwrite the real grants.
+      try {
+        const response = await fetch("/api/files/buckets", { headers: { "Content-Type": "application/json" } });
+        if (response.status !== 200) throw new Error("buckets");
+        let granted = [];
+        if (isEdit) {
+          const res = await fetch(`/api/spaces/${spaceId}/restrictions`, { headers: { "Content-Type": "application/json" } });
+          if (res.status !== 200) throw new Error("restrictions");
+          granted = (await res.json()).buckets || [];
+        }
+        this.buckets = ((await response.json()).buckets || [])
+          .filter((b) => b.owner_id === userId)
+          .map((b) => {
+            const g = granted.find((x) => x.name === b.name || x.name === b.display_name);
+            return { name: b.name, display: b.display_name, granted: !!g, readOnly: !!(g && g.read_only) };
+          });
+        this.bucketsLoaded = this.bucketGrants();
+        this.bucketPicker = true;
+      } catch (error) {
+        this.bucketsError = true;
+      }
+    },
+    bucketGrants() {
+      return JSON.stringify(this.buckets.filter((b) => b.granted).map((b) => ({ name: b.name, read_only: b.readOnly })));
+    },
+    // saveBuckets sets the space's bucket list when it changed, and returns
+    // false when that failed.
+    async saveBuckets(id) {
+      const grants = this.bucketGrants();
+      if (!this.bucketPicker || grants === this.bucketsLoaded) return true;
+      try {
+        const response = await fetch(`/api/spaces/${id}/restrict`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ set_buckets: true, buckets: JSON.parse(grants) }),
+        });
+        if (response.status !== 200) {
+          window.knotError("set the space's buckets", response);
+          return false;
+        }
+      } catch (error) {
+        window.knotError("set the space's buckets", error);
+        return false;
+      }
+      this.bucketsLoaded = grants;
+      return true;
+    },
     submitData() {
       let err = false;
       const self = this;
@@ -721,15 +788,20 @@ window.spaceForm = function (
 
       this.loading = true;
 
-      fetch(isEdit ? `/api/spaces/${spaceId}` : "/api/spaces", {
-        method: isEdit ? "PUT" : "POST",
+      fetch(self.isEdit ? `/api/spaces/${self.spaceId}` : "/api/spaces", {
+        method: self.isEdit ? "PUT" : "POST",
         headers: {
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(this.formData),
+        // A new space's buckets go with the create, so it is never made
+        // without them; an edit sets them afterwards.
+        body: JSON.stringify(
+          self.isEdit || !self.bucketPicker ? this.formData : { ...this.formData, buckets: JSON.parse(this.bucketGrants()) },
+        ),
       })
-        .then((response) => {
+        .then(async (response) => {
           if (response.status === 200) {
+            if (!(await self.saveBuckets(self.spaceId))) return;
             self.$dispatch("show-alert", {
               msg: "Space updated",
               type: "success",
@@ -767,11 +839,11 @@ window.spaceForm = function (
           } else if (response.status === 507) {
             self.quotaStorageLimitShow = true;
           } else {
-            window.knotError(isEdit ? "save the space" : "create the space", response);
+            window.knotError(self.isEdit ? "save the space" : "create the space", response);
           }
         })
         .catch((error) => {
-          window.knotError(isEdit ? "save the space" : "create the space", error);
+          window.knotError(self.isEdit ? "save the space" : "create the space", error);
         })
         .finally(() => {
           this.loading = false;

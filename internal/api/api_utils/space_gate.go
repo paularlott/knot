@@ -5,6 +5,7 @@ import (
 
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/util/rest"
 )
 
@@ -22,6 +23,14 @@ func RequestSpace(r *http.Request) *model.Space {
 		return nil
 	}
 	return space
+}
+
+// RequestRestrictions returns the restrictions of the restricted space a
+// request comes from (set by the authentication middleware), or nil when
+// the request is not from a restricted space.
+func RequestRestrictions(r *http.Request) *egress.Restrictions {
+	res, _ := r.Context().Value("space_restrictions").(*egress.Restrictions)
+	return res
 }
 
 // RequestSpaceTemplate returns the template of the space a request comes

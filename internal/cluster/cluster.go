@@ -55,6 +55,11 @@ type Cluster struct {
 	heldLocksMu sync.Mutex
 	heldLocks   map[string]*lock.Lock
 	logger      logger.Logger
+
+	// agentCertFingerprint is this server's agent TLS certificate
+	// fingerprint; agentCerts tracks the zone members serving another.
+	agentCertFingerprint string
+	agentCerts           agentCertWatch
 }
 
 func NewCluster(
@@ -251,6 +256,10 @@ func NewCluster(
 		metadata.SetString("api_endpoint", cfg.URL)
 		metadata.SetString("agent_endpoint", cfg.AgentEndpoint)
 		metadata.SetString("tunnel_server", cfg.TunnelServer)
+		if fp, err := crypt.AgentTLSCertFingerprint(cfg.EncryptionKey); err == nil {
+			cluster.agentCertFingerprint = fp
+			metadata.SetString(AgentCertMetadataKey, fp)
+		}
 		if runtimes := runtime.DetectAllAvailableRuntimesWithKVM(); len(runtimes) > 0 {
 			metadata.SetString("runtimes", strings.Join(runtimes, ","))
 		}
@@ -259,13 +268,7 @@ func NewCluster(
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()
 			for range ticker.C {
-				m := cluster.gossipCluster.LocalMetadata()
-				runtimes := runtime.DetectAllAvailableRuntimesWithKVM()
-				if len(runtimes) > 0 {
-					m.SetString("runtimes", strings.Join(runtimes, ","))
-				} else {
-					m.SetString("runtimes", "")
-				}
+				cluster.RefreshRuntimeMetadata()
 			}
 		}()
 
@@ -339,6 +342,7 @@ func (c *Cluster) trackClusterEndpoints() {
 	}
 	c.agentEndpoints = endPoints
 	c.tunnelServers = tunnelServers
+	c.checkAgentCerts(nodes, cfg.Zone)
 }
 
 // sendToZoneMembers sends a gossip message to every alive node in the same zone.
@@ -676,4 +680,22 @@ func (c *Cluster) unlockResourceLocally(resourceId, unlockToken string) {
 			rl.UpdatedAt = hlc.Now()
 		}
 	}
+}
+
+// RefreshRuntimeMetadata re-detects the runtimes this node offers, and
+// those it can run restricted spaces on, into its gossip metadata. It runs
+// every 30 seconds; the server also calls it once the relay has
+// started, so the node advertises restriction without waiting for the tick.
+func (c *Cluster) RefreshRuntimeMetadata() {
+	if c == nil || c.gossipCluster == nil {
+		return
+	}
+	m := c.gossipCluster.LocalMetadata()
+	runtimes := runtime.DetectAllAvailableRuntimesWithKVM()
+	if len(runtimes) > 0 {
+		m.SetString("runtimes", strings.Join(runtimes, ","))
+	} else {
+		m.SetString("runtimes", "")
+	}
+	m.SetString("restricted", strings.Join(runtime.DetectNetRestrictionRuntimes(), ","))
 }

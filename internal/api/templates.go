@@ -10,6 +10,7 @@ import (
 	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spacejobs"
 	"github.com/paularlott/knot/internal/specvalidate"
@@ -553,6 +554,7 @@ func HandleGetTemplate(w http.ResponseWriter, r *http.Request) {
 
 	// Computed the same way as the list handler
 	data.RuntimeAvailable = service.TemplateRuntimeAvailable(template)
+	data.Restricted = egress.TemplateRestricted(template)
 
 	rest.WriteResponse(http.StatusOK, w, r, data)
 }
@@ -608,6 +610,19 @@ func deriveKvmTemplateNetwork(template *model.Template) string {
 	}
 	if err := yaml.Unmarshal([]byte(template.Job), &spec); err != nil {
 		return "KVM VM specification is not valid YAML: " + err.Error()
+	}
+	// A restricted VM has no NIC: no network block, nothing to address.
+	if egress.TemplateRestricted(template) {
+		if spec.Network != nil {
+			return "a restricted KVM template cannot have a network block: the VM has no network device"
+		}
+		template.KvmNetworkMode = model.KvmNetworkModeNone
+		template.KvmNetworkCidr = ""
+		template.KvmIPRangeStart = ""
+		template.KvmIPRangeEnd = ""
+		template.KvmGateway = ""
+		template.KvmBridge = ""
+		return ""
 	}
 	if spec.Network == nil {
 		return "KVM VM specification must configure a network block (mode, cidr, bridge, ip_range_start, ip_range_end)"

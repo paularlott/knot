@@ -2,6 +2,7 @@ package command_tunnel
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -11,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/agentlink"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/tunnel_server"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 	"github.com/paularlott/knot/internal/util/validate"
 
 	"github.com/paularlott/cli"
@@ -147,6 +149,11 @@ var (
 // runForegroundTunnel opens a foreground web tunnel in this process and blocks
 // until Ctrl-C. Shared by the agent and desktop binaries.
 func runForegroundTunnel(ctx context.Context, cmd *cli.Command, protocol string, port uint16, name string) error {
+	// In a restricted space tunnels are set up from outside; say so rather
+	// than let the server's general refusal answer.
+	if netrestrictenv.InNetworkRestrictedSpace() {
+		return errors.New(netrestrictenv.ForwardRefusal)
+	}
 	cfg := cmdutil.GetServerAddr(cmd)
 	if cfg == nil {
 		return fmt.Errorf("no server configured")

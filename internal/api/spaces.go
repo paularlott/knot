@@ -15,6 +15,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spaceutil"
@@ -246,6 +247,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 		s.HasJobs = len(space.Jobs) > 0
 		s.JobsEnabled = space.JobsEnabled && s.HasJobs
 		s.Restricted = space.Restrictions.Active
+		s.NetworkRestricted = egress.TemplateRestricted(template)
 
 		// Manual agents are started by hand, so their operator needs the
 		// registration key next to the space id. Only for the owner or
@@ -360,6 +362,10 @@ func resolveSpaceShareUserID(db database.DbDriver, requestedUserId string) (stri
 	return targetUser.Id, nil
 }
 
+// selectNodeForSpace is a variable so tests can create a space without a
+// node runtime to put it on.
+var selectNodeForSpace = service.SelectNodeForSpace
+
 func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	request := apiclient.SpaceRequest{}
 	user := r.Context().Value("user").(*model.User)
@@ -373,6 +379,9 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 
 	// Remove any blank alt names, any that match the primary name, and any duplicates
 	request.AltNames = removeBlankAndDuplicates(request.AltNames, request.Name)
+
+	// The caller, before user becomes the space's owner below.
+	caller := user
 
 	// If user give and not our ID and no permission to manage spaces then fail
 	if request.UserId != "" && request.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
@@ -450,7 +459,7 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Select node for space
-	nodeId, err := service.SelectNodeForSpace(template, request.SelectedNodeId)
+	nodeId, err := selectNodeForSpace(template, request.SelectedNodeId)
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
@@ -471,6 +480,26 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	space.Stack = request.Stack
 	space.StackPrefix = request.StackPrefix
 
+	// Buckets are granted as part of the create, checked as set_buckets
+	// checks them, and before anything is saved, so a refusal leaves no
+	// space behind and a space never exists without its buckets.
+	if len(request.Buckets) > 0 {
+		if service.RestrictionsFor(space, template) == nil {
+			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "buckets are granted only to a restricted template's space"})
+			return
+		}
+		if caller.Id != user.Id {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "only the space's owner can set its bucket list"})
+			return
+		}
+		grants, err := resolveRestrictBuckets(space, request.Buckets, false)
+		if err != nil {
+			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+			return
+		}
+		space.Restrictions = model.SpaceRestrictions{Active: true, LimitBuckets: true, Buckets: grants}
+	}
+
 	spaceService := service.GetSpaceService()
 	err = spaceService.CreateSpace(space, user)
 	if err != nil {
@@ -490,6 +519,9 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 			"template_id": space.TemplateId,
 		},
 	)
+	if len(request.Buckets) > 0 {
+		auditRestrictions(r, user, space, fmt.Sprintf("Restricted space %s", space.Name), restrictionsResponse(space))
+	}
 
 	// Return the Token ID
 	rest.WriteResponse(http.StatusCreated, w, r, struct {
@@ -544,8 +576,13 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	// Check if request should be forwarded to another node
+	// Check if request should be forwarded to another node; a restricted
+	// space is not sent to a node that cannot restrict it.
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
+		if refusal := service.SpaceNodeNetRestrictionRefusal(space); refusal != "" {
+			rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: refusal})
+			return
+		}
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
 			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
 		}
@@ -780,8 +817,13 @@ func HandleSpaceRestart(w http.ResponseWriter, r *http.Request) {
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	// Check if request should be forwarded to another node
+	// Check if request should be forwarded to another node; a restricted
+	// space is not sent to a node that cannot restrict it.
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
+		if refusal := service.SpaceNodeNetRestrictionRefusal(space); refusal != "" {
+			rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: refusal})
+			return
+		}
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
 			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
 		}
@@ -939,6 +981,10 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "NAT virtual machines do not use IP addresses"})
 		return
 	}
+	if template.IsKvmNoNetwork() && newIP != "" {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "restricted virtual machines have no network device and no IP address"})
+		return
+	}
 	if template.IsKvmBridged() {
 		if newIP != "" && newIP != space.IPAddress {
 			if space.IsDeployed || space.IsPending || space.IsDeleting {
@@ -1018,6 +1064,15 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// A restricted template must not be left pinned to a node that cannot
+	// restrict it, e.g. after switching an existing space to it.
+	if template.IsNodeRuntime() {
+		if refusal := service.NodeNetRestrictionRefusal(template, space.NodeId); refusal != "" {
+			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: refusal})
+			return
+		}
+	}
+
 	err = spaceService.UpdateSpace(space, user)
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
@@ -1091,6 +1146,12 @@ func HandleSetSpaceCustomField(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
+
+	// A restricted space updates only the fields its template lists.
+	if res := api_utils.RequestRestrictions(r); res != nil && !res.FieldListed(request.Name) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: fmt.Sprintf("this space is restricted: custom field %q is not one it may update", request.Name)})
+		return
+	}
 
 	spaceService := service.GetSpaceService()
 	err = spaceService.SetSpaceCustomField(spaceId, request.Name, request.Value, user)

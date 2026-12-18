@@ -20,6 +20,9 @@ type SpaceRestrictRequest struct {
 	NoSecrets bool                  `json:"no_secrets" msgpack:"no_secrets"`
 	Files     string                `json:"files" msgpack:"files"` // "", "ro" or "none"
 	Buckets   []SpaceRestrictBucket `json:"buckets,omitempty" msgpack:"buckets,omitempty"`
+	// SetBuckets replaces the space's bucket list with Buckets (none given:
+	// no buckets) rather than narrowing it. Only from outside the space.
+	SetBuckets bool `json:"set_buckets,omitempty" msgpack:"set_buckets,omitempty"`
 	// Lock locks the space's processes out of everything but file storage
 	// and personal secrets, which their own restrictions govern, and
 	// restarting or shutting the space down.
@@ -51,6 +54,23 @@ type SpaceRestrictions struct {
 	LimitSecrets bool     `json:"limit_secrets" msgpack:"limit_secrets"`
 	SecretsAllow []string `json:"secrets_allow" msgpack:"secrets_allow"`
 	SecretsDeny  []string `json:"secrets_deny" msgpack:"secrets_deny"`
+	// TemplateRestrictions is what the space's template allows it when the
+	// template restricts it (a restrictions block), nil otherwise. It is
+	// changed only by editing the template; lifting the restrictions above
+	// leaves it as it is. A restricted space reaches no bucket the
+	// restrictions above do not grant.
+	TemplateRestrictions *SpaceTemplateRestrictions `json:"template_restrictions,omitempty" msgpack:"template_restrictions,omitempty"`
+}
+
+// SpaceTemplateRestrictions is what a restricted space's template allows it.
+type SpaceTemplateRestrictions struct {
+	// Allow is the network allowlist as resolved for the space; empty
+	// means nothing but the knot server.
+	Allow              []string `json:"allow" msgpack:"allow"`
+	UserSecrets        bool     `json:"user_secrets" msgpack:"user_secrets"`
+	SSHKey             bool     `json:"ssh_key" msgpack:"ssh_key"`
+	Events             bool     `json:"events" msgpack:"events"`
+	UpdateCustomFields []string `json:"update_custom_fields" msgpack:"update_custom_fields"`
 }
 
 // RestrictSpace adds restrictions to a space and returns them all.

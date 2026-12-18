@@ -267,6 +267,19 @@ func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 		userData.SSHPrivateKey = decryptSSHPrivateKey(user.SSHPrivateKey)
 	}
 
+	// A space's own credential never gets a sign-in secret: the TOTP
+	// secret is a second factor for the user's sign-in, not bound to the
+	// space, and nothing in a space uses it (the web UI's user form, which
+	// does, is driven by a sign-in session). A restricted space doesn't get
+	// its owner's credentials either, as with whoami.
+	if spaceId, _ := r.Context().Value("space_id").(string); spaceId != "" {
+		userData.TOTPSecret = ""
+		if space := api_utils.RequestSpace(r); space == nil || space.Restrictions.Active {
+			userData.ServicePassword = ""
+			userData.SSHPrivateKey = ""
+		}
+	}
+
 	if user.LastLoginAt != nil {
 		t := user.LastLoginAt.UTC()
 		userData.LastLoginAt = &t

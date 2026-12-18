@@ -16,6 +16,7 @@ import (
 	"github.com/paularlott/knot/build"
 	"github.com/paularlott/knot/internal/agentapi/agentproxy"
 	"github.com/paularlott/knot/internal/agentapi/msg"
+	"github.com/paularlott/knot/internal/agentapi/relay"
 	"github.com/paularlott/knot/internal/agentpackages"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database/model"
@@ -183,7 +184,13 @@ func (s *agentServer) ConnectAndServe() {
 
 			// If the server address starts srv+ then resolve the SRV record
 			serverAddr := s.address
-			if strings.HasPrefix(s.address, "srv+") {
+			// Over the local channel the relay resolves SRV names itself:
+			// a restricted space has no DNS.
+			localChannel, chanErr := relay.DialSpecFromEnv()
+			if chanErr != nil {
+				log.WithError(chanErr).Fatal("invalid agent dial setting")
+			}
+			if strings.HasPrefix(s.address, "srv+") && localChannel == nil {
 				hostIPs, err := dns.LookupSRV(s.address[4:])
 				if err != nil || len(hostIPs) == 0 {
 					log.WithError(err).Error("resolving SRV record:")
@@ -219,7 +226,13 @@ func (s *agentServer) ConnectAndServe() {
 				},
 				Config: tlsConfig,
 			}
-			conn, err = dialer.Dial("tcp", serverAddr)
+			if localChannel != nil {
+				// Restricted space: reach the server through the relay
+				// socket, then run the same TLS handshake through it.
+				conn, err = dialViaRelay(localChannel, serverAddr, tlsConfig)
+			} else {
+				conn, err = dialer.Dial("tcp", serverAddr)
+			}
 			if err != nil {
 				log.WithError(err).Error("connecting to server:")
 				time.Sleep(connectRetryDelay)
@@ -238,6 +251,9 @@ func (s *agentServer) ConnectAndServe() {
 				LogSinkPort:   s.agentClient.GetLogSinkPort(),
 				LogSinkFormat: s.agentClient.GetLogSinkFormat(),
 			}
+			s.agentClient.firstRegistrationMutex.Lock()
+			register.FirstRegistration = s.agentClient.firstRegistration
+			s.agentClient.firstRegistrationMutex.Unlock()
 			if cfg.RegistrationKey != "" {
 				register.Nonce, err = crypt.NewAgentNonce()
 				if err != nil {
@@ -1020,4 +1036,23 @@ func pinnedCertVerifier(fingerprint string) func([][]byte, [][]*x509.Certificate
 		}
 		return fmt.Errorf("server certificate does not match the pinned fingerprint")
 	}
+}
+
+// dialViaRelay opens the agent connection to serverAddr through the local
+// relay channel, with the same TLS configuration (and so the same pinned
+// certificate check) as a direct dial.
+func dialViaRelay(spec *relay.DialSpec, serverAddr string, tlsConfig *tls.Config) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	raw, err := spec.Dial(ctx, serverAddr)
+	if err != nil {
+		return nil, err
+	}
+	tlsConn := tls.Client(raw, tlsConfig)
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		raw.Close()
+		return nil, err
+	}
+	return tlsConn, nil
 }

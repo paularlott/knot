@@ -221,6 +221,10 @@ type TemplateDetails struct {
 	// offers the runtime the template needs (always true for manual and
 	// Nomad templates). Only set by GET /api/templates/{template_id}.
 	RuntimeAvailable bool `json:"runtime_available" msgpack:"runtime_available"`
+	// Restricted is set when the template's spaces are restricted (its
+	// spec has a restrictions block). Only set by GET
+	// /api/templates/{template_id}.
+	Restricted bool `json:"restricted,omitempty" msgpack:"restricted,omitempty"`
 }
 
 func (c *ApiClient) GetTemplates(ctx context.Context) (*TemplateList, int, error) {

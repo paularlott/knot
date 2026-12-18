@@ -1624,6 +1624,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
               }
             : { mode: "bridged", cidr: "", bridge: "", ip_range_start: "", ip_range_end: "", gateway: "" },
         auth: s.auth || null,
+        restrictions: this.wizardRestrictions(s.restrictions),
         driver: s.driver || (this.formData.platform === "nomad" ? "docker" : ""),
         templates: toArray(s.templates),
       };
@@ -1640,6 +1641,43 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
     },
     wizardRemoveHostDevice(i) {
       this.specWizard.spec.host_devices.splice(i, 1);
+    },
+    // The restrictions block: null for an ordinary space; otherwise the
+    // network allow list, the SSH key, personal secrets and events switches, and
+    // the custom fields the space may update, all off unless given.
+    wizardRestrictions(r) {
+      if (!r || typeof r !== "object") return null;
+      const toArray = (v) => (Array.isArray(v) ? v : []);
+      return {
+        network: { allow: toArray(r.network?.allow) },
+        ssh_key: r.ssh_key === true,
+        user_secrets: r.user_secrets === true,
+        events: r.events === true,
+        update_custom_fields: toArray(r.update_custom_fields),
+      };
+    },
+    wizardIsRestricted() {
+      return !!this.specWizard.spec.restrictions;
+    },
+    wizardToggleRestricted(on) {
+      this.specWizard.spec.restrictions = on ? this.wizardRestrictions({}) : null;
+    },
+    wizardAddAllow() {
+      if (!this.wizardIsRestricted()) this.wizardToggleRestricted(true);
+      this.specWizard.spec.restrictions.network.allow.unshift("");
+    },
+    wizardRemoveAllow(i) {
+      this.specWizard.spec.restrictions.network.allow.splice(i, 1);
+    },
+    // The template's custom field names, for update_custom_fields.
+    wizardCustomFieldNames() {
+      return (this.formData.custom_fields || []).map((f) => f.name).filter((n) => n);
+    },
+    wizardToggleUpdatableField(name, on) {
+      const fields = this.specWizard.spec.restrictions.update_custom_fields;
+      const i = fields.indexOf(name);
+      if (on && i < 0) fields.push(name);
+      if (!on && i >= 0) fields.splice(i, 1);
     },
     wizardAddEnv() {
       this.specWizard.spec.environment.unshift({ key: "", value: "" });
@@ -2161,6 +2199,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       if (spec.storage && spec.storage.length) parts.push(spec.storage.length + (spec.storage.length > 1 ? " volumes" : " volume"));
       if (spec.templates && spec.templates.length) parts.push(spec.templates.length + (spec.templates.length > 1 ? " templates" : " template"));
       if (spec.cap_add && spec.cap_add.length) parts.push(spec.cap_add.length + (spec.cap_add.length > 1 ? " caps" : " cap"));
+      if (spec.restrictions) parts.push("restricted");
       return parts.join(" · ");
     },
   };

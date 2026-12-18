@@ -27,6 +27,9 @@ type SpaceGetFieldRequest struct {
 
 type SpaceGetFieldResponse struct {
 	Value string `json:"value" msgpack:"value"`
+	// Error is why the field could not be read, the server's refusal
+	// included.
+	Error string `json:"error,omitempty" msgpack:"error,omitempty"`
 }
 
 type UserSecretRequest struct {

@@ -93,6 +93,19 @@ token = ""
 #dc = ""
 #region = ""
 
+# Restricted spaces (templates with a `restrictions` block; Linux, docker or
+# podman on a local socket, or KVM with vsock; macOS, Apple containers). Their
+# agent reaches the server through a socket in this directory, mounted into the
+# space (Apple containers publish theirs under apple/ in it). Defaults to
+# ~/.knot/relay.
+#[server.restricted]
+#socket_dir = "/var/lib/knot/relay"
+# SELinux hosts only: relabel the socket and resolv.conf mounts (:z).
+#selinux_relabel = false
+# Restricted KVM spaces have no NIC: their agent dials this vsock port on the
+# host (needs /dev/vhost-vsock). 0 turns restricted KVM spaces off here.
+#vsock_port = 3011
+
 # MCP (Model Context Protocol) server
 [server.mcp]
 enabled = false

@@ -404,6 +404,20 @@
       <div class="explain">Leave blank if Podman is not installed.</div>
     </div>
 
+    <div class="field-group">
+      <label>Restricted spaces socket directory <span class="hint">(optional)</span></label>
+      <input type="text" id="restricted_socket_dir" value="{{ .Form.RestrictedSocketDir }}" placeholder="~/.knot/relay">
+      <div class="explain">Restricted spaces (templates with a <code>restrictions</code> block) have no network: their agent reaches the server through a socket in this directory. On Linux, with Docker or Podman on a local socket, the socket is mounted into the space and the directory must be reachable by the runtime (not inside a private /tmp). On macOS, Apple containers publish each space's socket under <code>apple/</code> in this directory, and its paths must stay within macOS's 104-byte socket path limit, so keep it short. Leave blank for the default.</div>
+      <label style="margin-top:0.4rem"><input type="checkbox" id="restricted_selinux_relabel" {{ if .Form.RestrictedRelabel }}checked{{ end }}> Relabel restricted spaces' mounts for SELinux</label>
+      <div class="explain">Only on SELinux hosts (Fedora, RHEL): adds <code>:z</code> to the socket and resolv.conf mounts. Leave off elsewhere.</div>
+    </div>
+
+    <div class="field-group">
+      <label>Restricted KVM spaces vsock port <span class="hint">(optional)</span></label>
+      <input type="number" id="restricted_vsock_port" min="0" value="{{ with .Form.RestrictedVsockPort }}{{ . }}{{ end }}" placeholder="3011">
+      <div class="explain">Restricted KVM spaces have no network device: their agent reaches the server over vsock on this port (the host needs <code>/dev/vhost-vsock</code>). Leave blank for the default; 0 turns restricted KVM spaces off on this server.</div>
+    </div>
+
     <div class="nav"><button class="btn-secondary prev">Back</button><button class="btn-primary next">Next</button></div>
   </div>
 
@@ -934,6 +948,13 @@ function generateTOML() {
   }
   if ($("docker_host").value.trim()) { L.push(""); L.push("[server.docker]"); L.push('host = "' + E($("docker_host").value) + '"'); }
   if ($("podman_host").value.trim()) { L.push(""); L.push("[server.podman]"); L.push('host = "' + E($("podman_host").value) + '"'); }
+  var vsockPort = $("restricted_vsock_port").value.trim();
+  if ($("restricted_socket_dir").value.trim() || $("restricted_selinux_relabel").checked || /^[0-9]+$/.test(vsockPort)) {
+    L.push(""); L.push("[server.restricted]");
+    if ($("restricted_socket_dir").value.trim()) L.push('socket_dir = "' + E($("restricted_socket_dir").value.trim()) + '"');
+    if ($("restricted_selinux_relabel").checked) L.push("selinux_relabel = true");
+    if (/^[0-9]+$/.test(vsockPort)) L.push("vsock_port = " + parseInt(vsockPort, 10));
+  }
   if ($("dns_enabled").checked) {
     L.push(""); L.push("[server.dns]");
     L.push("enabled = true");

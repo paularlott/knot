@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	neturl "net/url"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/paularlott/knot/build"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 	"github.com/paularlott/knot/internal/util/rest"
 )
 
@@ -149,6 +151,11 @@ func (c *ApiClient) ConnectWebSocket(ctx context.Context, url string) (*websocke
 	header["Authorization"] = []string{"Bearer " + token}
 
 	dialer := websocket.Dialer{}
+	if base, err := neturl.Parse(c.httpClient.GetBaseURL()); err == nil {
+		// In a restricted space the server URL is reached as plain HTTP
+		// through the egress proxy; elsewhere these are the defaults.
+		dialer.Proxy, dialer.NetDialContext, dialer.NetDialTLSContext = netrestrictenv.ServerDialers(base, dialer.TLSClientConfig)
+	}
 	ws, _, err := dialer.DialContext(ctx, url, header)
 	return ws, err
 }

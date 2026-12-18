@@ -1,8 +1,13 @@
 package model
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/shamaton/msgpack/v3"
+	"gopkg.in/yaml.v3"
 )
 
 func TestNewSpace(t *testing.T) {
@@ -280,5 +285,59 @@ func TestNormalizeDependsOn(t *testing.T) {
 	}
 	if space.DependsOn[0] != "dep-1" || space.DependsOn[1] != "dep-2" {
 		t.Fatalf("Unexpected dependencies: %#v", space.DependsOn)
+	}
+}
+
+// A temporary forward keeps its mark through the stored JSON (every driver)
+// and msgpack (gossip), is left out when not set, and never reaches
+// template YAML.
+func TestPortForwardEntryTemporaryRoundTrip(t *testing.T) {
+	space := Space{Id: "s", PortForwards: []PortForwardEntry{
+		{LocalPort: 9000, Space: "a", RemotePort: 80},
+		{LocalPort: 9001, Space: "b", RemotePort: 81, Temporary: true},
+	}}
+
+	j, err := json.Marshal(space.PortForwards)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(string(j), `"temporary":true`) != 1 || strings.Contains(string(j), `"temporary":false`) {
+		t.Errorf("json %s", j)
+	}
+	var fromJSON []PortForwardEntry
+	if err := json.Unmarshal(j, &fromJSON); err != nil || len(fromJSON) != 2 || fromJSON[0].Temporary || !fromJSON[1].Temporary {
+		t.Errorf("json round trip %+v %v", fromJSON, err)
+	}
+
+	m, err := msgpack.Marshal(&space)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fromMsgpack Space
+	if err := msgpack.Unmarshal(m, &fromMsgpack); err != nil || len(fromMsgpack.PortForwards) != 2 || fromMsgpack.PortForwards[0].Temporary || !fromMsgpack.PortForwards[1].Temporary {
+		t.Errorf("msgpack round trip %+v %v", fromMsgpack.PortForwards, err)
+	}
+
+	y, err := yaml.Marshal(space.PortForwards)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(y), "temporary") {
+		t.Errorf("yaml carries the mark: %s", y)
+	}
+}
+
+func TestDropTemporaryForwards(t *testing.T) {
+	space := Space{PortForwards: []PortForwardEntry{
+		{LocalPort: 9000}, {LocalPort: 9001, Temporary: true}, {LocalPort: 9002},
+	}}
+	if !space.DropTemporaryForwards() {
+		t.Fatal("reported nothing dropped")
+	}
+	if len(space.PortForwards) != 2 || space.PortForwards[0].LocalPort != 9000 || space.PortForwards[1].LocalPort != 9002 {
+		t.Errorf("left %+v", space.PortForwards)
+	}
+	if space.DropTemporaryForwards() {
+		t.Error("reported a drop with none temporary")
 	}
 }

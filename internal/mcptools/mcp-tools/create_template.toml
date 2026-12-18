@@ -1,5 +1,5 @@
 description = "Create a space template from a container image using a simplified spec (same model as the UI spec wizard). Give an image plus optional env vars, ports, memory, CPU, and feature toggles; the native Nomad/container spec is built for you. Returns the new template ID."
-keywords = ["create", "template", "new", "image", "container", "nomad", "blueprint", "spec", "wizard", "docker", "podman"]
+keywords = ["create", "template", "new", "image", "container", "nomad", "blueprint", "spec", "wizard", "docker", "podman", "restricted", "restrictions"]
 requires_approval = true
 discoverable = true
 
@@ -115,6 +115,42 @@ required = false
 name = "zones"
 type = "array:string"
 description = "Zone restrictions. Prefix a name with '!' to exclude it. Omit for all zones."
+required = false
+
+[[parameters]]
+name = "restricted"
+type = "bool"
+description = "Make spaces from this template restricted (default false): no network device and no knot API from inside; they reach the knot server and only the allow destinations, through knot's egress proxy. The docker, podman, container and apple platforms; not with ports."
+required = false
+
+[[parameters]]
+name = "allow"
+type = "array:string"
+description = "Restricted templates only: the destinations spaces may reach, as 'host:port' or '*.domain:port', e.g. ['github.com:443', 'github.com:22']. Setting it makes the template restricted. Omit for the knot server only."
+required = false
+
+[[parameters]]
+name = "ssh_key"
+type = "bool"
+description = "Restricted templates only: give spaces their owner's SSH private key (default false)."
+required = false
+
+[[parameters]]
+name = "user_secrets"
+type = "bool"
+description = "Restricted templates only: let spaces read their owner's personal secrets, a Knot Pro feature (default false)."
+required = false
+
+[[parameters]]
+name = "events"
+type = "bool"
+description = "Restricted templates only: let spaces raise custom events (default false). Events can run the owner's event scripts on the server, so this lets the space trigger whatever those scripts do."
+required = false
+
+[[parameters]]
+name = "update_custom_fields"
+type = "array:string"
+description = "Restricted templates only: the custom fields spaces may read and update from inside."
 required = false
 
 [[parameters]]

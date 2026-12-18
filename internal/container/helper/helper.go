@@ -70,12 +70,22 @@ func (h *Helper) createClient(platform string) (container.ContainerManager, erro
 	}
 }
 
+// createClientFor returns the client for the runtime that runs spaces of
+// template on this node (see spaceutil.ResolvePlatform).
+func (h *Helper) createClientFor(template *model.Template) (container.ContainerManager, error) {
+	platform := spaceutil.ResolvePlatform(template)
+	if platform == "" {
+		return nil, spaceutil.NoRuntimeError(template)
+	}
+	return h.createClient(platform)
+}
+
 func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *model.Template) error {
 	if template == nil || !template.IsNodeRuntime() {
 		return nil
 	}
 
-	containerClient, err := h.createClient(template.Platform)
+	containerClient, err := h.createClientFor(template)
 	if err != nil {
 		log.WithError(err).Error("CleanupMigratedSpaceArtifacts: failed to create container client")
 		return err
@@ -197,7 +207,7 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 
 	vars := model.FilterVars(variables)
 
-	containerClient, err := h.createClient(template.Platform)
+	containerClient, err := h.createClientFor(template)
 	if err != nil {
 		log.WithError(err).Error("StartSpace: failed to create container client")
 		startlog.Error(space.Id, "Couldn't connect to the %s runtime: %v", template.Platform, err)
@@ -271,7 +281,7 @@ func (h *Helper) StopSpace(space *model.Space) error {
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 
-	containerClient, err := h.createClient(template.Platform)
+	containerClient, err := h.createClientFor(template)
 	if err != nil {
 		log.WithError(err).Error("StopSpace: failed to create container client")
 		return err
@@ -330,7 +340,7 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		return err
 	}
 
-	containerClient, err := h.createClient(template.Platform)
+	containerClient, err := h.createClientFor(template)
 	if err != nil {
 		log.WithError(err).Error("RestartSpace: failed to create container client")
 		return err
@@ -386,7 +396,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 
 		// If not a manual space then we have to do additional checks and clean up
 		if !template.IsManual() {
-			containerClient, err := h.createClient(template.Platform)
+			containerClient, err := h.createClientFor(template)
 			if err != nil {
 				logger.WithError(err).Error("failed to create container client")
 
@@ -531,10 +541,7 @@ func (h *Helper) CleanupOnBoot() {
 				continue
 			}
 
-			resolved := template.Platform
-			if resolved == model.PlatformContainer {
-				resolved = runtime.DetectLocalContainerRuntime()
-			}
+			resolved := spaceutil.ResolvePlatform(template)
 			if resolved == "" {
 				continue
 			}
@@ -551,16 +558,13 @@ func (h *Helper) CleanupOnBoot() {
 			}
 		}
 
-		containerClient, err := h.createClient(template.Platform)
+		containerClient, err := h.createClientFor(template)
 		if err != nil {
 			logger.WithError(err).Error("failed to create container client for boot cleanup", "space_name", space.Name)
 			continue
 		}
 
-		runtimeKey := template.Platform
-		if template.Platform == model.PlatformContainer {
-			runtimeKey = runtime.DetectLocalContainerRuntime()
-		}
+		runtimeKey := spaceutil.ResolvePlatform(template)
 		if template.Platform == model.PlatformNomad {
 			runtimeKey = template.Platform + ":" + spaceutil.NormalizeNomadNamespace(space.NomadNamespace)
 		}

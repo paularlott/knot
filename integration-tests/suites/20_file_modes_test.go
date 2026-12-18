@@ -424,6 +424,14 @@ const unmountWait = 30 * time.Second
 // unmounts the volume holding it instead, which ejected the disk
 // KNOT_TEST_FILES_ROOT was on.
 //
+// On Linux the unmount is forced and lazy from the start (umount -f -l): a
+// plain umount of a hard NFS mount whose server is dead blocks in the
+// kernel, and a later forced unmount can queue behind it, which left hard
+// mounts to dead servers on a test host that then could not reboot. By
+// cleanup time the test has checked what it needed, so detaching at once
+// loses nothing. On macOS a plain unmount is tried first, then a forced
+// one.
+//
 // Each command is given unmountWait: a forced unmount on macOS can stick in
 // the kernel for good, and the test goes on without waiting for it.
 func unmount(dir string) error {
@@ -447,15 +455,49 @@ func unmount(dir string) error {
 			return fmt.Errorf("%s: still running after %s", strings.Join(args, " "), unmountWait)
 		}
 	}
+	if runtime.GOOS == "linux" {
+		if err := run("umount", "-f", "-l", dir); err != nil {
+			// Already unmounted is not a failure.
+			if !isMountPoint(dir) {
+				return nil
+			}
+			return err
+		}
+		return nil
+	}
 	if err := run("umount", dir); err != nil {
-		if runtime.GOOS == "linux" {
-			run("umount", "-f", "-l", dir)
-		} else {
-			run("umount", "-f", dir)
+		if ferr := run("umount", "-f", dir); ferr == nil || !isMountPoint(dir) {
+			return nil
 		}
 		return err
 	}
 	return nil
+}
+
+// isMountPoint reports whether dir is a mount point: it is on another
+// device than its parent. A dir whose server is dead may not answer stat;
+// that counts as mounted.
+func isMountPoint(dir string) bool {
+	ch := make(chan bool, 1)
+	go func() {
+		fi, err := os.Stat(dir)
+		if err != nil {
+			ch <- !os.IsNotExist(err)
+			return
+		}
+		pfi, err := os.Stat(filepath.Dir(dir))
+		if err != nil {
+			ch <- true
+			return
+		}
+		ch <- !os.SameFile(fi, pfi) && deviceOf(fi) != deviceOf(pfi)
+	}()
+	select {
+	case m := <-ch:
+		return m
+	case <-time.After(5 * time.Second):
+		return true
+	}
 }
 
 // mountNFS serves the server's buckets over NFS, as user, and mounts them at
@@ -482,16 +524,22 @@ func mountNFSAt(t *testing.T, port int, dir string) string {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		t.Fatal(err)
 	}
+	// The unmount is registered before mounting, so it runs whatever
+	// happens next: a failed test, a server killed under the mount, or a
+	// mount command that timed out after the kernel had mounted.
+	t.Cleanup(func() {
+		if !isMountPoint(dir) {
+			return
+		}
+		if err := unmount(dir); err != nil {
+			t.Logf("umount %s: %v", dir, err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	out, err := mountCommand(ctx, port, dir).CombinedOutput()
 	if err != nil {
 		t.Fatalf("mount NFS: %v\n%s", err, out)
 	}
-	t.Cleanup(func() {
-		if err := unmount(dir); err != nil {
-			t.Logf("umount %s: %v", dir, err)
-		}
-	})
 	return dir
 }

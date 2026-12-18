@@ -407,3 +407,84 @@ func TestParseVNCAddress(t *testing.T) {
 		}
 	}
 }
+
+// TestRemoveSpacePools guards space deletion: the dir pool virt-install
+// defined for the space's directory is destroyed (when active) and
+// undefined, while shared pools — the images path itself, the cloud image
+// cache, another space whose name shares a prefix — are never touched.
+func TestRemoveSpacePools(t *testing.T) {
+	imagesDir := t.TempDir()
+	spaceDir := filepath.Join(imagesDir, "user-space")
+
+	// A fake virsh: pool-list prints the pools (only "user-space" and
+	// "cloud-images" active), pool-dumpxml prints each pool's target, and
+	// every pool-destroy/pool-undefine is recorded. "stale" fails to dump.
+	binDir := t.TempDir()
+	logPath := filepath.Join(binDir, "invocations.log")
+	script := `#!/bin/sh
+shift 2
+case "$1" in
+pool-list)
+	if [ "$2" = "--all" ]; then
+		printf 'user-space\nuser-space-cloud-init\nuser-spaceship\ncloud-images\nknot\nstale\n'
+	else
+		printf 'user-space\ncloud-images\n'
+	fi ;;
+pool-dumpxml)
+	case "$2" in
+	user-space) p="$IMAGES/user-space" ;;
+	user-space-cloud-init) p="$IMAGES/user-space/cloud-init/" ;;
+	user-spaceship) p="$IMAGES/user-spaceship" ;;
+	cloud-images) p="$IMAGES/cloud-images" ;;
+	knot) p="$IMAGES" ;;
+	*) echo "error: pool not found" >&2; exit 1 ;;
+	esac
+	printf "<pool type='dir'>\n  <name>%s</name>\n  <target>\n    <path>%s</path>\n  </target>\n</pool>\n" "$2" "$p" ;;
+pool-destroy|pool-undefine)
+	echo "$1 $2" >> "$VIRSH_LOG" ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(binDir, "virsh"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("VIRSH_LOG", logPath)
+	t.Setenv("IMAGES", imagesDir)
+	t.Setenv("PATH", binDir+":"+os.Getenv("PATH"))
+
+	NewClient().removeSpacePools(context.Background(), spaceDir)
+
+	data, _ := os.ReadFile(logPath)
+	want := "pool-destroy user-space\npool-undefine user-space\npool-undefine user-space-cloud-init\n"
+	if string(data) != want {
+		t.Fatalf("pool operations:\n%s\nwant:\n%s", data, want)
+	}
+
+	// No pools at all (or virsh failing) must not panic or fail.
+	if err := os.WriteFile(filepath.Join(binDir, "virsh"), []byte("#!/bin/sh\nexit 1\n"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	NewClient().removeSpacePools(context.Background(), spaceDir)
+}
+
+func TestPoolBelongsToSpace(t *testing.T) {
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"/var/lib/libvirt/images/knot/u-s", true},
+		{"/var/lib/libvirt/images/knot/u-s/", true},
+		{"/var/lib/libvirt/images/knot/u-s/cloud-init", true},
+		{"/var/lib/libvirt/images/knot/u-s2", false},
+		{"/var/lib/libvirt/images/knot", false},
+		{"/var/lib/libvirt/images/knot/cloud-images", false},
+		{"", false},
+	}
+	for _, tc := range cases {
+		if got := poolBelongsToSpace(tc.path, "/var/lib/libvirt/images/knot/u-s"); got != tc.want {
+			t.Errorf("poolBelongsToSpace(%q) = %v, want %v", tc.path, got, tc.want)
+		}
+	}
+	if got := poolTargetPath("<pool type='dir'><target><path> /a/b </path></target></pool>"); got != "/a/b" {
+		t.Errorf("poolTargetPath = %q", got)
+	}
+}

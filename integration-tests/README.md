@@ -52,7 +52,8 @@ export KNOT_TEST_CONTAINER_HOST=host.containers.internal   # the host's own addr
 export KNOT_TEST_DOCKER_CACHE=docker.io                    # the Podman API pulls without the CLI's registry login
 ```
 
-Where Podman's default `pasta` networking can't be torn down ("rootless netns: kill network process: permission denied", seen on Ubuntu), stopping a space fails and it can't be deleted: run the API service with slirp4netns instead, for it alone, `CONTAINERS_CONF_OVERRIDE` naming a file holding `[network]` / `default_rootless_network_cmd = "slirp4netns"`. Test spaces of dedicated servers are left running when the run ends, as the final prune uses the `docker` command: remove them with `podman rm -f $(podman ps -aq --filter name=^admin-it-)`.
+Where Podman's default `pasta` networking can't be torn down ("rootless netns: kill network process: permission denied", seen on Ubuntu), stopping a space fails and it can't be deleted: run the API service with slirp4netns instead, for it alone, `CONTAINERS_CONF_OVERRIDE` naming a file holding `[network]` / `default_rootless_network_cmd = "slirp4netns"`.
+On Ubuntu 26.04 the cause is the `pasta` AppArmor profile refusing Podman's signal; the fix, as root: put `signal (receive) set=(term, kill) peer=podman,` in `/etc/apparmor.d/local/usr.bin.pasta`, add `include if exists <local/usr.bin.pasta>` inside the profile in `/etc/apparmor.d/usr.bin.pasta` if absent, and reload with `apparmor_parser -r /etc/apparmor.d/usr.bin.pasta`.
 
 ## How a run works
 

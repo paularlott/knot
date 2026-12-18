@@ -2,6 +2,7 @@ package spaceutil
 
 import (
 	"fmt"
+	"github.com/paularlott/knot/internal/egress"
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/container/apple"
@@ -41,17 +42,37 @@ func RuntimeRefRunning(space *model.Space, template *model.Template, refs map[st
 	}
 }
 
+// ResolvePlatform returns the runtime that runs (or would run) spaces of
+// template on this node: the template's platform, with the generic
+// "container" platform resolved to a local runtime. A restricted template
+// gets one that can restrict here: on macOS always Apple containers (see
+// runtime.ContainerRuntimeFor). "" when there is none.
+func ResolvePlatform(template *model.Template) string {
+	if template == nil {
+		return ""
+	}
+	if template.Platform != model.PlatformContainer {
+		return template.Platform
+	}
+	return runtime.ContainerRuntimeFor(egress.TemplateRestricted(template))
+}
+
+// NoRuntimeError explains why ResolvePlatform found no runtime for template.
+func NoRuntimeError(template *model.Template) error {
+	if template != nil && egress.TemplateRestricted(template) {
+		return fmt.Errorf("no local container runtime here can run restricted spaces: they need docker or podman on Linux, or Apple containers on macOS")
+	}
+	return fmt.Errorf("no local container runtime detected")
+}
+
 func ListRunningRuntimeRefs(template *model.Template, spaces []*model.Space) (map[string]bool, error) {
 	if template == nil || template.IsManual() {
 		return map[string]bool{}, nil
 	}
 
-	platform := template.Platform
-	if platform == model.PlatformContainer {
-		platform = runtime.DetectLocalContainerRuntime()
-		if platform == "" {
-			return nil, fmt.Errorf("no local container runtime detected")
-		}
+	platform := ResolvePlatform(template)
+	if platform == "" {
+		return nil, NoRuntimeError(template)
 	}
 
 	switch platform {
@@ -102,7 +123,12 @@ func MarkSpaceStopped(space *model.Space) error {
 	space.IsDeployed = false
 	space.UpdatedAt = hlc.Now()
 
-	if err := db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"}); err != nil {
+	// A stopped space's temporary forwards have ended with its agent.
+	fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+	if space.DropTemporaryForwards() {
+		fields = append(fields, "PortForwards")
+	}
+	if err := db.SaveSpace(space, fields); err != nil {
 		return err
 	}
 

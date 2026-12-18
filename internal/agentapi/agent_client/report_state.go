@@ -228,11 +228,16 @@ func stringInSlice(str string, slice []string) bool {
 	return false
 }
 
+// ReportEvent sends event to every server it is connected to. It succeeds
+// when one raised it; when none did and one refused it (a restricted space
+// whose template does not enable events), it returns that refusal, a
+// *msg.ServerRefusal.
 func (c *AgentClient) ReportEvent(event *msg.Event) error {
 	c.serverListMutex.RLock()
 	defer c.serverListMutex.RUnlock()
 
 	var delivered int
+	var refused error
 	for _, server := range c.serverList {
 		if server.muxSession != nil && !server.muxSession.IsClosed() {
 			conn, err := server.muxSession.Open()
@@ -244,6 +249,9 @@ func (c *AgentClient) ReportEvent(event *msg.Event) error {
 			if err := msg.SendEvent(conn, event); err != nil {
 				log.Error("failed to send event to server", "server", server.address)
 				conn.Close()
+				if _, ok := err.(*msg.ServerRefusal); ok {
+					refused = err
+				}
 				continue
 			}
 
@@ -253,6 +261,9 @@ func (c *AgentClient) ReportEvent(event *msg.Event) error {
 	}
 
 	if delivered == 0 {
+		if refused != nil {
+			return refused
+		}
 		return fmt.Errorf("no servers accepted the event")
 	}
 	return nil

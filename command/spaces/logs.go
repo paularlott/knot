@@ -41,10 +41,16 @@ var LogsCmd = &cli.Command{
 			return err
 		}
 
+		// The logs stream takes the space's ID, so resolve a name to it
+		spaceId, err := resolveSpaceId(ctx, client, spaceName)
+		if err != nil {
+			return err
+		}
+
 		// Get server info from client
 		baseURL := client.GetBaseURL()
 		token := client.GetAuthToken()
-		wsURL := "ws" + baseURL[4:] + fmt.Sprintf("/logs/%s/stream", spaceName)
+		wsURL := "ws" + baseURL[4:] + fmt.Sprintf("/logs/%s/stream", spaceId)
 		header := http.Header{"Authorization": []string{fmt.Sprintf("Bearer %s", token)}}
 
 		// Connect to the websocket at /logs/<spaceId>/stream and print the logs

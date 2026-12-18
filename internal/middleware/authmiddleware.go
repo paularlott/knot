@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/oauth2"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/crypt"
@@ -116,6 +117,21 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 				db := database.GetInstance()
 				user, err := db.GetUser(forwardedUserId)
 				if err == nil && user != nil && user.Active && !user.IsDeleted {
+					// A request a space's own credential made on another
+					// node keeps that space's limits here, and is restricted
+					// when that node treated it so (see
+					// service.ForwardToNode).
+					if spaceId := r.Header.Get("X-Cluster-Space-Id"); spaceId != "" {
+						ctx = context.WithValue(ctx, "space_id", spaceId)
+						if r.Header.Get("X-Cluster-Space-Cli") == "1" {
+							ctx = context.WithValue(ctx, "space_cli", true)
+						}
+						allowed, ok := spaceCredentialAllowed(w, r.WithContext(ctx), spaceId, r.Header.Get("X-Cluster-Space-Restricted") == "1")
+						if !ok {
+							return
+						}
+						ctx = allowed.Context()
+					}
 					ctx = context.WithValue(ctx, "user", user)
 					apiVersion := r.Header.Get("X-Knot-Api-Version")
 					if apiVersion == "" {
@@ -313,26 +329,28 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 			}
 		}
 
-		// Confine a restricted space's own credential, see space_confine.go.
-		// A space that can't be read now is refused rather than trusted.
+		// A request through a restricted space's channel is the space's,
+		// whatever token it carries (see RestrictedChannel); it must still
+		// authenticate, as the space's owner.
+		channel, _ := r.Context().Value("space_channel").(string)
+		if channel != "" {
+			user, _ := ctx.Value("user").(*model.User)
+			space, err := database.GetInstance().GetSpace(channel)
+			if user == nil || err != nil || space == nil || space.UserId != user.Id {
+				writeRestrictedRefusal(w, r)
+				return
+			}
+			ctx = context.WithValue(ctx, "space_id", channel)
+			ctx = context.WithValue(ctx, "space_cli", true)
+		}
+
+		// Confine a space's own credential.
 		if spaceId, _ := ctx.Value("space_id").(string); spaceId != "" {
-			space, err := database.GetInstance().GetSpace(spaceId)
-			if err != nil || space == nil {
-				rest.WriteResponse(http.StatusServiceUnavailable, w, r.WithContext(ctx), ErrorResponse{Error: "Authentication is temporarily unavailable"})
+			allowed, ok := spaceCredentialAllowed(w, r.WithContext(ctx), spaceId, channel != "")
+			if !ok {
 				return
 			}
-			if fromCli, _ := ctx.Value("space_cli").(bool); fromCli && space.Restrictions.Locked && !spaceLockAllows(space, r.Method, r.URL.Path) {
-				rest.WriteResponse(http.StatusForbidden, w, r.WithContext(ctx), ErrorResponse{
-					Error: "this space is locked",
-				})
-				return
-			}
-			if space.Restrictions.Active && !spaceConfinementAllows(space, r.Method, r.URL.Path) {
-				rest.WriteResponse(http.StatusForbidden, w, r.WithContext(ctx), ErrorResponse{
-					Error: "this space is restricted and its credential can't be used for this",
-				})
-				return
-			}
+			ctx = allowed.Context()
 		}
 
 		// If authenticated, continue
@@ -342,6 +360,45 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 
 type ErrorResponse struct {
 	Error string `json:"error" msgpack:"error"`
+}
+
+// spaceCredentialAllowed applies the limits of a space's own credential to
+// a request: the space's lock and run-time restrictions (space_confine.go),
+// and for a restricted space the allowlist (space_restricted.go). A space
+// that can't be read now is refused rather than trusted. restricted is set
+// when the request is known to come from inside a restricted space (its
+// channel, or another node's word), whatever its template says now. The
+// request returned carries the restrictions ("space_restrictions") for
+// the handlers that narrow further.
+func spaceCredentialAllowed(w http.ResponseWriter, r *http.Request, spaceId string, restricted bool) (*http.Request, bool) {
+	space, err := database.GetInstance().GetSpace(spaceId)
+	if err != nil || space == nil {
+		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Authentication is temporarily unavailable"})
+		return r, false
+	}
+	// A restricted space's allowlist is checked first, so whatever else
+	// limits the space, a request off the list gets the one refusal.
+	res := service.SpaceRestrictions(space)
+	if res == nil && restricted {
+		res = &egress.Restrictions{}
+	}
+	if res != nil && !restrictedAllows(r, space, res) {
+		writeRestrictedRefusal(w, r)
+		return r, false
+	}
+	if cli, _ := r.Context().Value("space_cli").(bool); cli && space.Restrictions.Locked && !spaceLockAllows(space, r.Method, r.URL.Path) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "this space is locked"})
+		return r, false
+	}
+	if space.Restrictions.Active && !spaceConfinementAllows(space, r.Method, r.URL.Path) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "this space is restricted and its credential can't be used for this"})
+		return r, false
+	}
+	if res == nil {
+		return r, true
+	}
+	ctx := context.WithValue(r.Context(), "space_restricted", true)
+	return r.WithContext(context.WithValue(ctx, "space_restrictions", res)), true
 }
 
 func checkPermission(next http.HandlerFunc, permission uint16, msg string) http.HandlerFunc {

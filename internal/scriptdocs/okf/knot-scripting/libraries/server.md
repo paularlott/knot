@@ -90,7 +90,8 @@ List the servers of the cluster, as the Cluster Info page shows them. Needs the 
 - `zone` (string), `hostname` (string)
 - `allocated_spaces` (int): Spaces assigned to the node
 - `running_spaces` (int): Those of them deployed
-- `runtimes` (list): Container runtimes the node offers, e.g. `["docker"]` — known only for the node that answered
+- `runtimes` (list): Runtimes the node offers, e.g. `["docker", "kvm"]`, as it gossips them
+- `restricted` (list): Runtimes the node can run [restricted spaces](https://getknot.dev/docs/templates/restricted-spaces/) on, e.g. `["docker", "kvm"]` on Linux or `["apple"]` on macOS; empty when it can run none
 - `metadata` (dict): All the node's gossip metadata, as strings
 
 ---

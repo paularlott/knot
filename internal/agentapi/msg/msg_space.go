@@ -1,7 +1,9 @@
 package msg
 
 import (
+	"fmt"
 	"net"
+	"time"
 
 	"github.com/paularlott/knot/internal/log"
 )
@@ -21,6 +23,15 @@ type SpaceGetVar struct {
 
 type SpaceGetVarResponse struct {
 	Value string
+	// Error is set when the server refused the read (a field a restricted
+	// space may not read, or one its template does not define).
+	Error string
+}
+
+// SpaceVarResponse is the server's answer to CmdUpdateSpaceVar: Error is
+// empty when the field was set.
+type SpaceVarResponse struct {
+	Error string
 }
 
 func SendSpaceNote(conn net.Conn, note string) error {
@@ -87,8 +98,23 @@ func SendSpaceVar(conn net.Conn, name, value string) error {
 		return err
 	}
 
+	var response SpaceVarResponse
+	if err := ReadMessageWithTimeout(conn, &response, 10*time.Second); err != nil {
+		return fmt.Errorf("no answer from the server: %w", err)
+	}
+	if response.Error != "" {
+		return &ServerRefusal{Message: response.Error}
+	}
 	return nil
 }
+
+// ServerRefusal is an error the server returned for a request it refused;
+// it is passed on as it is, not retried on another server.
+type ServerRefusal struct {
+	Message string
+}
+
+func (e *ServerRefusal) Error() string { return e.Message }
 
 func SendSpaceGetVar(conn net.Conn, name string) (string, error) {
 	logger := log.WithGroup("agent")
@@ -114,6 +140,9 @@ func SendSpaceGetVar(conn net.Conn, name string) (string, error) {
 	if err != nil {
 		logger.WithError(err).Error("reading get var response")
 		return "", err
+	}
+	if response.Error != "" {
+		return "", &ServerRefusal{Message: response.Error}
 	}
 
 	return response.Value, nil

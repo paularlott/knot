@@ -55,6 +55,7 @@ var containerWizardFields = map[string]bool{
 	"dns_search":     true,
 	"memory":         true,
 	"cpus":           true,
+	"restrictions":   true,
 }
 
 func checkContainerRepresentable(job string) (bool, string) {
@@ -93,15 +94,16 @@ func checkContainerRepresentable(job string) (bool, string) {
 // KVM VM specs. Any key outside this set means the spec has content the
 // wizard can't show.
 var kvmWizardFields = map[string]bool{
-	"name":        true,
-	"hostname":    true,
-	"image":       true,
-	"memory":      true,
-	"cpus":        true,
-	"disk":        true,
-	"network":     true,
-	"devices":     true,
-	"environment": true,
+	"name":         true,
+	"hostname":     true,
+	"image":        true,
+	"memory":       true,
+	"cpus":         true,
+	"disk":         true,
+	"network":      true,
+	"devices":      true,
+	"environment":  true,
+	"restrictions": true,
 }
 
 func checkKvmRepresentable(job string) (bool, string) {

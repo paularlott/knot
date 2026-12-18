@@ -12,6 +12,9 @@ import (
 type ServerConfig struct {
 	Listen                 string
 	ListenAgent            string
+	RestrictedSocketDir    string // directory of the relay socket mounted into restricted spaces
+	RestrictedRelabel      bool   // add the SELinux relabel option to restricted spaces' socket and resolv.conf mounts
+	RestrictedVsockPort    int    // vsock port of the relay restricted KVM spaces' agents dial; 0 disables it
 	URL                    string
 	AgentEndpoint          string
 	WildcardDomain         string

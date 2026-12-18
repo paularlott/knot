@@ -71,6 +71,12 @@ type prefillConfig struct {
 			Host string `toml:"host"`
 		} `toml:"podman"`
 
+		Restricted struct {
+			SocketDir      string `toml:"socket_dir"`
+			SELinuxRelabel bool   `toml:"selinux_relabel"`
+			VsockPort      *int   `toml:"vsock_port"`
+		} `toml:"restricted"`
+
 		DNS struct {
 			Enabled bool     `toml:"enabled"`
 			Listen  string   `toml:"listen"`
@@ -236,6 +242,9 @@ func FormFromConfig(base Form, path string) Form {
 	base.NomadDC, base.NomadRegion = s.Nomad.DC, s.Nomad.Region
 	base.DockerHost = s.Docker.Host
 	base.PodmanHost = s.Podman.Host
+	base.RestrictedSocketDir = s.Restricted.SocketDir
+	base.RestrictedRelabel = s.Restricted.SELinuxRelabel
+	base.RestrictedVsockPort = s.Restricted.VsockPort
 	base.DNSEnabled, base.DNSListen = s.DNS.Enabled, s.DNS.Listen
 	base.DNSRecords = s.DNS.Records
 	base.ChatEnabled, base.ChatType = s.Chat.Enabled, s.Chat.Type

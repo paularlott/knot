@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -12,6 +13,7 @@ import (
 	"github.com/paularlott/knot/internal/agentlink"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/log"
+	"github.com/paularlott/knot/internal/util/netrestrictenv"
 
 	"github.com/paularlott/cli"
 	mcp "github.com/paularlott/mcp"
@@ -79,6 +81,12 @@ Stdout is the MCP protocol; all diagnostics go to stderr.`,
 // serveMCP resolves the connection and serves the stdio proxy until stdin
 // closes or the process is interrupted.
 func serveMCP(ctx context.Context, cmd *cli.Command) error {
+	// The server refuses MCP from a restricted space: say so before serving
+	// rather than fail to connect.
+	if netrestrictenv.InNetworkRestrictedSpace() {
+		return errors.New(netrestrictenv.APIRefusal)
+	}
+
 	cfg, err := resolveMCPServerAddr(cmd)
 	if err != nil {
 		return err

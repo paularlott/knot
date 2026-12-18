@@ -65,6 +65,16 @@
                           </div>
                         </div>
                       </template>
+                      <template x-if="node.metadata.restricted">
+                        <div class="text-sm">
+                          <span class="font-medium">Restricted spaces on:</span>
+                          <div class="flex flex-wrap gap-1 mt-1">
+                            <template x-for="runtime in node.metadata.restricted.split(',').sort((a, b) => a.trim().localeCompare(b.trim()))" :key="runtime">
+                              <span class="inline-flex items-center px-2 py-0.5 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200" x-text="runtime.trim()"></span>
+                            </template>
+                          </div>
+                        </div>
+                      </template>
                     </div>
                   </td>
                   <td class="px-4 py-3 whitespace-nowrap hidden sm:table-cell">
@@ -99,6 +109,14 @@
                     </template>
                     <template x-if="!node.metadata.runtimes">
                       <span class="text-xs text-gray-500 dark:text-gray-400 italic">none</span>
+                    </template>
+                    <template x-if="node.metadata.restricted">
+                      <div class="flex flex-wrap items-center gap-1 mt-1">
+                        <span class="text-xs text-gray-500 dark:text-gray-400">Restricted:</span>
+                        <template x-for="runtime in node.metadata.restricted.split(',').sort((a, b) => a.trim().localeCompare(b.trim()))" :key="runtime">
+                          <span class="inline-flex items-center px-2 py-1 rounded text-xs font-medium bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200" x-text="runtime.trim()"></span>
+                        </template>
+                      </div>
                     </template>
                   </td>
                 </tr>

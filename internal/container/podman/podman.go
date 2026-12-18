@@ -23,5 +23,6 @@ func NewClient() *PodmanClient {
 	c := &PodmanClient{}
 	c.SetHTTPClient(hc)
 	c.Logger = log.WithGroup("podman")
+	c.Runtime = "podman"
 	return c
 }

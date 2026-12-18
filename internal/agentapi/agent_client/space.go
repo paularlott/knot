@@ -55,11 +55,16 @@ func (c *AgentClient) SendSpaceVar(name, value string) error {
 			}
 
 			err = msg.SendSpaceVar(conn, name, value)
+			conn.Close()
+			// A refusal is the answer: say it as it is, and don't ask
+			// another server.
+			var refusal *msg.ServerRefusal
+			if errors.As(err, &refusal) {
+				return refusal
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("failed to send space var to server %v: %w", server, err))
 			}
-
-			conn.Close()
 
 			// If we've sent to one server then we can stop
 			if err == nil {
@@ -87,6 +92,11 @@ func (c *AgentClient) SendSpaceGetVar(name string) (string, error) {
 			defer conn.Close()
 
 			value, err := msg.SendSpaceGetVar(conn, name)
+			// A refusal is the answer: don't ask another server.
+			var refusal *msg.ServerRefusal
+			if errors.As(err, &refusal) {
+				return "", refusal
+			}
 			if err != nil {
 				errs = append(errs, fmt.Errorf("failed to get space var from server %v: %w", server, err))
 				continue

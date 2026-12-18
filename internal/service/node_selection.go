@@ -10,6 +10,7 @@ import (
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 )
 
 type nodeCandidate struct {
@@ -61,13 +62,21 @@ func SelectNodeForSpace(template *model.Template, selectedNodeId string) (string
 		}
 	}
 
+	// A restricted space can only go to a node that advertises restriction
+	// for its runtime.
+	netRestricted := egress.TemplateRestricted(template)
+	localRuntimes := runtime.DetectAllAvailableRuntimesWithKVM
+	if netRestricted {
+		localRuntimes = runtime.DetectNetRestrictionRuntimes
+	}
+
 	// Get eligible nodes
 	var candidates []*nodeCandidate
 	peers := transport.Nodes()
 
 	if peers == nil {
 		// Single server mode - check if local node has required runtime
-		if hasRequiredRuntime(template, runtime.DetectAllAvailableRuntimesWithKVM()) {
+		if hasRequiredRuntime(template, localRuntimes()) {
 			candidate := spaceCounts[localNodeId]
 			if candidate == nil {
 				candidate = &nodeCandidate{nodeId: localNodeId}
@@ -88,9 +97,9 @@ func SelectNodeForSpace(template *model.Template, selectedNodeId string) (string
 			nodeId := peer.ID.String()
 			var runtimes []string
 			if nodeId == localNodeId {
-				runtimes = runtime.DetectAllAvailableRuntimesWithKVM()
+				runtimes = localRuntimes()
 			} else {
-				runtimes = strings.Split(peer.Metadata.GetString("runtimes"), ",")
+				runtimes = nodeRuntimes(peer.Metadata.GetString, netRestricted)
 			}
 
 			if hasRequiredRuntime(template, runtimes) {
@@ -104,6 +113,9 @@ func SelectNodeForSpace(template *model.Template, selectedNodeId string) (string
 	}
 
 	if len(candidates) == 0 {
+		if netRestricted {
+			return "", errors.New(noNetRestrictionNodeMessage(template))
+		}
 		return "", errors.New("no nodes available with required runtime")
 	}
 
@@ -112,6 +124,12 @@ func SelectNodeForSpace(template *model.Template, selectedNodeId string) (string
 		for _, c := range candidates {
 			if c.nodeId == selectedNodeId {
 				return selectedNodeId, nil
+			}
+		}
+		// Say why a restricted space can't go to the pinned node.
+		if netRestricted {
+			if refusal := NodeNetRestrictionRefusal(template, selectedNodeId); refusal != "" {
+				return "", errors.New(refusal)
 			}
 		}
 		return "", errors.New("selected node not available or does not support required runtime")
@@ -136,6 +154,45 @@ func SelectNodeForSpace(template *model.Template, selectedNodeId string) (string
 	}
 
 	return bestCandidate.nodeId, nil
+}
+
+// nodeRuntimes reads the runtimes a node advertises for a space: all of
+// them, or for a restricted space only those it can restrict on.
+func nodeRuntimes(metadata func(key string) string, netRestricted bool) []string {
+	key := "runtimes"
+	if netRestricted {
+		key = RestrictedMetadataKey
+	}
+	var out []string
+	for _, rt := range strings.Split(metadata(key), ",") {
+		if rt = strings.TrimSpace(rt); rt != "" {
+			out = append(out, rt)
+		}
+	}
+	return out
+}
+
+// noNetRestrictionNodeMessage explains why no node can take a restricted space,
+// with this server's own reason when it has the runtime.
+func noNetRestrictionNodeMessage(template *model.Template) string {
+	msg := "no node can run restricted " + template.Platform + " spaces"
+	if reason := localNetRestrictionReason(template); reason != "" {
+		return msg + " (this server: " + reason + ")"
+	}
+	return msg
+}
+
+// localNetRestrictionReason says why this server cannot run a restricted space
+// from template on a runtime it has, or "".
+func localNetRestrictionReason(template *model.Template) string {
+	for _, rt := range runtime.DetectAllAvailableRuntimesWithKVM() {
+		if template.Platform == rt || (template.Platform == model.PlatformContainer && rt != model.PlatformKvm) {
+			if reason := runtime.NetRestrictionUnavailableReason(rt); reason != "" {
+				return reason
+			}
+		}
+	}
+	return ""
 }
 
 // AvailableZoneRuntimes returns the set of runtimes offered by alive nodes

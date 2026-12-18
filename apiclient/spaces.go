@@ -30,6 +30,10 @@ type SpaceRequest struct {
 	// network range at create time. Ignored for other platforms; immutable
 	// once the space exists.
 	IPAddress string `json:"ip_address,omitempty" msgpack:"ip_address,omitempty"`
+	// Buckets grants a restricted template's space buckets as it is created,
+	// as set_buckets does, so it never exists without them. Owner only;
+	// updates ignore it.
+	Buckets []SpaceRestrictBucket `json:"buckets,omitempty" msgpack:"buckets,omitempty"`
 }
 
 type CreateSpaceResponse struct {
@@ -71,6 +75,8 @@ type SpaceInfo struct {
 	IsDeployed    bool     `json:"is_deployed" msgpack:"is_deployed"`
 	IsPending     bool     `json:"is_pending" msgpack:"is_pending"`
 	IsDeleting    bool     `json:"is_deleting" msgpack:"is_deleting"`
+	// NetworkRestricted is set for a space its template runs with no network.
+	NetworkRestricted bool `json:"network_restricted" msgpack:"network_restricted"`
 	// Manual-agent registration key, only present for manual spaces the
 	// caller owns or manages: its holder can run the space's agent.
 	RegistrationKey string            `json:"registration_key,omitempty" msgpack:"registration_key,omitempty"`

@@ -587,7 +587,7 @@ def _this_space():
 
 
 def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
-             secrets_allow=None, secrets_deny=None):
+             secrets_allow=None, secrets_deny=None, set_buckets=False):
     """Restrict what a space's own credential can do.
 
     From inside a space restrictions only ever tighten, and they hold across
@@ -611,6 +611,10 @@ def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
             personal secrets may be read (Knot Pro). None leaves them all.
         secrets_deny: Prefixes under which personal secrets are refused
             (Knot Pro)
+        set_buckets: True to make buckets the space's bucket list, replacing
+            the one it has, so buckets can be added back or made writable
+            again (None or empty: no buckets). This is how the owner grants
+            a restricted space its buckets. Refused from inside a space.
 
     Returns:
         The space's restrictions, as restrictions() returns them
@@ -630,8 +634,11 @@ def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
             if mode not in ("", "ro", "rw"):
                 raise Exception(f"bucket {b}: add :ro for read-only, or nothing")
             body["buckets"].append({"name": bucket_name, "read_only": mode == "ro"})
-        if not body["buckets"]:
+        if not body["buckets"] and not set_buckets:
             body["files"] = "none"
+    if set_buckets:
+        body["set_buckets"] = True
+        body.setdefault("buckets", [])
     if name is None:
         name = _this_space()
     return api.post(f"/api/spaces/{_enc(name)}/restrict", body)
@@ -647,7 +654,10 @@ def restrictions(name=None):
         Dict with restricted, no_secrets, locked, files ("", "ro" or "none"),
         limit_buckets, buckets (list of {name, read_only}), limit_secrets,
         secrets_allow and secrets_deny (lists of prefixes),
-        template_no_files and template_no_secrets
+        template_no_files and template_no_secrets, and, for a space whose
+        template has a restrictions block, template_restrictions: a dict
+        with allow (the host:port entries reachable through the egress
+        proxy), user_secrets, ssh_key, events and update_custom_fields
 
     Raises:
         Exception if not configured or on API error

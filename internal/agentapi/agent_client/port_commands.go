@@ -107,6 +107,28 @@ func handlePortForwardExecution(stream net.Conn, portCmd msg.PortForwardRequest,
 	forwardCtx, cancel := context.WithCancel(context.Background())
 	info := portforward.StartForward(portCmd.LocalPort, portCmd.RemotePort, portCmd.Space, cancel)
 
+	// Open the local port before answering, so a forward that can't start
+	// is reported as failed: the server records a restricted space's
+	// forward as a grant only when the agent says it runs.
+	listener := portforward.RunTCPForwarderViaAgentWithContext(
+		forwardCtx,
+		server,
+		fmt.Sprintf("127.0.0.1:%d", portCmd.LocalPort),
+		portCmd.Space,
+		int(portCmd.RemotePort),
+		token,
+		cfg.TLS.SkipVerify,
+	)
+	if listener == nil {
+		portforward.StopForwardIfMatch(portCmd.LocalPort, info)
+		msg.WriteMessage(stream, &msg.PortForwardResponse{
+			Success: false,
+			Error:   fmt.Sprintf("could not listen on local port %d in the space", portCmd.LocalPort),
+		})
+		return
+	}
+	portforward.StoreListener(portCmd.LocalPort, listener)
+
 	if portCmd.Persistent {
 		portforward.MarkPersistent(portCmd.LocalPort)
 		if err := agentClient.AddPortForward(model.PortForwardEntry{
@@ -124,26 +146,11 @@ func handlePortForwardExecution(stream net.Conn, portCmd msg.PortForwardRequest,
 		}
 	}
 
-	// Send success response immediately
 	msg.WriteMessage(stream, &msg.PortForwardResponse{
 		Success: true,
 	})
 
-	// Start port forwarding in background
 	go func() {
-		listener := portforward.RunTCPForwarderViaAgentWithContext(
-			forwardCtx,
-			server,
-			fmt.Sprintf("127.0.0.1:%d", portCmd.LocalPort),
-			portCmd.Space,
-			int(portCmd.RemotePort),
-			token,
-			cfg.TLS.SkipVerify,
-		)
-		if listener != nil {
-			portforward.StoreListener(portCmd.LocalPort, listener)
-		}
-
 		// Wait for context cancellation
 		<-forwardCtx.Done()
 

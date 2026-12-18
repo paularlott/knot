@@ -1462,7 +1462,7 @@ export const knotLibraries = [
       {
         "name": "cluster_info",
         "signature": "cluster_info()",
-        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, zone, hostname, allocated_spaces, running_spaces, runtimes, metadata",
+        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, zone, hostname, allocated_spaces, running_spaces, runtimes, restricted, metadata. runtimes lists the runtimes the node offers, e.g. [\"docker\", \"kvm\"], as it gossips them; restricted lists the runtimes the node can run restricted spaces on, e.g. [\"docker\", \"kvm\"] on Linux or [\"apple\"] on macOS, empty when none",
         "returns": "list of dicts"
       },
       {
@@ -1707,14 +1707,14 @@ export const knotLibraries = [
       },
       {
         "name": "restrict",
-        "signature": "restrict(name, buckets, files, no_secrets, lock, secrets_allow, secrets_deny)",
-        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. Returns the restrictions, as restrictions() does.",
+        "signature": "restrict(name, buckets, files, no_secrets, lock, secrets_allow, secrets_deny, set_buckets)",
+        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. set_buckets=True makes buckets the space's bucket list, replacing the one it has, so buckets can be added back or made writable again (None or empty: no buckets); this is how the owner grants a restricted space its buckets, and it is refused from inside a space. Returns the restrictions, as restrictions() does.",
         "returns": "dict"
       },
       {
         "name": "restrictions",
         "signature": "restrictions(name)",
-        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets.",
+        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets, plus, for a space whose template has a restrictions block, template_restrictions: {allow, user_secrets, ssh_key, events, update_custom_fields}, what its template allows it, where allow lists the host:port entries reachable through the egress proxy.",
         "returns": "dict"
       },
       {
@@ -2008,13 +2008,13 @@ export const knotLibraries = [
       {
         "name": "validate",
         "signature": "validate(platform, job, volumes)",
-        "description": "Validate template job and volume specifications without saving",
+        "description": "Validate template job and volume specifications without saving. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\", \"kvm\" or \"manual\". Returns valid (True when there are no errors) and errors, a list of {field, line, message} dicts, absent when valid.",
         "returns": "dict"
       },
       {
         "name": "build_spec",
         "signature": "build_spec(platform, spec, original_job, original_volumes)",
-        "description": "Build native job and volume text from a unified spec (image, environment, ports, storage, memory, cpus). Same conversion as the UI spec wizard. Patch into originals to preserve hand-written content.",
+        "description": "Build native job and volume text from a unified spec (image, environment, ports, storage, memory, cpus, restrictions). Same conversion as the UI spec wizard. Patch into originals to preserve hand-written content. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\" or \"kvm\". restrictions, {network: {allow}, ssh_key, user_secrets, events, update_custom_fields}, makes the template's spaces restricted (docker, podman, apple, container and kvm): no network device, and almost none of the knot API from inside. allow lists the \"host:port\" or \"*.domain:port\" destinations the space may reach through knot's egress proxy (none: only the knot server); ssh_key gives the space its owner's SSH private key, user_secrets lets it read its owner's personal secrets (Knot Pro), events lets it raise custom events (which can run the owner's event scripts on the server), and update_custom_fields lists the custom fields it may update itself. Every key is optional and off by default, so {} is a restricted space with everything off; omit restrictions, or pass None, for an ordinary space. A restricted container spec cannot also set ports, network, dns or add_host; for kvm the network block is dropped.",
         "returns": "dict<str, str>"
       },
       {
@@ -2068,7 +2068,7 @@ export const knotLibraries = [
       {
         "name": "parse_spec",
         "signature": "parse_spec(platform, job, volumes)",
-        "description": "Convert native job/volume text into the unified spec build_spec() takes: wizardable, reason, spec, fully_representable, advanced_reason. Needs manage templates",
+        "description": "Convert native job/volume text into the unified spec build_spec() takes: wizardable, reason, spec, fully_representable, advanced_reason. A template with a restrictions block has restrictions in spec as {network: {allow}, ssh_key, user_secrets, events, update_custom_fields}, every key present; restrictions is absent without the block. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\" or \"kvm\". Needs manage templates",
         "returns": "dict"
       },
       {

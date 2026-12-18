@@ -23,6 +23,12 @@ type Register struct {
 	// local port in this format (vl | loki | gelf | json).
 	LogSinkPort   int
 	LogSinkFormat string
+
+	// FirstRegistration is set until the agent has registered with a
+	// server since it started: it restores its forwards from that reply,
+	// and nothing it ran before still runs, so the server drops the
+	// space's temporary forwards.
+	FirstRegistration bool
 }
 
 // message sent from the server to the agent in response to a register message

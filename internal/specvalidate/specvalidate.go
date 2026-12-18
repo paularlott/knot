@@ -8,6 +8,7 @@ import (
 
 	"github.com/paularlott/knot/internal/container/nomad"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/syncproject"
 	"github.com/paularlott/knot/internal/util"
 	"gopkg.in/yaml.v3"
@@ -77,6 +78,9 @@ func validateNomadJob(job string, parseNomadJob NomadJobParser) []Issue {
 	if parseNomadJob == nil {
 		return []Issue{{Field: "job", Message: "no Nomad validator is configured"}}
 	}
+	if egress.SpecRestricted(job) {
+		return []Issue{{Field: "job", Message: "restrictions are not supported on Nomad"}}
+	}
 
 	// Resolve template variables before sending to Nomad, so ${{ .user.username }}
 	// (or {% .user.username %}) etc. become placeholder values.
@@ -119,15 +123,23 @@ func validateLocalContainerJob(job string) []Issue {
 
 	var issues []Issue
 	hasImage := false
+	restricted := false
+	conflicts := map[string]int{} // keys a restricted space can't have, by line
 
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
+		if notEmpty(valNode) {
+			conflicts[keyNode.Value] = keyNode.Line
+		}
 		switch keyNode.Value {
 		case "image":
 			hasImage = true
 			if strings.TrimSpace(scalarValue(valNode)) == "" {
 				issues = append(issues, Issue{Field: "job", Line: valNode.Line, Message: "image must be set"})
 			}
+		case egress.BlockName:
+			restricted = true
+			issues = append(issues, validateRestrictions(valNode)...)
 		case "ports":
 			issues = append(issues, validateStringList(valNode, "ports", validatePortMapping)...)
 		case "volumes":
@@ -187,7 +199,79 @@ func validateLocalContainerJob(job string) []Issue {
 	if !hasImage {
 		issues = append(issues, Issue{Field: "job", Line: mapping.Line, Message: "image must be set"})
 	}
+	if restricted {
+		// A restricted space has no network.
+		for _, key := range []string{"network", "ports", "dns", "add_host"} {
+			if line, ok := conflicts[key]; ok {
+				issues = append(issues, Issue{Field: "job", Line: line, Message: fmt.Sprintf("%s cannot be used in a restricted space, which has no network", key)})
+			}
+		}
+	}
 
+	return issues
+}
+
+// notEmpty reports whether a spec value says anything: not null, an empty
+// string or an empty list.
+func notEmpty(node *yaml.Node) bool {
+	switch node.Kind {
+	case yaml.SequenceNode, yaml.MappingNode:
+		return len(node.Content) > 0
+	case yaml.ScalarNode:
+		return node.Tag != "!!null" && strings.TrimSpace(node.Value) != ""
+	}
+	return true
+}
+
+// validateRestrictions checks a restrictions block: an optional network
+// entry with an allow list of host:port entries, optional user_secrets,
+// ssh_key and events booleans, and an optional update_custom_fields list of
+// field names.
+func validateRestrictions(node *yaml.Node) []Issue {
+	if node.Tag == "!!null" {
+		return nil
+	}
+	if node.Kind != yaml.MappingNode {
+		return []Issue{{Field: "job", Line: node.Line, Message: "restrictions must be a mapping"}}
+	}
+	var issues []Issue
+	for i := 0; i+1 < len(node.Content); i += 2 {
+		k, v := node.Content[i], node.Content[i+1]
+		switch k.Value {
+		case "network":
+			if v.Tag == "!!null" {
+				continue
+			}
+			if v.Kind != yaml.MappingNode {
+				issues = append(issues, Issue{Field: "job", Line: v.Line, Message: "restrictions network must be a mapping"})
+				continue
+			}
+			for j := 0; j+1 < len(v.Content); j += 2 {
+				nk, nv := v.Content[j], v.Content[j+1]
+				if nk.Value != "allow" {
+					issues = append(issues, Issue{Field: "job", Line: nk.Line, Message: fmt.Sprintf("unknown restrictions network field %q", nk.Value)})
+					continue
+				}
+				issues = append(issues, validateStringList(nv, "allow", func(s string) error {
+					_, err := egress.ParseEntry(s)
+					return err
+				})...)
+			}
+		case "user_secrets", "ssh_key", "events":
+			if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
+				issues = append(issues, Issue{Field: "job", Line: v.Line, Message: fmt.Sprintf("restrictions %s must be true or false", k.Value)})
+			}
+		case "update_custom_fields":
+			issues = append(issues, validateStringList(v, "update_custom_fields", func(s string) error {
+				if strings.TrimSpace(s) == "" {
+					return fmt.Errorf("update_custom_fields entry is empty")
+				}
+				return nil
+			})...)
+		default:
+			issues = append(issues, Issue{Field: "job", Line: k.Line, Message: fmt.Sprintf("unknown restrictions field %q", k.Value)})
+		}
+	}
 	return issues
 }
 
@@ -214,6 +298,8 @@ func validateKvmJob(job string) []Issue {
 	var issues []Issue
 	hasImage := false
 	hasNetwork := false
+	restricted := false
+	networkLine, devicesLine := 0, 0
 
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
@@ -246,8 +332,15 @@ func validateKvmJob(job string) []Issue {
 		case "network":
 			issues = append(issues, validateKvmNetwork(valNode)...)
 			hasNetwork = true
+			networkLine = keyNode.Line
 		case "devices":
 			issues = append(issues, validateStringList(valNode, "devices", validateKvmDevice)...)
+			if notEmpty(valNode) {
+				devicesLine = keyNode.Line
+			}
+		case egress.BlockName:
+			restricted = true
+			issues = append(issues, validateRestrictions(valNode)...)
 		case "name", "hostname":
 			// accepted, not validated
 		default:
@@ -258,7 +351,16 @@ func validateKvmJob(job string) []Issue {
 	if !hasImage {
 		issues = append(issues, Issue{Field: "job", Line: mapping.Line, Message: "image must be set"})
 	}
-	if !hasNetwork {
+	switch {
+	case restricted:
+		// A restricted VM has no network device.
+		if hasNetwork {
+			issues = append(issues, Issue{Field: "job", Line: networkLine, Message: "network cannot be used in a restricted virtual machine, which has no network device"})
+		}
+		if devicesLine > 0 {
+			issues = append(issues, Issue{Field: "job", Line: devicesLine, Message: "devices cannot be used in a restricted virtual machine: a device passed through can be a network card"})
+		}
+	case !hasNetwork:
 		issues = append(issues, Issue{Field: "job", Line: mapping.Line, Message: "network must be configured (mode, cidr, bridge, ip_range_start, ip_range_end)"})
 	}
 

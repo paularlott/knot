@@ -255,6 +255,29 @@
         </template>
       </div>
     </fieldset>
+    {{ if .filesEnabled }}
+    <fieldset x-show="bucketPicker || bucketsError" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+      <legend class="text-sm font-medium text-gray-900 dark:text-white px-2">Buckets</legend>
+      <p class="description mb-2">The space's template restricts it: it reaches only the buckets ticked here.</p>
+      <div x-show="bucketsError" class="flex items-center gap-4">
+        <div class="error-message grow" role="alert">The space's buckets could not be loaded.</div>
+        <button type="button" class="btn-secondary" @click="loadBuckets()">Try again</button>
+      </div>
+      <p x-show="bucketPicker && !buckets.length" class="description">You have no buckets.</p>
+      <template x-for="b in (bucketPicker ? buckets : [])" :key="b.name">
+        <div class="flex items-center gap-4 py-1">
+          <label class="flex items-center gap-2 grow text-sm text-gray-900 dark:text-gray-300">
+            <input type="checkbox" class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600" x-model="b.granted">
+            <span class="font-mono break-all" x-text="b.display"></span>
+          </label>
+          <label class="flex items-center gap-2 text-sm text-gray-900 dark:text-gray-300" :class="{ 'opacity-50': !b.granted }">
+            <input type="checkbox" class="w-4 h-4 text-blue-600 bg-gray-100 border-gray-300 rounded focus:ring-blue-500 dark:focus:ring-blue-600 dark:ring-offset-gray-800 focus:ring-2 dark:bg-gray-700 dark:border-gray-600" x-model="b.readOnly" :disabled="!b.granted">
+            Read-only
+          </label>
+        </div>
+      </template>
+    </fieldset>
+    {{ end }}
     <fieldset x-show="!spaceFormModal.isEdit && !isManual" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
       <legend class="text-sm font-medium text-gray-900 dark:text-white px-2">Launch</legend>
       <div class="space-y-4">

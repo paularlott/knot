@@ -54,8 +54,11 @@ def cluster_info():
         - hostname: The node's hostname
         - allocated_spaces: Number of spaces assigned to the node
         - running_spaces: Number of those spaces deployed
-        - runtimes: Container runtimes the node offers, e.g. ["docker"]
-          (only known for the node that answered)
+        - runtimes: Runtimes the node offers, e.g. ["docker", "kvm"],
+          as it gossips them
+        - restricted: Runtimes the node can run restricted spaces
+          on, e.g. ["docker", "kvm"] on Linux or ["apple"] on macOS; empty
+          when it can run none
         - metadata: All gossip metadata of the node, as strings
 
     Raises:
@@ -66,6 +69,7 @@ def cluster_info():
     for node in response or []:
         meta = node.get("metadata") or {}
         runtimes = meta.get("runtimes", "")
+        restricted = meta.get("restricted", "")
         result.append({
             "id": node.get("id", ""),
             "address": node.get("address", ""),
@@ -75,6 +79,7 @@ def cluster_info():
             "allocated_spaces": int(meta.get("allocated_spaces", "0") or 0),
             "running_spaces": int(meta.get("running_spaces", "0") or 0),
             "runtimes": runtimes.split(",") if runtimes else [],
+            "restricted": restricted.split(",") if restricted else [],
             "metadata": meta,
         })
     return result

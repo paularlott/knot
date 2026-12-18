@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -78,6 +79,80 @@ func TestEventSinkWebhook(t *testing.T) {
 		time.Sleep(500 * time.Millisecond)
 	}
 	t.Fatal("event sink webhook never received the emitted event")
+}
+
+// TestSpaceScriptEventsComeFromTheSpace checks that knot.event.emit() in an
+// ordinary space goes through the space's agent, so the event carries the
+// space: from a shell the agent started (which has KNOT_API_PORT) and from
+// one it did not (found by the agent's command socket).
+func TestSpaceScriptEventsComeFromTheSpace(t *testing.T) {
+	harness.Feature(t, "event-sinks")
+	spaceId := workspace(t)
+
+	var mu sync.Mutex
+	received := map[string]map[string]string{}
+	sink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("sink decode: %v", err)
+		}
+		mu.Lock()
+		received[body["type"]] = body
+		mu.Unlock()
+		w.WriteHeader(200)
+	}))
+	defer sink.Close()
+
+	ctx, cancel := testCtx(30)
+	defer cancel()
+	resp, err := user1.Client.CreateEventSink(ctx, apiclient.EventSinkCreateRequest{
+		UserId: user1.Id, Name: uniqueVarName("it_space_sink"), Events: []string{"custom.it.space.*"},
+		SinkType: "webhook",
+		Webhook: &apiclient.WebhookConfig{
+			URL:          sink.URL,
+			BodyTemplate: `{"type": "${{ .event.type }}", "space_id": "${{ .space.id }}", "actor": "${{ .actor.username }}"}`,
+		},
+		Active: true,
+	})
+	if err != nil {
+		t.Fatalf("create event sink: %v", err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := testCtx(15)
+		user1.Client.DeleteEventSink(ctx, resp.Id)
+		cancel()
+	})
+
+	script := `cat > /tmp/emit-space.py <<'PY'
+import sys
+import knot.event
+knot.event.emit(sys.argv[1], {"from": "script"})
+print("emitted")
+PY
+echo port=$KNOT_API_PORT
+knot run-script /tmp/emit-space.py it.space.agent 2>&1; echo rc=$?
+env -u KNOT_API_PORT knot run-script /tmp/emit-space.py it.space.socket 2>&1; echo rc=$?
+`
+	out := harness.RunCommand(t, user1.Client, spaceId, 60, script)
+	mustContain(t, "agent's environment", out, "port=12201")
+	if strings.Count(out, "emitted") != 2 || strings.Count(out, "rc=0") != 2 {
+		t.Fatalf("knot.event.emit in the space: %s", out)
+	}
+
+	for _, typ := range []string{"custom.it.space.agent", "custom.it.space.socket"} {
+		var got map[string]string
+		if !waitForCond(20, func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			got = received[typ]
+			return got != nil
+		}) {
+			t.Fatalf("the sink did not receive %s", typ)
+		}
+		if got["space_id"] != spaceId || got["actor"] != user1.Username {
+			t.Fatalf("%s: got space %q actor %q, want space %s actor %s", typ, got["space_id"], got["actor"], spaceId, user1.Username)
+		}
+	}
 }
 
 func TestEventsSSE(t *testing.T) {
