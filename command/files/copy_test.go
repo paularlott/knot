@@ -157,7 +157,10 @@ func remoteContent(t *testing.T, client *apiclient.ApiClient, bucket, key string
 		return "", false
 	}
 	defer resp.Body.Close()
-	b, _ := io.ReadAll(resp.Body)
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read %s:%s: %v", bucket, key, err)
+	}
 	return string(b), true
 }
 
