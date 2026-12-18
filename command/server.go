@@ -1380,12 +1380,6 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		if host, _, err := net.SplitHostPort(hostname); err == nil {
 			hostname = host
 		}
-		// Rootless podman spaces reach a server whose URL is the host's IP
-		// as host.containers.internal (container/docker/podmanhost.go).
-		podmanAlias := ""
-		if net.ParseIP(hostname) != nil {
-			podmanAlias = container.PodmanHostAlias
-		}
 
 		// Get the routes for the wildcard domain and tunnel server
 		wildcardRoutes := proxy.PortRoutes()
@@ -1404,7 +1398,7 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 			if sameAddress && tunnelDomainMatch != nil && tunnelDomainMatch.MatchString(requestHost) {
 				// Route tunnel domain traffic to tunnel handlers
 				tunnelRoutes.ServeHTTP(w, r)
-			} else if requestHost == hostname || requestHost == podmanAlias || (tunnelServerUrl != nil && requestHost == tunnelServerUrl.Hostname()) {
+			} else if requestHost == hostname || (tunnelServerUrl != nil && requestHost == tunnelServerUrl.Hostname()) {
 				appRoutes.ServeHTTP(w, r)
 			} else if wildcardMatch != nil && wildcardMatch.MatchString(requestHost) {
 				wildcardRoutes.ServeHTTP(w, r)

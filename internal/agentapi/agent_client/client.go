@@ -13,7 +13,6 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/methods"
 	"github.com/paularlott/knot/internal/syncproject"
-	"github.com/paularlott/knot/internal/util/hostalias"
 )
 
 const (
@@ -212,12 +211,6 @@ func (c *AgentClient) clearRediscoverCooldownLocked(address string) {
 func (c *AgentClient) discoverNewServersLocked(endpoints []string) []string {
 	var newServers []string
 	for _, reportedServer := range endpoints {
-		if c.knownServerAddresses[reportedServer] {
-			continue
-		}
-		// A server the space reaches under another name (rootless podman,
-		// see hostalias) is dialled by that name.
-		reportedServer = hostalias.Rewrite(reportedServer, hostalias.FromEnv())
 		if c.knownServerAddresses[reportedServer] {
 			continue
 		}

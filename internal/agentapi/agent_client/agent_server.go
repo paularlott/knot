@@ -26,7 +26,6 @@ import (
 	"github.com/paularlott/knot/internal/sshd"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/crypt"
-	"github.com/paularlott/knot/internal/util/hostalias"
 
 	"github.com/hashicorp/yamux"
 	"github.com/paularlott/knot/internal/log"
@@ -342,9 +341,7 @@ func (s *agentServer) ConnectAndServe() {
 			if s.agentClient.agentToken == "" {
 				s.agentClient.agentToken = response.AgentToken
 				s.agentClient.agentCliToken = response.AgentCliToken
-				// The space may reach the server under another name than
-				// its own URL (rootless podman, see hostalias).
-				s.agentClient.serverURL = hostalias.Rewrite(response.ServerURL, hostalias.FromEnv())
+				s.agentClient.serverURL = response.ServerURL
 			}
 			s.agentClient.credentialsMutex.Unlock()
 
