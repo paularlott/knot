@@ -78,8 +78,8 @@ func validateNomadJob(job string, parseNomadJob NomadJobParser) []Issue {
 	if parseNomadJob == nil {
 		return []Issue{{Field: "job", Message: "no Nomad validator is configured"}}
 	}
-	if egress.SpecRestricted(job) {
-		return []Issue{{Field: "job", Message: "restrictions are not supported on Nomad"}}
+	if issues := ValidateRestrictions(model.PlatformNomad, job); len(issues) > 0 {
+		return issues
 	}
 
 	// Resolve template variables before sending to Nomad, so ${{ .user.username }}
@@ -123,14 +123,9 @@ func validateLocalContainerJob(job string) []Issue {
 
 	var issues []Issue
 	hasImage := false
-	restricted := false
-	conflicts := map[string]int{} // keys a restricted space can't have, by line
 
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
-		if notEmpty(valNode) {
-			conflicts[keyNode.Value] = keyNode.Line
-		}
 		switch keyNode.Value {
 		case "image":
 			hasImage = true
@@ -138,7 +133,6 @@ func validateLocalContainerJob(job string) []Issue {
 				issues = append(issues, Issue{Field: "job", Line: valNode.Line, Message: "image must be set"})
 			}
 		case egress.BlockName:
-			restricted = true
 			issues = append(issues, validateRestrictions(valNode)...)
 		case "ports":
 			issues = append(issues, validateStringList(valNode, "ports", validatePortMapping)...)
@@ -199,15 +193,111 @@ func validateLocalContainerJob(job string) []Issue {
 	if !hasImage {
 		issues = append(issues, Issue{Field: "job", Line: mapping.Line, Message: "image must be set"})
 	}
-	if restricted {
-		// A restricted space has no network.
-		for _, key := range []string{"network", "ports", "dns", "add_host"} {
-			if line, ok := conflicts[key]; ok {
-				issues = append(issues, Issue{Field: "job", Line: line, Message: fmt.Sprintf("%s cannot be used in a restricted space, which has no network", key)})
+	issues = append(issues, containerRestrictionConflicts(mapping)...)
+
+	return issues
+}
+
+// ValidateRestrictions checks only what a template's restrictions block
+// decides, for template saves: a platform that can't be restricted must not
+// have the block, and on one that can, the block must be well formed and the
+// spec must not have the keys a restricted space can't use. A spec without
+// the block, or whose YAML can't be read before its template variables are
+// resolved, has no issues here, and values in the block written as template
+// expressions are left to the start of a space, which checks the resolved
+// block; ValidateTemplateSpec reports the rest.
+func ValidateRestrictions(platform, job string) []Issue {
+	if !egress.SpecRestricted(job) {
+		return nil
+	}
+	if !egress.PlatformSupportsNetRestriction(platform) {
+		name := fmt.Sprintf("platform %q", platform)
+		switch platform {
+		case model.PlatformNomad:
+			name = "Nomad"
+		case model.PlatformManual:
+			name = "manual templates"
+		}
+		return []Issue{{Field: "job", Message: fmt.Sprintf("restrictions are not supported on %s", name)}}
+	}
+
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(job), &root); err != nil {
+		return nil
+	}
+	mapping := docMapping(&root)
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	block := restrictionsBlock(mapping)
+	if block == nil {
+		return nil
+	}
+
+	issues := checkRestrictions(block, true)
+	if platform == model.PlatformKvm {
+		return append(issues, kvmRestrictionConflicts(mapping)...)
+	}
+	return append(issues, containerRestrictionConflicts(mapping)...)
+}
+
+// restrictionsBlock returns the value of a spec's top-level restrictions
+// key, nil when it has none.
+func restrictionsBlock(mapping *yaml.Node) *yaml.Node {
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value == egress.BlockName {
+			return mapping.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// containerRestrictionConflicts reports the keys of a restricted container
+// spec that a restricted space can't have: it has no network.
+func containerRestrictionConflicts(mapping *yaml.Node) []Issue {
+	if restrictionsBlock(mapping) == nil {
+		return nil
+	}
+	conflicts := map[string]int{} // keys with a value, by line
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if notEmpty(mapping.Content[i+1]) {
+			conflicts[mapping.Content[i].Value] = mapping.Content[i].Line
+		}
+	}
+	var issues []Issue
+	for _, key := range []string{"network", "ports", "dns", "add_host"} {
+		if line, ok := conflicts[key]; ok {
+			issues = append(issues, Issue{Field: "job", Line: line, Message: fmt.Sprintf("%s cannot be used in a restricted space, which has no network", key)})
+		}
+	}
+	return issues
+}
+
+// kvmRestrictionConflicts reports the keys of a restricted KVM spec that a
+// restricted virtual machine can't have: it has no network device.
+func kvmRestrictionConflicts(mapping *yaml.Node) []Issue {
+	if restrictionsBlock(mapping) == nil {
+		return nil
+	}
+	networkLine, devicesLine := 0, 0
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
+		switch keyNode.Value {
+		case "network":
+			networkLine = keyNode.Line
+		case "devices":
+			if notEmpty(valNode) {
+				devicesLine = keyNode.Line
 			}
 		}
 	}
-
+	var issues []Issue
+	if networkLine > 0 {
+		issues = append(issues, Issue{Field: "job", Line: networkLine, Message: "network cannot be used in a restricted virtual machine, which has no network device"})
+	}
+	if devicesLine > 0 {
+		issues = append(issues, Issue{Field: "job", Line: devicesLine, Message: "devices cannot be used in a restricted virtual machine: a device passed through can be a network card"})
+	}
 	return issues
 }
 
@@ -228,7 +318,30 @@ func notEmpty(node *yaml.Node) bool {
 // ssh_key and events booleans, and an optional update_custom_fields list of
 // field names.
 func validateRestrictions(node *yaml.Node) []Issue {
-	if node.Tag == "!!null" {
+	return checkRestrictions(node, false)
+}
+
+// checkRestrictions is validateRestrictions; with allowTemplated set, a
+// value written as a template expression (${{ ... }}) is left to the start
+// of a space, which checks the block after the space's variables and custom
+// fields are resolved into it.
+func checkRestrictions(node *yaml.Node, allowTemplated bool) []Issue {
+	skip := func(n *yaml.Node) bool {
+		return allowTemplated && n.Kind == yaml.ScalarNode && strings.Contains(n.Value, "${{")
+	}
+	list := func(n *yaml.Node, field string, validate func(string) error) []Issue {
+		if skip(n) {
+			return nil
+		}
+		return validateStringList(n, field, func(s string) error {
+			if allowTemplated && strings.Contains(s, "${{") {
+				return nil
+			}
+			return validate(s)
+		})
+	}
+
+	if node.Tag == "!!null" || skip(node) {
 		return nil
 	}
 	if node.Kind != yaml.MappingNode {
@@ -239,7 +352,7 @@ func validateRestrictions(node *yaml.Node) []Issue {
 		k, v := node.Content[i], node.Content[i+1]
 		switch k.Value {
 		case "network":
-			if v.Tag == "!!null" {
+			if v.Tag == "!!null" || skip(v) {
 				continue
 			}
 			if v.Kind != yaml.MappingNode {
@@ -252,17 +365,20 @@ func validateRestrictions(node *yaml.Node) []Issue {
 					issues = append(issues, Issue{Field: "job", Line: nk.Line, Message: fmt.Sprintf("unknown restrictions network field %q", nk.Value)})
 					continue
 				}
-				issues = append(issues, validateStringList(nv, "allow", func(s string) error {
+				issues = append(issues, list(nv, "allow", func(s string) error {
 					_, err := egress.ParseEntry(s)
 					return err
 				})...)
 			}
 		case "user_secrets", "ssh_key", "events":
+			if skip(v) {
+				continue
+			}
 			if v.Kind != yaml.ScalarNode || v.Tag != "!!bool" {
 				issues = append(issues, Issue{Field: "job", Line: v.Line, Message: fmt.Sprintf("restrictions %s must be true or false", k.Value)})
 			}
 		case "update_custom_fields":
-			issues = append(issues, validateStringList(v, "update_custom_fields", func(s string) error {
+			issues = append(issues, list(v, "update_custom_fields", func(s string) error {
 				if strings.TrimSpace(s) == "" {
 					return fmt.Errorf("update_custom_fields entry is empty")
 				}
@@ -299,7 +415,6 @@ func validateKvmJob(job string) []Issue {
 	hasImage := false
 	hasNetwork := false
 	restricted := false
-	networkLine, devicesLine := 0, 0
 
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
 		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
@@ -332,12 +447,8 @@ func validateKvmJob(job string) []Issue {
 		case "network":
 			issues = append(issues, validateKvmNetwork(valNode)...)
 			hasNetwork = true
-			networkLine = keyNode.Line
 		case "devices":
 			issues = append(issues, validateStringList(valNode, "devices", validateKvmDevice)...)
-			if notEmpty(valNode) {
-				devicesLine = keyNode.Line
-			}
 		case egress.BlockName:
 			restricted = true
 			issues = append(issues, validateRestrictions(valNode)...)
@@ -353,13 +464,7 @@ func validateKvmJob(job string) []Issue {
 	}
 	switch {
 	case restricted:
-		// A restricted VM has no network device.
-		if hasNetwork {
-			issues = append(issues, Issue{Field: "job", Line: networkLine, Message: "network cannot be used in a restricted virtual machine, which has no network device"})
-		}
-		if devicesLine > 0 {
-			issues = append(issues, Issue{Field: "job", Line: devicesLine, Message: "devices cannot be used in a restricted virtual machine: a device passed through can be a network card"})
-		}
+		issues = append(issues, kvmRestrictionConflicts(mapping)...)
 	case !hasNetwork:
 		issues = append(issues, Issue{Field: "job", Line: mapping.Line, Message: "network must be configured (mode, cidr, bridge, ip_range_start, ip_range_end)"})
 	}

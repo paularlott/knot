@@ -16,6 +16,16 @@ zones = tool.get_string_list("zones", [])
 allow = tool.get_string_list("allow", [])
 update_custom_fields = tool.get_string_list("update_custom_fields", [])
 
+# KVM only: the VM's disk size, host devices passed through, and network.
+disk = tool.get_string("disk", "")
+devices = tool.get_string_list("devices", [])
+kvm_network_mode = tool.get_string("kvm_network_mode", "")
+kvm_bridge = tool.get_string("kvm_bridge", "")
+kvm_network_cidr = tool.get_string("kvm_network_cidr", "")
+kvm_ip_range_start = tool.get_string("kvm_ip_range_start", "")
+kvm_ip_range_end = tool.get_string("kvm_ip_range_end", "")
+kvm_gateway = tool.get_string("kvm_gateway", "")
+
 with_terminal = tool.get_bool("with_terminal", False)
 with_ssh = tool.get_bool("with_ssh", False)
 with_code_server = tool.get_bool("with_code_server", False)
@@ -84,11 +94,61 @@ for port in port_args:
 
     ports.append({"name": port_name, "port": port_number, "protocol": protocol})
 
+if platform not in ("nomad", "container", "docker", "podman", "apple", "kvm", "manual"):
+    tool.return_error("platform must be nomad, container, docker, podman, apple, kvm or manual (got: %s)" % platform)
+
+# The KVM-only parameters, and the VM's network block.
+kvm_network_params = [
+    ("kvm_network_mode", kvm_network_mode),
+    ("kvm_bridge", kvm_bridge),
+    ("kvm_network_cidr", kvm_network_cidr),
+    ("kvm_ip_range_start", kvm_ip_range_start),
+    ("kvm_ip_range_end", kvm_ip_range_end),
+    ("kvm_gateway", kvm_gateway),
+]
+kvm_network = None
+if platform != "kvm":
+    for param, value in [("disk", disk), ("devices", devices)] + kvm_network_params:
+        if value:
+            tool.return_error("%s applies to the kvm platform only" % param)
+else:
+    if command:
+        tool.return_error("the kvm platform has no command: the VM boots its image")
+    if restricted:
+        # A restricted VM has no network device, so no network block.
+        for param, value in kvm_network_params:
+            if value:
+                tool.return_error("%s cannot be used with restricted: a restricted VM has no network device" % param)
+    else:
+        mode = kvm_network_mode.strip().lower() or "nat"
+        if mode == "nat":
+            # NAT: the bridge names the libvirt network; the VM gets its
+            # address from it, so no static addressing.
+            for param, value in kvm_network_params[2:]:
+                if value:
+                    tool.return_error("%s is for bridged mode: a nat VM gets its address from the libvirt network" % param)
+            kvm_network = {"mode": "nat", "bridge": kvm_bridge.strip() or "default"}
+        elif mode == "bridged":
+            if not kvm_network_cidr.strip():
+                tool.return_error("bridged mode needs kvm_network_cidr, e.g. '192.168.50.0/24'")
+            if bool(kvm_ip_range_start.strip()) != bool(kvm_ip_range_end.strip()):
+                tool.return_error("kvm_ip_range_start and kvm_ip_range_end go together (or neither, for the whole network)")
+            kvm_network = {
+                "mode": "bridged",
+                "cidr": kvm_network_cidr.strip(),
+                "bridge": kvm_bridge.strip(),
+                "ip_range_start": kvm_ip_range_start.strip(),
+                "ip_range_end": kvm_ip_range_end.strip(),
+                "gateway": kvm_gateway.strip(),
+            }
+        else:
+            tool.return_error("kvm_network_mode must be nat or bridged (got: %s)" % kvm_network_mode)
+
 # The restrictions block: everything off unless given.
 restrictions = None
 if restricted:
-    if platform not in ("docker", "podman", "container", "apple"):
-        tool.return_error("restricted needs the docker, podman, container or apple platform (got: %s)" % platform)
+    if platform not in ("docker", "podman", "container", "apple", "kvm"):
+        tool.return_error("restricted needs the docker, podman, container, apple or kvm platform (got: %s)" % platform)
     if ports:
         tool.return_error("a restricted template cannot expose ports")
     restrictions = {}
@@ -121,6 +181,12 @@ if platform != "manual":
     if cpus:
         spec["cpus"] = cpus
         spec["cpu_type"] = "cores"
+    if disk:
+        spec["disk"] = disk
+    if devices:
+        spec["host_devices"] = list(devices)
+    if kvm_network is not None:
+        spec["kvm_network"] = kvm_network
     if restrictions is not None:
         spec["restrictions"] = restrictions
 
@@ -160,6 +226,8 @@ if image:
     result["image"] = image
 if ports:
     result["ports"] = ports
+if kvm_network is not None:
+    result["kvm_network"] = kvm_network
 if restrictions is not None:
     result["restrictions"] = restrictions
 

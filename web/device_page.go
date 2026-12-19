@@ -81,7 +81,7 @@ func HandleDeviceDecision(w http.ResponseWriter, r *http.Request) {
 		model.AuditEventTokenCreate,
 		fmt.Sprintf("Created token %s by approving a device sign-in", token.Name),
 		&map[string]interface{}{
-			"token_id":   token.Id,
+			"token_id":   audit.TokenRef(token.Id),
 			"token_name": token.Name,
 		},
 	)

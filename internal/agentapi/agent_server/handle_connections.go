@@ -320,6 +320,16 @@ func shouldMarkHealthyOnRegistration(template *model.Template) bool {
 			template.HealthCheckType == model.HealthCheckAgent)
 }
 
+// maxLogMessageSize caps one log message from an agent. The agent's own
+// ingest accepts a VictoriaLogs jsonline record of up to 1 MiB, and when the
+// record has no message field it sends the raw line as the message as well
+// as its fields, so an honest record can approach 2 MiB; the cap leaves
+// headroom over that. The session keeps AGENT_SESSION_LOG_HISTORY messages
+// whatever their size, so with the general 1 GiB cap (msg.MaxMessageSize)
+// an agent in a restricted space could pin about 1 TB; with this one, 4 GB
+// at most. A larger message drops the stream.
+const maxLogMessageSize = 4 << 20 // 4 MiB
+
 func handleAgentSession(stream net.Conn, session *Session) {
 	defer stream.Close()
 
@@ -439,7 +449,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdLogMessage):
 			var logMsg msg.LogMessage
-			if err := msg.ReadMessage(stream, &logMsg); err != nil {
+			if err := msg.ReadMessageLimit(stream, &logMsg, 5*time.Second, maxLogMessageSize); err != nil {
 				log.WithError(err).Error("reading log message:")
 				return
 			}
@@ -1022,14 +1032,14 @@ func dropRestrictedOffers(reg *msg.Register, space *model.Space, relayed bool) {
 
 // sessionRestrictions returns the restrictions of the session's space, or
 // nil when it is not restricted. A session that came through the relay is
-// restricted whatever the template says now.
+// restricted whatever the template says now. A space that can't be loaded
+// (a database error, or no longer there: the drivers don't tell them apart)
+// is treated as restricted with everything off, so a failed lookup never
+// opens the gate.
 func sessionRestrictions(session *Session) *egress.Restrictions {
 	space, err := database.GetInstance().GetSpace(session.Id)
 	if err != nil || space == nil {
-		if session.ViaRelay {
-			return &egress.Restrictions{}
-		}
-		return nil
+		return &egress.Restrictions{}
 	}
 	if session.ViaRelay {
 		return service.RestrictedOrNone(space)

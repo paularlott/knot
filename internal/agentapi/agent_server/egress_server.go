@@ -44,8 +44,8 @@ import (
 // audit apply unchanged, and the request counts as the space's whatever
 // token it carries. On top of that the request's Host is
 // set to the server URL's host (so the wildcard-domain and tunnel-domain
-// routes on the same listener cannot be reached), forwarding headers the
-// space sent are dropped, and RemoteAddr names the space
+// routes on the same listener cannot be reached), forwarding and X-Cluster-*
+// headers the space sent are dropped, and RemoteAddr names the space
 // ("restricted-space-<space id>:0"), so the client address used by audit
 // entries and the login rate limiter is the space, not something it chose.
 
@@ -157,6 +157,13 @@ func inProcessHandler(next http.Handler, host, scheme string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		for _, h := range forwardingHeaders {
 			r.Header.Del(h)
+		}
+		// X-Cluster-* headers carry a cluster member's identity (key, user,
+		// space; see the auth middleware): a space never sends them.
+		for k := range r.Header {
+			if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Cluster-") {
+				delete(r.Header, k)
+			}
 		}
 		// The scheme the server URL is reached by, as an ingress would say.
 		r.Header.Set("X-Forwarded-Proto", scheme)

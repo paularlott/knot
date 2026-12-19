@@ -74,7 +74,7 @@ func HandleDeleteToken(w http.ResponseWriter, r *http.Request) {
 		model.AuditEventTokenDelete,
 		fmt.Sprintf("Deleted token %s", token.Name),
 		&map[string]interface{}{
-			"token_id":   auditTokenRef(token.Id),
+			"token_id":   audit.TokenRef(token.Id),
 			"token_name": token.Name,
 		},
 	)
@@ -128,7 +128,7 @@ func HandleCreateToken(w http.ResponseWriter, r *http.Request) {
 		model.AuditEventTokenCreate,
 		fmt.Sprintf("Created token %s", token.Name),
 		&map[string]interface{}{
-			"token_id":   auditTokenRef(token.Id),
+			"token_id":   audit.TokenRef(token.Id),
 			"token_name": token.Name,
 			"scopes":     token.Scopes,
 		},
@@ -202,22 +202,11 @@ func HandleUpdateToken(w http.ResponseWriter, r *http.Request) {
 		model.AuditEventTokenUpdate,
 		fmt.Sprintf("Updated token %s", token.Name),
 		&map[string]interface{}{
-			"token_id":   auditTokenRef(token.Id),
+			"token_id":   audit.TokenRef(token.Id),
 			"token_name": token.Name,
 			"scopes":     token.Scopes,
 		},
 	)
 
 	w.WriteHeader(http.StatusOK)
-}
-
-// auditTokenRef is how the audit log names a token: the start of its id,
-// which tells tokens apart. The whole id is the bearer secret, and the
-// audit log is read by people other than the token's owner.
-func auditTokenRef(id string) string {
-	n := len(model.TokenPrefix) + 6
-	if len(id) <= n {
-		return "…"
-	}
-	return id[:n] + "…"
 }

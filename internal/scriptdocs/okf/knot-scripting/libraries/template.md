@@ -190,19 +190,19 @@ For `health_check_type="agent"`, no `health_check_config` value is required.
 
 ## Validation
 
-`validate(platform, job='', volumes='')` returns:
+`validate(platform, job='', volumes='')` checks a job and volume specification for `platform` (`nomad`, `container`, `docker`, `podman`, `apple`, `kvm` or `manual`) and returns:
 - `valid` - Whether the specification is valid
 - `errors` - List of validation errors with `field` and `message`, plus `line` (the 1-based line in the job or volume text) when the problem can be placed. The key is absent when the specification is valid, so read it with `.get("errors", [])`
 
 ## Building Specs
 
-`build_spec(platform, spec, original_job='', original_volumes='')` converts a runtime-agnostic **unified spec** into the platform's native job definition (Nomad HCL or container YAML) plus volume-definition text. It's the same conversion the [UI spec wizard](https://getknot.dev/docs/configuration/spec-wizard/) applies — useful when you want to assemble a template programmatically without hand-writing HCL or YAML.
+`build_spec(platform, spec, original_job='', original_volumes='')` converts a runtime-agnostic **unified spec** into the platform's native job definition (Nomad HCL, container YAML or a KVM VM spec) plus volume-definition text. `platform` is `nomad`, `container`, `docker`, `podman`, `apple` or `kvm`. It's the same conversion the [UI spec wizard](https://getknot.dev/docs/configuration/spec-wizard/) applies — useful when you want to assemble a template programmatically without hand-writing HCL or YAML.
 
 `spec` is a dict with any of these keys (only `image` is required):
 
 | Key | Type | Description |
 |-----|------|-------------|
-| `image` | string | Container image to run. |
+| `image` | string | Container image to run; for `kvm`, the VM's cloud image: a name from the node's cloud image library, a URL or a path on the node. |
 | `hostname` | string | Container hostname (template variables supported). |
 | `name` | string | Container name (`container_name`) or the Nomad job label. Unrelated to `hostname`. |
 | `command` | list\[string\] | Command used to start the container. |
@@ -220,16 +220,19 @@ For `health_check_type="agent"`, no `health_check_config` value is required.
 | `auth` | {username, password} | Optional registry pull credentials. |
 | `restrictions` | {network: {allow: list\[string\]}, ssh_key: bool, user_secrets: bool, events: bool, update_custom_fields: list\[string\]} | Makes the template's spaces [restricted](https://getknot.dev/docs/templates/restricted-spaces/), for the `docker`, `podman`, `apple`, `container` and `kvm` platforms: no network device, and almost none of the knot API from inside. `allow` lists the `host:port` (or `*.domain:port`) destinations the space may reach through knot's egress proxy; with none, only the knot server. `ssh_key` gives the space its owner's SSH private key, `user_secrets` lets it read its owner's personal secrets (Knot Pro), `events` lets it raise custom events (which can run the owner's event scripts on the server), and `update_custom_fields` lists the custom fields it may update itself. Every key is optional and off by default, so `{}` is a restricted space with everything off. For KVM, the spec's own `network` block is dropped. Omit, or pass `None`, for an ordinary space. |
 | `templates` | list\[NomadTemplate\] | Nomad `template {}` blocks (Nomad only). |
+| `disk` | string | KVM only: the VM disk's virtual size, e.g. `20G`. Empty keeps the image's size. |
+| `host_devices` | list\[string\] | KVM only: host devices passed through to the VM — PCI addresses (`pci_0000_01_00_0`), USB bus.device (`usb_002_003`) or vendor:product pairs (`0x8086:0x1234`). |
+| `kvm_network` | {mode, bridge, cidr, ip_range_start, ip_range_end, gateway} | KVM only: the VM's [network](https://getknot.dev/docs/templates/kvm-templates/vm-spec/). `mode` is `nat` (a libvirt NAT network named by `bridge`, default `default`; no static addressing) or `bridged` (the host bridge `bridge`, default `br0`, with each space given a static IP from `cidr`, optionally limited to `ip_range_start`–`ip_range_end`). An ordinary KVM template needs it; a restricted one has none. |
 
 When `original_job` / `original_volumes` are provided, the server patches the unified spec into them field-by-field, preserving any hand-written content outside the wizard's surface (just like the UI wizard's "Apply"). Pass empty strings (the default) to build from scratch.
 
 `build_spec()` returns:
-- `job` - Native job definition text (HCL for Nomad, YAML for container platforms)
+- `job` - Native job definition text (HCL for Nomad, YAML for container platforms and KVM)
 - `volumes` - Volume definition text (YAML)
 
 ## Parsing Specs
 
-`parse_spec(platform, job, volumes='')` is the reverse of `build_spec()`: it converts a template's native job and volume text into the unified spec, as the spec wizard does when it opens. Needs the **Manage Templates** permission. It returns:
+`parse_spec(platform, job, volumes='')` is the reverse of `build_spec()`: it converts a template's native job and volume text into the unified spec, as the spec wizard does when it opens. `platform` is `nomad`, `container`, `docker`, `podman`, `apple` or `kvm`. Needs the **Manage Templates** permission. It returns:
 - `wizardable` - Whether the text could be converted
 - `reason` - Why not, when `wizardable` is `False`
 - `spec` - The unified spec dict, or `None`. A template with a `restrictions:` block has `restrictions` as `{network: {allow}, ssh_key, user_secrets, events, update_custom_fields}`, with every key present; `restrictions` is absent for a template without the block

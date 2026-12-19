@@ -415,3 +415,55 @@ func TestRelayDialsOwnListenerLocally(t *testing.T) {
 		})
 	}
 }
+
+// A second server configured with the same socket directory refuses a
+// socket another server still serves, and leaves it working; a stale
+// socket nothing answers on is replaced.
+func TestRelayStartRefusesLiveSocket(t *testing.T) {
+	dir := filepath.Join(shortTempDir(t), "d")
+
+	first := &Server{Dir: dir, OwnEndpoint: "127.0.0.1:1"}
+	if err := first.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+
+	second := &Server{Dir: dir, OwnEndpoint: "127.0.0.1:1"}
+	err := second.Start()
+	if err == nil {
+		second.Close()
+		t.Fatal("second server took over a live relay socket")
+	}
+	if !strings.Contains(err.Error(), "another knot server is using the relay socket at "+first.SocketPath()) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// The failed server's Close must not remove the other's socket.
+	second.Close()
+	c, err := net.DialTimeout("unix", first.SocketPath(), time.Second)
+	if err != nil {
+		t.Fatalf("first server's socket no longer answers: %v", err)
+	}
+	c.Close()
+	first.Close()
+
+	// A socket left behind with nothing serving it is stale.
+	l, err := net.Listen("unix", first.SocketPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.(*net.UnixListener).SetUnlinkOnClose(false)
+	l.Close()
+	if fi, err := os.Lstat(first.SocketPath()); err != nil || fi.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("stale socket not left in place: %v", err)
+	}
+	third := &Server{Dir: dir, OwnEndpoint: "127.0.0.1:1"}
+	if err := third.Start(); err != nil {
+		t.Fatalf("stale socket not replaced: %v", err)
+	}
+	defer third.Close()
+	c, err = net.DialTimeout("unix", third.SocketPath(), time.Second)
+	if err != nil {
+		t.Fatalf("new socket does not answer: %v", err)
+	}
+	c.Close()
+}

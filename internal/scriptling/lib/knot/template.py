@@ -186,7 +186,12 @@ def get(template_id, resolve_options=False):
 
 
 def validate(platform, job="", volumes=""):
-    """Validate template job and volume specifications without saving."""
+    """Validate template job and volume specifications without saving.
+
+    platform is "nomad", "container", "docker", "podman", "apple", "kvm" or
+    "manual". Returns valid (True when there are no errors) and errors, a
+    list of {field, line, message} dicts, absent when valid.
+    """
     return api.post("/api/templates/validate", {
         "platform": platform,
         "job": job,
@@ -198,9 +203,9 @@ def build_spec(platform, spec, original_job="", original_volumes=""):
     """Build native job and volume text from a unified spec.
 
     Converts a runtime-agnostic spec (image, environment, ports, storage,
-    memory, cpus, etc.) into the platform's native job definition (Nomad HCL
-    or container YAML) and volume definition text. This is the same
-    conversion the UI spec wizard applies on "Apply".
+    memory, cpus, etc.) into the platform's native job definition (Nomad HCL,
+    container YAML or KVM VM YAML) and volume definition text. This is the
+    same conversion the UI spec wizard applies on "Apply".
 
     When original_job / original_volumes are provided, the server patches the
     unified spec into them field-by-field, preserving any hand-written
@@ -209,7 +214,7 @@ def build_spec(platform, spec, original_job="", original_volumes=""):
 
     Args:
         platform: Target platform ("nomad", "container", "docker", "podman",
-            "apple").
+            "apple" or "kvm").
         spec: Unified spec dict. Recognised keys include image, hostname,
             name, command (list), environment (list of {key, value}), ports
             (list of {host_port, container_port, protocol, label}), storage
@@ -218,12 +223,19 @@ def build_spec(platform, spec, original_job="", original_volumes=""):
             restrictions ({network: {allow}, ssh_key, user_secrets, events,
             update_custom_fields}, any key optional; {} for a restricted
             space with everything off, None or absent for an ordinary one).
+            For kvm: image (a cloud image name, URL or node path), hostname,
+            name, environment, memory, cpus, disk (the VM disk's virtual
+            size, e.g. "20G"), host_devices (list of PCI, USB or
+            vendor:product device ids) and kvm_network ({mode: "nat" or
+            "bridged", bridge, cidr, ip_range_start, ip_range_end, gateway};
+            nat takes only bridge, the libvirt network). An ordinary kvm
+            template needs kvm_network; a restricted one has none.
         original_job: Existing native job text to patch (default "").
         original_volumes: Existing native volume text to patch (default "").
 
     Returns:
         A dict containing:
-        - job: Native job definition text (HCL or YAML).
+        - job: Native job definition text (Nomad HCL, or YAML).
         - volumes: Volume definition text (YAML).
 
     Raises:
@@ -267,6 +279,9 @@ def create(name, job="", description="", platform="", volumes="", active=True,
            port_forwards=None,
            custom_fields=None):
     """Create a new template.
+
+    platform is "nomad", "container", "docker", "podman", "apple", "kvm" or
+    "manual" (no job: a template knot does not run itself).
 
     ports is a list of dicts: name, port and protocol — one of "http",
     "https", "tcp" or "shared". http/https ports get dev URLs, tcp ports
@@ -495,8 +510,8 @@ def parse_spec(platform, job, volumes=""):
     manage templates permission.
 
     Args:
-        platform: "nomad", "container", "docker", "podman" or "apple"
-        job: Native job text (Nomad HCL or container YAML)
+        platform: "nomad", "container", "docker", "podman", "apple" or "kvm"
+        job: Native job text (Nomad HCL, container YAML or KVM VM YAML)
         volumes: Volume definition YAML (default "")
 
     Returns:

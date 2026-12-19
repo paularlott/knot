@@ -107,29 +107,32 @@ func TestTruncatedPayload(t *testing.T) {
 	}
 }
 
-// trickleConn writes in pieces of at most 3 bytes for the first writes,
-// as a TLS record boundary or yamux frame might split the length field.
+// trickleConn writes the first few bytes of the stream in pieces of at most
+// 3 bytes, as a TLS record boundary or yamux frame might split the length
+// field, then the rest of each write in one go.
 type trickleConn struct {
 	net.Conn
-	writes int
+	pieces int // small pieces written so far
 }
 
+// tricklePieces is how many small pieces start the stream: 4 of up to 3
+// bytes, enough to split the 4-byte length field and the payload's start.
+const tricklePieces = 4
+
 func (c *trickleConn) Write(p []byte) (int, error) {
-	if c.writes < 4 && len(p) > 3 {
-		c.writes++
-		n := 0
-		for n < len(p) {
-			end := n + 3
-			if end > len(p) || c.writes >= 4 {
-				end = len(p)
-			}
-			m, err := c.Conn.Write(p[n:end])
-			n += m
-			if err != nil {
-				return n, err
-			}
+	n := 0
+	for n < len(p) && c.pieces < tricklePieces {
+		end := min(n+3, len(p))
+		m, err := c.Conn.Write(p[n:end])
+		n += m
+		if err != nil {
+			return n, err
 		}
+		c.pieces++
+	}
+	if n == len(p) {
 		return n, nil
 	}
-	return c.Conn.Write(p)
+	m, err := c.Conn.Write(p[n:])
+	return n + m, err
 }

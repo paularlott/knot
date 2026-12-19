@@ -224,7 +224,7 @@ An event can run the owner's event sinks, scripts included, on the server,
 so enabling events lets the space trigger whatever those scripts do, with
 their access. Off, the server answers a restricted space's `CmdEvent` with
 `this space is restricted: events are not enabled for it (events: true in its template's restrictions)`
-(`service.EventRefusal`) and raises nothing.
+(`netrestrictenv.EventRefusal`) and raises nothing.
 
 The agent does not know the option: it forwards every event and passes the
 server's answer on. The agent's local `POST /event` answers 403 with the
@@ -303,7 +303,9 @@ port 3306 to a database space) works.
   link-local, CGNAT, multicast, documentation or metadata address unless the
   entry names that address. 64 connections per space, 4096 per server,
   15 min idle, 10 s dial. Decisions are audited as `Space Egress`
-  (aggregated per minute).
+  (aggregated per minute), except connections to the knot server itself
+  (the in-process channel), which are deliberately not recorded as egress:
+  they are the knot API, audited where the request is done.
 - **DNS**: a `resolv.conf` naming 127.0.0.1; the agent's resolver answers
   local names and NXDOMAIN for the rest, so tools fail fast.
 - **The agent binary** cannot be downloaded: docker/podman copy it into the
@@ -312,7 +314,12 @@ port 3306 to a database space) works.
 - **Protocol limits**: agent messages are capped at 1 GiB, and at 64 KiB
   with a 5 s deadline before the agent has authenticated.
 - Server flags: `--restricted-socket-dir`, `--restricted-selinux-relabel`,
-  `--restricted-vsock-port` (0 turns restricted KVM spaces off).
+  `--restricted-vsock-port` (0 turns restricted KVM spaces off). The whole
+  socket directory is mounted into every restricted container, so it must be
+  used only by knot (no other sockets in it) and not shared by two servers on
+  one host.
+- The agent runs with `KNOT_PEER_PORT=0` (with the proxy variables): no peer
+  port, since there is no network for a direct path.
 - A server whose agent certificate differs from a member's (different
   encryption key) logs a warning: agents pin the certificate of the server
   that started them.
@@ -369,5 +376,17 @@ when it returns, the agent reconnects to all of them.
   libraries from the server; MCP, chat and `knot mcp` do not work inside.
 - Public web tunnels and the VS Code tunnel connect from inside and do not
   work.
+- Behind a shared ingress or load balancer, allowing another site served on
+  knot's address and port lets the space reach knot through it (the ingress
+  picks knot by SNI/Host), as an ordinary client judged only by its
+  credential; knot cannot tell by address. Do not allow destinations that
+  share knot's ingress address and port. An allow entry that resolves to the
+  knot server's own address on its listen or URL port, or to the address the
+  server URL or a zone member's URL resolves to on that URL's port, is served
+  in process like the server URL. Not covered: another cluster member reached
+  directly at its own address and listen port when the zone's URLs are names
+  on a different port (behind an ingress on 443, say); knot cannot tell that
+  address is a knot server. It is private, so reachable only when an entry
+  names it as an IP literal. Do not allow knot servers' own addresses.
 - A process in the space can still kill a forward's listener locally; there
   is just no supported command for it.

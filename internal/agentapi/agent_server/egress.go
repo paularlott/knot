@@ -85,12 +85,20 @@ func egressPolicyForSpace(session *Session) (*egress.Policy, error) {
 	return service.RestrictedOrNone(space).Policy()
 }
 
-// isAgentEndpoint reports whether host:port is the agent listener of this
-// server or of a cluster member. A restricted space must reach those only
-// through the relay, which marks its connections as restricted; reaching one
-// through the proxy (when it shares the server URL's host and port, or is
-// on the allowlist) would register an unmarked session.
-func isAgentEndpoint(host string, port uint16) bool {
+// agentListenerDetail is the log and audit detail when a space asks for an
+// agent listener, by name or by address.
+const agentListenerDetail = "an agent listener is reached through the relay, not the proxy"
+
+// hostPort is a lower-case host (name or IP literal) and a port.
+type hostPort struct {
+	host string
+	port uint16
+}
+
+// agentEndpoints returns the agent endpoints of this server and of the
+// cluster's members, as configured ("host:port", or "srv+name" for an SRV
+// lookup). A variable so tests can replace it.
+var agentEndpoints = func() []string {
 	endpoints := []string{}
 	if cfg := config.GetServerConfig(); cfg != nil {
 		endpoints = append(endpoints, cfg.AgentEndpoint)
@@ -98,16 +106,176 @@ func isAgentEndpoint(host string, port uint16) bool {
 	if t := service.GetTransport(); t != nil {
 		endpoints = append(endpoints, t.GetAgentEndpoints()...)
 	}
-	for _, ep := range endpoints {
+	return endpoints
+}
+
+// agentEndpointHostPorts returns agentEndpoints as hosts and ports. SRV
+// endpoints carry no port and are skipped; this server's own listener is
+// still recognised by address (see isAgentListenerAddress).
+func agentEndpointHostPorts() []hostPort {
+	var out []hostPort
+	for _, ep := range agentEndpoints() {
 		h, p, err := net.SplitHostPort(strings.TrimPrefix(strings.ToLower(ep), "srv+"))
 		if err != nil {
 			continue
 		}
-		if strings.TrimSuffix(h, ".") == host && p == strconv.Itoa(int(port)) {
+		port, err := strconv.ParseUint(p, 10, 16)
+		if err != nil {
+			continue
+		}
+		out = append(out, hostPort{host: strings.TrimSuffix(h, "."), port: uint16(port)})
+	}
+	return out
+}
+
+// isAgentEndpoint reports whether host:port names the agent listener of
+// this server or of a cluster member. A restricted space must reach those
+// only through the relay, which marks its connections as restricted;
+// reaching one through the proxy (when it shares the server URL's host and
+// port, or is on the allowlist) would register an unmarked session. This
+// matches by name; decideEgress also refuses an allowed name or address
+// that turns out to be an agent listener's address (isAgentListenerAddress).
+func isAgentEndpoint(host string, port uint16) bool {
+	for _, ep := range agentEndpointHostPorts() {
+		if ep.host == host && ep.port == port {
 			return true
 		}
 	}
 	return false
+}
+
+// ownInterfaceIPs returns this host's interface addresses, loopback
+// included. A variable so tests can replace it.
+var ownInterfaceIPs = func() []net.IP {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, a := range addrs {
+		switch v := a.(type) {
+		case *net.IPNet:
+			ips = append(ips, v.IP)
+		case *net.IPAddr:
+			ips = append(ips, v.IP)
+		}
+	}
+	return ips
+}
+
+// isOwnIP reports whether a connection to ip would reach this host: a
+// loopback or unspecified address (0.0.0.0 and :: connect to the local
+// host), or one of its interface addresses.
+func isOwnIP(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsUnspecified() {
+		return true
+	}
+	for _, own := range ownInterfaceIPs() {
+		if own.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// listenPort returns the port of a listen address (":3000",
+// "0.0.0.0:3000", "[::]:3000" or a bare "3000"), or 0.
+func listenPort(addr string) uint16 {
+	addr = strings.TrimSpace(addr)
+	if _, p, err := net.SplitHostPort(addr); err == nil {
+		addr = p
+	}
+	p, err := strconv.ParseUint(addr, 10, 16)
+	if err != nil {
+		return 0
+	}
+	return uint16(p)
+}
+
+// anyIPIn reports whether any of ips is one of set.
+func anyIPIn(ips, set []net.IP) bool {
+	for _, ip := range ips {
+		for _, s := range set {
+			if ip.Equal(s) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// endpointsResolveTo reports whether one of endpoints whose port is port
+// names, or resolves to, any of ips. Endpoints on other ports are not
+// looked up. A lookup that fails counts as no match: this only adds
+// protection on top of the allowlist, which already allowed the address.
+func endpointsResolveTo(ctx context.Context, endpoints []hostPort, ips []net.IP, port uint16, lookup func(ctx context.Context, host string) ([]net.IP, error)) bool {
+	for _, ep := range endpoints {
+		if ep.host == "" || ep.port != port {
+			continue
+		}
+		if ip := net.ParseIP(ep.host); ip != nil {
+			if anyIPIn(ips, []net.IP{ip}) {
+				return true
+			}
+			continue
+		}
+		if resolved, err := lookup(ctx, ep.host); err == nil && anyIPIn(ips, resolved) {
+			return true
+		}
+	}
+	return false
+}
+
+// isKnotServerAddress reports whether connecting to any of ips on port
+// would reach a knot server's HTTP listener: this server's (one of this
+// host's own addresses on the port it listens on, or the port of its URL,
+// which a reverse proxy on this host may forward to it), or the address
+// this server's URL or a zone member's URL resolves to, on that URL's port.
+// isKnotServerURL matches by name only; without this, an allowlist entry
+// naming the server's address (127.0.0.1:3000, the host's IP, or another
+// name for it) would be dialled to the public listener, where a request is
+// judged by its credential alone and not as the restricted space's.
+//
+// The check is by address, so it errs towards serving knot in process: an
+// unrelated service on the same port of another of this host's addresses
+// is unreachable from a restricted space. A sibling site behind a shared
+// ingress (same address and port, picked by SNI or Host) cannot be told
+// apart by address and is not detected.
+func isKnotServerAddress(ctx context.Context, ips []net.IP, port uint16, lookup func(ctx context.Context, host string) ([]net.IP, error)) bool {
+	cfg := config.GetServerConfig()
+	if cfg == nil {
+		return false
+	}
+	urlHost, urlPort := urlHostPort(cfg.URL)
+	if port == listenPort(cfg.Listen) || port == urlPort {
+		for _, ip := range ips {
+			if isOwnIP(ip) {
+				return true
+			}
+		}
+	}
+	endpoints := []hostPort{{host: urlHost, port: urlPort}}
+	for _, ep := range clusterAPIEndpoints() {
+		h, p := urlHostPort(ep)
+		endpoints = append(endpoints, hostPort{host: h, port: p})
+	}
+	return endpointsResolveTo(ctx, endpoints, ips, port, lookup)
+}
+
+// isAgentListenerAddress reports whether connecting to any of ips on port
+// would reach an agent listener: this server's (one of this host's own
+// addresses on its agent listen port), or the address an agent endpoint of
+// this server or a cluster member resolves to, on that endpoint's port.
+// isAgentEndpoint is the by-name check.
+func isAgentListenerAddress(ctx context.Context, ips []net.IP, port uint16, lookup func(ctx context.Context, host string) ([]net.IP, error)) bool {
+	if cfg := config.GetServerConfig(); cfg != nil && port == listenPort(cfg.ListenAgent) {
+		for _, ip := range ips {
+			if isOwnIP(ip) {
+				return true
+			}
+		}
+	}
+	return endpointsResolveTo(ctx, agentEndpointHostPorts(), ips, port, lookup)
 }
 
 // validEgressHost reports whether host is a DNS name (letters, digits,
@@ -269,9 +437,10 @@ type egressTarget struct {
 // decideEgress applies the policy to host:port: the knot server's own URL
 // is always allowed and served in process (egress_server.go), never
 // dialled; anything else must match an allowlist entry and, once resolved
-// here, be a public address unless the entry names the address. It
-// returns the addresses to dial, or the reason for the space and the
-// detail for the log.
+// here, be a public address unless the entry names the address. An allowed
+// address that is an agent listener is refused, and one that is a knot
+// server's HTTP listener is served in process like the URL. It returns the
+// addresses to dial, or the reason for the space and the detail for the log.
 func decideEgress(ctx context.Context, policy *egress.Policy, host string, port uint16, lookup func(ctx context.Context, host string) ([]net.IP, error)) (*egressTarget, string, string) {
 	portStr := strconv.Itoa(int(port))
 	if isKnotServerURL(host, port) {
@@ -298,10 +467,12 @@ func decideEgress(ctx context.Context, policy *egress.Policy, host string, port 
 		}
 	}
 
+	var allowed []net.IP
 	var addrs []string
 	var refused []string
 	for _, ip := range ips {
 		if egress.AllowedAddress(entry, ip) {
+			allowed = append(allowed, ip)
 			addrs = append(addrs, net.JoinHostPort(ip.String(), portStr))
 		} else {
 			refused = append(refused, ip.String())
@@ -309,6 +480,18 @@ func decideEgress(ctx context.Context, policy *egress.Policy, host string, port 
 	}
 	if len(addrs) == 0 {
 		return nil, denyRestricted, "resolves only to restricted addresses: " + strings.Join(refused, ", ")
+	}
+
+	// The name checks (isAgentEndpoint, isKnotServerURL) are repeated on the
+	// addresses that would be dialled, so another name or the address
+	// itself on the allowlist is no way round them. An agent listener is
+	// refused; a knot server's HTTP listener is served in process, as its
+	// URL is, rather than dialled to where only the credential is judged.
+	if isAgentListenerAddress(ctx, allowed, port, lookup) {
+		return nil, denyRestricted, agentListenerDetail
+	}
+	if isKnotServerAddress(ctx, allowed, port, lookup) {
+		return &egressTarget{inProcess: true, rule: "knot server address (served in process)"}, "", ""
 	}
 	return &egressTarget{addrs: addrs, rule: entry.String()}, "", ""
 }
@@ -377,7 +560,7 @@ func handleEgressConnect(stream net.Conn, session *Session) {
 	defer cancel()
 
 	if isAgentEndpoint(host, req.Port) {
-		deny(denyRestricted, "an agent listener is reached through the relay, not the proxy")
+		deny(denyRestricted, agentListenerDetail)
 		return
 	}
 

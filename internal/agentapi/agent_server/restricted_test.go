@@ -313,3 +313,29 @@ func TestDropRestrictedOffers(t *testing.T) {
 		}
 	}
 }
+
+// A space that can't be loaded is treated as restricted, relayed or not,
+// so a failed lookup never opens the restricted-command gate; only a space
+// that loads and isn't restricted is unrestricted.
+func TestSessionRestrictionsFailClosed(t *testing.T) {
+	plain := restrictedFixture(t, "image: x\n")
+	if res := sessionRestrictions(&Session{Id: plain.Id}); res != nil {
+		t.Fatalf("ordinary space restricted: %+v", res)
+	}
+	missing := uuid.NewString()
+	for _, relayed := range []bool{false, true} {
+		res := sessionRestrictions(&Session{Id: missing, ViaRelay: relayed})
+		if res == nil {
+			t.Fatalf("relayed=%v: a space that can't be loaded is unrestricted", relayed)
+		}
+		if res.UserSecrets || res.Events || res.FieldListed("status") {
+			t.Fatalf("relayed=%v: a space that can't be loaded has something on: %+v", relayed, res)
+		}
+	}
+
+	// A command outside the restricted list is refused without an answer.
+	c := agentCall(t, &Session{Id: missing}, msg.CmdSpaceStop, nil)
+	if _, err := c.Read(make([]byte, 1)); err == nil {
+		t.Error("command answered for a space that can't be loaded")
+	}
+}

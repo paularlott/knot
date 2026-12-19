@@ -1,5 +1,5 @@
-description = "Create a space template from a container image using a simplified spec (same model as the UI spec wizard). Give an image plus optional env vars, ports, memory, CPU, and feature toggles; the native Nomad/container spec is built for you. Returns the new template ID."
-keywords = ["create", "template", "new", "image", "container", "nomad", "blueprint", "spec", "wizard", "docker", "podman", "restricted", "restrictions"]
+description = "Create a space template from a simplified spec (same model as the UI spec wizard): an image (container image, or cloud image for a KVM VM) plus optional env vars, ports, memory, CPU and feature toggles; the native Nomad, container or KVM spec is built for you. Returns the template ID."
+keywords = ["create", "template", "new", "image", "container", "nomad", "blueprint", "spec", "wizard", "docker", "podman", "apple", "kvm", "vm", "virtual machine", "restricted", "restrictions"]
 requires_approval = true
 discoverable = true
 
@@ -12,7 +12,7 @@ required = true
 [[parameters]]
 name = "image"
 type = "string"
-description = "Container image to run, e.g. 'nginx:latest' or 'registry.example.com/myapp:1.0'. Required unless platform is 'manual'."
+description = "Container image to run, e.g. 'nginx:latest' or 'registry.example.com/myapp:1.0'. For 'kvm', the VM's cloud-init capable qcow2 cloud image: a name from the node's cloud image library, e.g. 'ubuntu-26.04', a URL knot downloads, or a path on the node; it must match the node's architecture. Required unless platform is 'manual'."
 required = false
 
 [[parameters]]
@@ -24,13 +24,13 @@ required = false
 [[parameters]]
 name = "platform"
 type = "string"
-description = "Orchestration platform: 'nomad' (default), 'container', 'docker', 'podman', 'apple', or 'manual'. Choose 'manual' for a template knot won't run itself; otherwise pick what the server runs."
+description = "Orchestration platform: 'nomad' (default), 'container' (whichever container runtime the node has), 'docker', 'podman', 'apple' (Apple containers), 'kvm' (a virtual machine), or 'manual'. Choose 'manual' for a template knot won't run itself (no image or spec); otherwise pick what the server runs."
 required = false
 
 [[parameters]]
 name = "command"
 type = "array:string"
-description = "Optional command used to start the container, as a list of args e.g. [\"node\", \"server.js\"]. When omitted the image entrypoint is used."
+description = "Optional command used to start the container, as a list of args e.g. [\"node\", \"server.js\"]. When omitted the image entrypoint is used. Not for 'kvm': a VM boots its image."
 required = false
 
 [[parameters]]
@@ -54,13 +54,61 @@ required = false
 [[parameters]]
 name = "cpus"
 type = "string"
-description = "CPU allocation. Interpreted as whole CPU cores, e.g. '1' or '2' (also accepted as a number). Omit for the platform default."
+description = "CPU allocation. Interpreted as whole CPU cores (vCPUs for 'kvm'), e.g. '1' or '2' (also accepted as a number). Omit for the platform default."
 required = false
 
 [[parameters]]
 name = "hostname"
 type = "string"
-description = "Optional container hostname. Template variables like ${{ .space.name }} are supported."
+description = "Optional container (or VM) hostname. Template variables like ${{ .space.name }} are supported."
+required = false
+
+[[parameters]]
+name = "disk"
+type = "string"
+description = "'kvm' only: the VM disk's virtual size, e.g. '20G'. Omit to keep the image's size."
+required = false
+
+[[parameters]]
+name = "devices"
+type = "array:string"
+description = "'kvm' only: host devices passed through to the VM: PCI addresses (pci_0000_01_00_0), USB bus.device (usb_002_003) or vendor:product hex pairs (0x8086:0x1234). PCI devices must be bound to vfio on the host."
+required = false
+
+[[parameters]]
+name = "kvm_network_mode"
+type = "string"
+description = "'kvm' only, not with restricted: the VM network, 'nat' (default: a libvirt NAT network, the VM gets its address by DHCP) or 'bridged' (a host bridge, each space given a static IP from kvm_network_cidr)."
+required = false
+
+[[parameters]]
+name = "kvm_bridge"
+type = "string"
+description = "'kvm' only, not with restricted: for nat, the libvirt network name (default 'default'); for bridged, the host bridge (default 'br0')."
+required = false
+
+[[parameters]]
+name = "kvm_network_cidr"
+type = "string"
+description = "'kvm' bridged mode only (required there): the bridged network, e.g. '192.168.50.0/24'."
+required = false
+
+[[parameters]]
+name = "kvm_ip_range_start"
+type = "string"
+description = "'kvm' bridged mode only: first IP spaces may be given, e.g. '192.168.50.100'. Set with kvm_ip_range_end; omit both for the whole network."
+required = false
+
+[[parameters]]
+name = "kvm_ip_range_end"
+type = "string"
+description = "'kvm' bridged mode only: last IP spaces may be given, e.g. '192.168.50.200'. Set with kvm_ip_range_start."
+required = false
+
+[[parameters]]
+name = "kvm_gateway"
+type = "string"
+description = "'kvm' bridged mode only: the network's gateway, e.g. '192.168.50.1'."
 required = false
 
 [[parameters]]
@@ -120,7 +168,7 @@ required = false
 [[parameters]]
 name = "restricted"
 type = "bool"
-description = "Make spaces from this template restricted (default false): no network device and no knot API from inside; they reach the knot server and only the allow destinations, through knot's egress proxy. The docker, podman, container and apple platforms; not with ports."
+description = "Make spaces from this template restricted (default false): no network device and no knot API from inside; they reach the knot server and only the allow destinations, through knot's egress proxy. The docker, podman, container, apple and kvm platforms; not with ports, nor (for kvm) the kvm_* network parameters."
 required = false
 
 [[parameters]]

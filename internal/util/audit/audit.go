@@ -73,3 +73,14 @@ func logToExternal(entry *model.AuditLogEntry, cfg *config.ServerConfig) {
 	// log.level — level filtering is for diagnostics, not the audit trail.
 	log.Pipeline(entry.Event, args...)
 }
+
+// TokenRef is how the audit log names a token: the start of its id, which
+// tells tokens apart. The whole id is the bearer secret, and the audit log
+// is read by people other than the token's owner.
+func TokenRef(id string) string {
+	n := len(model.TokenPrefix) + 6
+	if len(id) <= n {
+		return "…"
+	}
+	return id[:n] + "…"
+}

@@ -132,13 +132,21 @@ func updateSSHPrivateKeyIn(sshDir, privateKey string) error {
 	oldIsKnots := recName != "" && recName != filename && knotInstalledSSHPrivateKey(sshDir, recName, recHash, recName)
 
 	// Record before writing, so a key knot wrote is always one it can find.
-	if err := os.WriteFile(filepath.Join(sshDir, sshPrivateKeyRecord), []byte(filename+" "+sshPrivateKeyHash(content)+"\n"), 0600); err != nil {
+	// The key is written whole or not at all, so a failed write can't leave
+	// a partial file that matches neither the key nor the record, and that
+	// every later delivery would take for one the user made.
+	recordPath := filepath.Join(sshDir, sshPrivateKeyRecord)
+	prevRecord, prevErr := os.ReadFile(recordPath)
+	if err := os.WriteFile(recordPath, []byte(filename+" "+sshPrivateKeyHash(content)+"\n"), 0600); err != nil {
 		return err
 	}
-	if err := os.WriteFile(keyPath, content, 0600); err != nil {
-		return err
-	}
-	if err := os.Chmod(keyPath, 0600); err != nil {
+	if err := writeFileAtomic(keyPath, content, 0600); err != nil {
+		// The key file is as it was, so put back the record that matches it.
+		if prevErr == nil {
+			os.WriteFile(recordPath, prevRecord, 0600)
+		} else {
+			os.Remove(recordPath)
+		}
 		return err
 	}
 
@@ -146,5 +154,46 @@ func updateSSHPrivateKeyIn(sshDir, privateKey string) error {
 		os.Remove(filepath.Join(sshDir, recName))
 	}
 
+	return nil
+}
+
+// writeKeyContent writes the key to the temporary file; a variable so a test
+// can fail it part way.
+var writeKeyContent = func(f *os.File, content []byte) (int, error) { return f.Write(content) }
+
+// writeFileAtomic writes content to path with mode perm by writing a
+// temporary file in the same directory and renaming it over path, so path
+// holds either its old content or all of the new. The temporary file is
+// removed on failure.
+func writeFileAtomic(path string, content []byte, perm os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	ok := false
+	defer func() {
+		if !ok {
+			f.Close()
+			os.Remove(tmp)
+		}
+	}()
+
+	if err := f.Chmod(perm); err != nil {
+		return err
+	}
+	if _, err := writeKeyContent(f, content); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	ok = true
 	return nil
 }

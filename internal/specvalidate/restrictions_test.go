@@ -63,3 +63,68 @@ func TestNomadRejectsRestrictions(t *testing.T) {
 		t.Fatalf("got %+v", issues)
 	}
 }
+
+// ValidateRestrictions, run when a template is saved, reports only what the
+// restrictions block decides: nothing for a spec without one, whatever else
+// is wrong with it.
+func TestValidateRestrictions(t *testing.T) {
+	none := []struct{ platform, job string }{
+		// No block: other spec issues are not reported here.
+		{model.PlatformDocker, "colour: red\n"},
+		{model.PlatformKvm, "image: x\n"},
+		{model.PlatformNomad, "job \"x\" {}\n"},
+		{model.PlatformManual, ""},
+		// Valid blocks.
+		{model.PlatformDocker, "image: x\nrestrictions: {}\n"},
+		{model.PlatformPodman, "restrictions:\n  network:\n    allow: [github.com:443]\n  ssh_key: true\ncolour: red\n"},
+		{model.PlatformApple, "image: x\nrestrictions:\n"},
+		{model.PlatformContainer, "image: x\nrestrictions: {}\n"},
+		{model.PlatformKvm, "image: x\nrestrictions: {}\n"},
+		// Unparsable before variables are resolved: left to the start.
+		{model.PlatformDocker, "image: x\nrestrictions: {}\n${{ if .custom.x }}\n  bad: [\n${{ end }}\n"},
+		// Values written as template expressions are checked once resolved.
+		{model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: [\"${{ .custom.host }}:443\", github.com:443]\n  user_secrets: ${{ .custom.secrets }}\n"},
+		{model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: ${{ .custom.allow }}\n  update_custom_fields: ${{ .custom.fields }}\n"},
+	}
+	for _, c := range none {
+		if issues := ValidateRestrictions(c.platform, c.job); len(issues) != 0 {
+			t.Errorf("%s %q: %+v", c.platform, c.job, issues)
+		}
+	}
+
+	refused := []struct{ platform, job, want string }{
+		{model.PlatformNomad, "job \"x\" {}\nrestrictions: {}\n", "restrictions are not supported on Nomad"},
+		{model.PlatformManual, "restrictions: {}\n", "restrictions are not supported on manual templates"},
+		{"other", "restrictions: {}\n", `restrictions are not supported on platform "other"`},
+		{model.PlatformDocker, "image: x\nrestrictions: 3\n", "restrictions must be a mapping"},
+		{model.PlatformDocker, "image: x\nrestrictions:\n  colour: true\n", `unknown restrictions field "colour"`},
+		{model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: [nohost]\n", "host:port"},
+		{model.PlatformDocker, "image: x\nrestrictions:\n  user_secrets: yes\n", "restrictions user_secrets must be true or false"},
+		{model.PlatformDocker, "image: x\nrestrictions: {}\nnetwork: bridge\n", "network cannot be used in a restricted space"},
+		{model.PlatformPodman, "image: x\nrestrictions: {}\nports: [\"80:80\"]\n", "ports cannot be used in a restricted space"},
+		{model.PlatformApple, "image: x\nrestrictions: {}\ndns: [1.1.1.1]\n", "dns cannot be used"},
+		{model.PlatformContainer, "image: x\nrestrictions: {}\nadd_host: [\"a:1.2.3.4\"]\n", "add_host cannot be used"},
+		{model.PlatformKvm, "image: x\nrestrictions:\n  ssh: true\n", `unknown restrictions field "ssh"`},
+		{model.PlatformKvm, "image: x\nrestrictions: {}\nnetwork:\n  mode: nat\n", "network cannot be used in a restricted virtual machine"},
+		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0]\n", "devices cannot be used in a restricted virtual machine"},
+	}
+	for _, c := range refused {
+		issues := ValidateRestrictions(c.platform, c.job)
+		found := false
+		for _, i := range issues {
+			if strings.Contains(i.Message, c.want) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("%s %q: want an issue with %q, got %+v", c.platform, c.job, c.want, issues)
+		}
+	}
+
+	// Only restriction issues: the unknown field and the bad memory value
+	// are ValidateTemplateSpec's.
+	issues := ValidateRestrictions(model.PlatformDocker, "image: x\ncolour: red\nmemory: lots\nrestrictions: {}\nports: [\"80:80\"]\n")
+	if len(issues) != 1 || !strings.Contains(issues[0].Message, "ports cannot be used") || issues[0].Line != 5 {
+		t.Errorf("mixed spec: %+v", issues)
+	}
+}

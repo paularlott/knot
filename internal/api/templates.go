@@ -198,6 +198,9 @@ func updateTemplate(w http.ResponseWriter, r *http.Request, restoreDeleted bool)
 		// The QEMU VNC bridge only applies to KVM templates.
 		request.WithVNC = false
 	}
+	if writeRestrictionsIssues(w, r, request.Platform, request.Job) {
+		return
+	}
 
 	// Support lookup by both ID and name
 	db := database.GetInstance()
@@ -341,6 +344,9 @@ func HandleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		// The QEMU VNC bridge only applies to KVM templates.
 		request.WithVNC = false
 	}
+	if writeRestrictionsIssues(w, r, request.Platform, request.Job) {
+		return
+	}
 
 	user := r.Context().Value("user").(*model.User)
 
@@ -438,6 +444,41 @@ func HandleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		Status: true,
 		Id:     template.Id,
 	})
+}
+
+// SpecErrorResponse is a 400 response refusing a template spec: Error
+// summarises the issues, listed as the validate endpoint lists them.
+type SpecErrorResponse struct {
+	Error  string                      `json:"error" msgpack:"error"`
+	Errors []apiclient.ValidationError `json:"errors,omitempty" msgpack:"errors,omitempty"`
+}
+
+// writeRestrictionsIssues refuses, with a 400, a template save whose spec has
+// a restrictions block the platform can't honour or that is malformed,
+// reporting whether it did. Only restriction issues refuse the save: other
+// spec issues are the validate endpoint's to report.
+func writeRestrictionsIssues(w http.ResponseWriter, r *http.Request, platform, job string) bool {
+	issues := specvalidate.ValidateRestrictions(platform, job)
+	if len(issues) == 0 {
+		return false
+	}
+	response := SpecErrorResponse{Errors: make([]apiclient.ValidationError, 0, len(issues))}
+	messages := make([]string, 0, len(issues))
+	for _, issue := range issues {
+		response.Errors = append(response.Errors, apiclient.ValidationError{
+			Field:   issue.Field,
+			Message: issue.Message,
+			Line:    issue.Line,
+		})
+		if issue.Line > 0 {
+			messages = append(messages, fmt.Sprintf("line %d: %s", issue.Line, issue.Message))
+		} else {
+			messages = append(messages, issue.Message)
+		}
+	}
+	response.Error = "invalid restrictions: " + strings.Join(messages, "; ")
+	rest.WriteResponse(http.StatusBadRequest, w, r, response)
+	return true
 }
 
 func HandleValidateTemplate(w http.ResponseWriter, r *http.Request) {

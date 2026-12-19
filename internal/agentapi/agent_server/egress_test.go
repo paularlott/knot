@@ -154,3 +154,88 @@ func TestDecideEgressClusterMemberURL(t *testing.T) {
 		}
 	}
 }
+
+// The allowlist naming the knot server by address, or by another name for
+// it, must not reach the server's public listener, where only the
+// credential is judged: those connections are served in process like the
+// URL. An agent listener reached by address is refused.
+func TestDecideEgressKnotServerByAddress(t *testing.T) {
+	prev := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{
+		URL:           "https://knot.example.com",
+		Listen:        ":3000",
+		ListenAgent:   "0.0.0.0:3010",
+		AgentEndpoint: "knot-agent.example.com:3010",
+	})
+	defer config.SetServerConfig(prev)
+	prevOwn, prevMembers, prevAgents := ownInterfaceIPs, clusterAPIEndpoints, agentEndpoints
+	ownInterfaceIPs = func() []net.IP { return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("192.0.2.10")} }
+	clusterAPIEndpoints = func() []string { return []string{"http://knot-2.example.com:3000"} }
+	agentEndpoints = func() []string { return []string{config.GetServerConfig().AgentEndpoint} }
+	defer func() { ownInterfaceIPs, clusterAPIEndpoints, agentEndpoints = prevOwn, prevMembers, prevAgents }()
+
+	policy, err := egress.ParsePolicy([]string{
+		"192.0.2.10:3000", "127.0.0.1:3000", "192.0.2.10:443", "192.0.2.10:8080",
+		"sibling.example.com:443", "member-alias.example.com:3000", "api.example.com:443",
+		"192.0.2.10:3010", "agent-alias.example.com:3010", "api.example.com:3010",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := func(_ context.Context, host string) ([]net.IP, error) {
+		switch host {
+		case "knot.example.com", "sibling.example.com":
+			return []net.IP{net.ParseIP("34.120.0.5")}, nil
+		case "knot-2.example.com", "member-alias.example.com":
+			return []net.IP{net.ParseIP("34.120.0.6")}, nil
+		case "knot-agent.example.com", "agent-alias.example.com":
+			return []net.IP{net.ParseIP("34.120.0.7")}, nil
+		case "api.example.com":
+			return []net.IP{net.ParseIP("93.184.216.34")}, nil
+		}
+		return nil, errors.New("no such host")
+	}
+
+	for _, c := range []struct {
+		host      string
+		port      uint16
+		inProcess bool
+		dial      string // the address dialled, when not in process or denied
+		deny      bool
+	}{
+		{host: "192.0.2.10", port: 3000, inProcess: true},               // own address, listen port
+		{host: "127.0.0.1", port: 3000, inProcess: true},                // loopback, listen port
+		{host: "192.0.2.10", port: 443, inProcess: true},                // own address, the URL's port
+		{host: "sibling.example.com", port: 443, inProcess: true},       // resolves to the server URL's address
+		{host: "member-alias.example.com", port: 3000, inProcess: true}, // resolves to a zone member's address
+		{host: "192.0.2.10", port: 8080, dial: "192.0.2.10:8080"},       // own address, another port
+		{host: "api.example.com", port: 443, dial: "93.184.216.34:443"},
+		{host: "192.0.2.10", port: 3010, deny: true},              // own address, agent listen port
+		{host: "agent-alias.example.com", port: 3010, deny: true}, // resolves to an agent endpoint
+		{host: "api.example.com", port: 3010, dial: "93.184.216.34:3010"},
+	} {
+		target, reason, detail := decideEgress(context.Background(), policy, c.host, c.port, lookup)
+		switch {
+		case c.deny:
+			if target != nil || reason != denyRestricted || detail != agentListenerDetail {
+				t.Errorf("%s:%d: want agent listener refused, got target=%+v reason=%q detail=%q", c.host, c.port, target, reason, detail)
+			}
+		case c.inProcess:
+			if target == nil || !target.inProcess || len(target.addrs) != 0 {
+				t.Errorf("%s:%d: want in process, got target=%+v reason=%q", c.host, c.port, target, reason)
+			}
+		default:
+			if target == nil || target.inProcess || len(target.addrs) != 1 || target.addrs[0] != c.dial {
+				t.Errorf("%s:%d: want dial %s, got target=%+v reason=%q", c.host, c.port, c.dial, target, reason)
+			}
+		}
+	}
+}
+
+func TestListenPort(t *testing.T) {
+	for in, want := range map[string]uint16{":3000": 3000, "0.0.0.0:3010": 3010, "[::]:8443": 8443, "3000": 3000, "": 0, "host:x": 0} {
+		if got := listenPort(in); got != want {
+			t.Errorf("listenPort(%q) = %d, want %d", in, got, want)
+		}
+	}
+}

@@ -7,8 +7,10 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -212,5 +214,30 @@ func TestInProcessAPIServeBlocksUntilClosed(t *testing.T) {
 	case <-done:
 	case <-time.After(3 * time.Second):
 		t.Fatal("serve did not return after the client closed")
+	}
+}
+
+// A space cannot present a cluster member's identity headers, nor choose
+// the client address the server believes.
+func TestInProcessHandlerStripsClusterHeaders(t *testing.T) {
+	var got http.Header
+	h := inProcessHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.Header.Clone()
+	}), "knot.example.com", "https")
+	req := httptest.NewRequest("GET", "http://other/api/users/whoami", nil)
+	req.Header.Set("X-Cluster-Key", "k")
+	req.Header.Set("X-Cluster-User-Id", "u")
+	req.Header.Set("X-Cluster-Space-Id", "s")
+	req.Header["x-cluster-other"] = []string{"raw"} // not canonical
+	req.Header.Set("X-Forwarded-For", "10.9.8.7")
+	req.Header.Set("Authorization", "Bearer t")
+	h.ServeHTTP(httptest.NewRecorder(), req)
+	for k := range got {
+		if strings.HasPrefix(http.CanonicalHeaderKey(k), "X-Cluster-") {
+			t.Errorf("header %s reached the handler", k)
+		}
+	}
+	if got.Get("X-Forwarded-For") != "" || got.Get("X-Forwarded-Proto") != "https" || got.Get("Authorization") != "Bearer t" {
+		t.Errorf("handler saw %v", got)
 	}
 }

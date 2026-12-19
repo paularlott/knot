@@ -8,6 +8,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -318,5 +319,76 @@ func TestUpdateSSHPrivateKeyAdoptsIdenticalUnrecordedKey(t *testing.T) {
 	}
 	if readOrEmpty(t, filepath.Join(dir, "id_rsa")) != "" {
 		t.Fatalf("adopted knot key not removed")
+	}
+}
+
+// A key write that fails part way leaves the key file as it was and no
+// temporary file, and the next delivery still installs the owner's key
+// rather than taking a partial file for one the user made.
+func TestUpdateSSHPrivateKeyFailedWriteLeavesNoPartialKey(t *testing.T) {
+	first := testSSHKeys(t)
+	second := testSSHKeySet(t, 1)
+	dir := t.TempDir()
+	keyPath := filepath.Join(dir, "id_ed25519")
+
+	failWrites := func() {
+		prev := writeKeyContent
+		writeKeyContent = func(f *os.File, content []byte) (int, error) {
+			n, _ := f.Write(content[:len(content)/2])
+			return n, errors.New("disk full")
+		}
+		t.Cleanup(func() { writeKeyContent = prev })
+	}
+	restore := func() { writeKeyContent = func(f *os.File, c []byte) (int, error) { return f.Write(c) } }
+	noTemp := func() {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".tmp-") {
+				t.Fatalf("temporary file left behind: %s", e.Name())
+			}
+		}
+	}
+
+	// No key yet: a failed write leaves none.
+	failWrites()
+	if err := updateSSHPrivateKeyIn(dir, first["id_ed25519"]["knot"]); err == nil {
+		t.Fatal("expected the failed write to be reported")
+	}
+	if _, err := os.Stat(keyPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("partial key file left at %s: %v", keyPath, err)
+	}
+	noTemp()
+	restore()
+	if err := updateSSHPrivateKeyIn(dir, first["id_ed25519"]["knot"]); err != nil {
+		t.Fatal(err)
+	}
+	firstContent := strings.TrimSpace(first["id_ed25519"]["knot"]) + "\n"
+	if got := readOrEmpty(t, keyPath); got != firstContent {
+		t.Fatal("owner's key not installed after a failed write")
+	}
+
+	// Replacing knot's key: a failed write keeps the old key, still knot's,
+	// so the next delivery replaces it.
+	failWrites()
+	if err := updateSSHPrivateKeyIn(dir, second["id_ed25519"]["knot"]); err == nil {
+		t.Fatal("expected the failed write to be reported")
+	}
+	if got := readOrEmpty(t, keyPath); got != firstContent {
+		t.Fatal("failed write changed the existing key")
+	}
+	noTemp()
+	restore()
+	if err := updateSSHPrivateKeyIn(dir, second["id_ed25519"]["knot"]); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOrEmpty(t, keyPath); got != strings.TrimSpace(second["id_ed25519"]["knot"])+"\n" {
+		t.Fatal("owner's new key not installed after a failed write")
+	}
+	if info, err := os.Stat(keyPath); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatalf("key mode: %v, %v", info, err)
 	}
 }

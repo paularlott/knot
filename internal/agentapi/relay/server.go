@@ -47,6 +47,9 @@ const (
 
 	// acceptRetryDelay is the pause after a failed accept.
 	acceptRetryDelay = 100 * time.Millisecond
+	// liveSocketDialTimeout bounds Start's check of whether an existing
+	// socket is still served.
+	liveSocketDialTimeout = time.Second
 )
 
 // Server is the relay listener on a knot server. Start serves the unix
@@ -94,6 +97,9 @@ type Server struct {
 	srcConns   map[string]int
 	srcPending map[string]int
 	reverse    *ReverseWatcher
+	// ownsSocket is set once Start has bound the socket, so Close removes
+	// only a socket this server made, never another server's.
+	ownsSocket bool
 }
 
 // SocketPath is the relay socket on the host.
@@ -156,8 +162,15 @@ func (s *Server) Start() error {
 	}
 
 	path := s.SocketPath()
-	// A socket left by a previous run blocks the bind.
+	// A socket left by a previous run blocks the bind. One something still
+	// answers on belongs to another knot server configured with the same
+	// socket directory: taking it over would cut that server's restricted
+	// spaces off, so refuse instead.
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
+		if c, err := net.DialTimeout("unix", path, liveSocketDialTimeout); err == nil {
+			c.Close()
+			return fmt.Errorf("another knot server is using the relay socket at %s", path)
+		}
 		os.Remove(path)
 	}
 
@@ -169,6 +182,9 @@ func (s *Server) Start() error {
 		l.Close()
 		return fmt.Errorf("chmod relay socket: %w", err)
 	}
+	s.mu.Lock()
+	s.ownsSocket = true
+	s.mu.Unlock()
 
 	logger.Info("relay listening for restricted space agents", "socket", path)
 	go s.Serve(l)
@@ -286,14 +302,16 @@ func (s *Server) connDone(source string) {
 	s.mu.Unlock()
 }
 
-// Close stops the listeners, removes the socket and stops dialling Apple
-// containers' sockets.
+// Close stops the listeners, removes the socket Start made and stops
+// dialling Apple containers' sockets.
 func (s *Server) Close() {
 	s.mu.Lock()
 	listeners := s.listeners
 	s.listeners = nil
 	reverse := s.reverse
 	s.reverse = nil
+	ownsSocket := s.ownsSocket
+	s.ownsSocket = false
 	s.mu.Unlock()
 	if reverse != nil {
 		reverse.Close()
@@ -301,7 +319,7 @@ func (s *Server) Close() {
 	for _, l := range listeners {
 		l.Close()
 	}
-	if s.Dir != "" {
+	if ownsSocket && s.Dir != "" {
 		if fi, err := os.Lstat(s.SocketPath()); err == nil && fi.Mode()&os.ModeSocket != 0 {
 			os.Remove(s.SocketPath())
 		}
