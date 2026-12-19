@@ -102,6 +102,8 @@ type Server struct {
 	// ownsSocket is set once Start has bound the socket, so Close removes
 	// only a socket this server made, never another server's.
 	ownsSocket bool
+	// logLimit rate limits the warnings of failed connections.
+	logLimit logLimiter
 }
 
 // SocketPath is the relay socket on the host.
@@ -246,7 +248,7 @@ func (s *Server) Serve(l net.Listener) {
 			// Anything else (out of file descriptors, an aborted
 			// connection) is transient: a space must not be able to stop
 			// the relay for every other space by causing one.
-			logger.WithError(err).Warn("relay: accept failed, retrying")
+			s.logLimit.log(logger.WithError(err).Warn, "accept", "", "relay: accept failed, retrying")
 			time.Sleep(acceptRetryDelay)
 			continue
 		}
@@ -256,7 +258,7 @@ func (s *Server) Serve(l net.Listener) {
 		}
 		source := sourceKey(conn)
 		if reason := s.admit(source); reason != "" {
-			logger.Warn("relay: connection refused, "+reason, "source", source)
+			s.logLimit.log(logger.Warn, "refused: "+reason, source, "relay: connection refused, "+reason, "source", source)
 			conn.Close()
 			continue
 		}
@@ -401,7 +403,7 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 			logger.WithError(err).Debug("relay: agent connection closed before its preamble")
 			return
 		}
-		logger.WithError(err).Warn("relay: bad preamble")
+		s.logLimit.log(logger.WithError(err).Warn, "preamble", source, "relay: bad preamble")
 		io.WriteString(conn, "ERR bad preamble\n")
 		return
 	}
@@ -411,7 +413,7 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 		members = s.ClusterEndpoints()
 	}
 	if !AllowedTarget(target, s.OwnEndpoint, members) {
-		logger.Warn("relay: refused target", "target", target)
+		s.logLimit.log(logger.Warn, "target", source, "relay: refused target", "target", target)
 		io.WriteString(conn, "ERR target is not a knot agent endpoint of this cluster\n")
 		return
 	}
@@ -425,7 +427,7 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 	} else if strings.HasPrefix(strings.ToLower(addr), "srv+") {
 		ips, err := dns.LookupSRV(addr[4:])
 		if err != nil || len(ips) == 0 {
-			logger.WithError(err).Warn("relay: resolving SRV target", "target", target)
+			s.logLimit.log(logger.WithError(err).Warn, "resolve", source, "relay: resolving SRV target", "target", target)
 			io.WriteString(conn, "ERR cannot resolve target\n")
 			return
 		}
@@ -442,7 +444,7 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 	upstream, err := dial(ctx, addr)
 	cancel()
 	if err != nil {
-		logger.WithError(err).Warn("relay: dialling target", "target", target)
+		s.logLimit.log(logger.WithError(err).Warn, "dial", source, "relay: dialling target", "target", target)
 		io.WriteString(conn, "ERR cannot reach target\n")
 		return
 	}
@@ -452,7 +454,7 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 	// from a restricted space (see RelayedMarker).
 	upstream.SetWriteDeadline(time.Now().Add(10 * time.Second))
 	if _, err := io.WriteString(upstream, RelayedMarker); err != nil {
-		logger.WithError(err).Warn("relay: writing to target", "target", target)
+		s.logLimit.log(logger.WithError(err).Warn, "write", source, "relay: writing to target", "target", target)
 		io.WriteString(conn, "ERR cannot reach target\n")
 		return
 	}
@@ -468,9 +470,9 @@ func (s *Server) handle(conn net.Conn, source string, opts handleOptions) {
 		idle = DefaultIdleTimeout
 	}
 	if _, ok := conn.RemoteAddr().(*vsock.Addr); ok {
-		logger.Info("relay: VM agent connected", "target", target)
+		s.logLimit.log(logger.Info, "connected: "+target, source, "relay: VM agent connected", "target", target)
 	} else if opts.reverse {
-		logger.Info("relay: Apple container agent connected", "target", target)
+		s.logLimit.log(logger.Info, "connected: "+target, source, "relay: Apple container agent connected", "target", target)
 	} else {
 		logger.Debug("relay: piping", "target", target)
 	}
