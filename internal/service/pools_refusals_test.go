@@ -1,11 +1,13 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/startlog"
 )
 
 // refusingContainer refuses every start, as CheckStartRestrictions does for
@@ -58,6 +60,13 @@ func TestSweepTriesRefusedMemberOnce(t *testing.T) {
 	sweep(3)
 	if n := fc.startedCount(member.Id); n != 1 {
 		t.Fatalf("refused member started %d times over three sweeps, want 1", n)
+	}
+	// The member's start-up log, shown on its logs page, says the pool
+	// won't start it again.
+	history, _, cancel := startlog.Subscribe(member.Id)
+	cancel()
+	if len(history) == 0 || !strings.Contains(history[len(history)-1].Message, "The pool pool-refused won't start this space again") {
+		t.Fatalf("member start-up log = %+v, want the pool's note", history)
 	}
 
 	// A template change lets the sweep try it again, once.

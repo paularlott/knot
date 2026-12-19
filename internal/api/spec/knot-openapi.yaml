@@ -9269,7 +9269,7 @@ components:
         template_id:
           type: string
           format: uuid
-          description: The ID of the template to create the space from.
+          description: The ID of the template to create the space from. A space's template is fixed when it is created, so on an update this must be the space's existing template or left out; another template gets 400.
         shell:
           type: string
           enum: [bash, zsh, fish, sh]
@@ -12882,6 +12882,10 @@ components:
     PoolUpdateRequest:
       type: object
       properties:
+        template_id:
+          type: string
+          format: uuid
+          description: A pool's template is fixed when it is created, so this must be the pool's existing template or left out; another template gets 400.
         desired_count:
           type: integer
           minimum: 1

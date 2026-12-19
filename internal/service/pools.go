@@ -21,6 +21,7 @@ import (
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/methods"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/startlog"
 	"github.com/paularlott/knot/internal/util/validate"
 )
 
@@ -1411,6 +1412,9 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 				version = memberRefusalVersion(pool, TemplateVarsVersion())
 			}
 			if s.refusals.Skip(sp, template, version) {
+				// Its start-up log holds the reason, so it is kept while
+				// the member is passed over.
+				startlog.Keep(sp.Id)
 				continue
 			}
 		}
@@ -1700,6 +1704,10 @@ func (s *PoolService) startPoolSpace(pool *model.PoolDefinition, space *model.Sp
 	s.syncMemberCustomFields(pool, template, space)
 	err = GetContainerService().StartSpace(space, template, user)
 	if IsStartRefused(err) {
+		// The member's start-up log, which its logs page shows, has the
+		// reason (the container service writes it); it is told why the
+		// pool won't start the member again.
+		startlog.Error(space.Id, "The pool %s won't start this space again until its template, the space, the pool or the template variables change", pool.Name)
 		// Remembered, and logged once, until the template, the member, the
 		// pool or the template variables change; the sweep passes the
 		// member over until then.

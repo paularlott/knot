@@ -196,10 +196,11 @@ func StartServerAt(cfg *Config, bins *Binaries, name, hostAddr string, extraArgs
 	if cfg.Runtime == "docker" && cfg.DockerHost != "" {
 		args = append(args, "--docker-host", cfg.DockerHost)
 	}
-	if cfg.Runtime == "apple" {
+	if cfg.Runtime == "apple" && !bins.Previous {
 		// Restricted Apple containers publish their agent's socket under the
 		// restriction socket directory; under the temp data dir the path
-		// would pass macOS's 104-byte limit.
+		// would pass macOS's 104-byte limit. A previous release has no
+		// such flag.
 		dir, err := os.MkdirTemp("/tmp", "kis")
 		if err != nil {
 			return nil, fmt.Errorf("create restricted socket dir: %w", err)

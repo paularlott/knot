@@ -41,7 +41,7 @@ func TestRestoreFromPreviousRelease(t *testing.T) {
 	const key = "0123456789abcdef0123456789abcdef"
 
 	// The earlier release's server, with something of each kind.
-	old, err := harness.StartServer(cfg, &harness.Binaries{Server: prev}, "prevrel", "--files-path", t.TempDir())
+	old, err := harness.StartServer(cfg, &harness.Binaries{Server: prev, Previous: true}, "prevrel", "--files-path", t.TempDir())
 	if err != nil {
 		t.Fatalf("boot the earlier release: %v", err)
 	}

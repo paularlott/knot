@@ -136,7 +136,7 @@ Create a new space.
 
 ### update(name, new_name=None, ...)
 
-Update a space while preserving fields you do not pass. A space's template is fixed when it's created and can't be changed here: create a new space to use another template.
+Update a space while preserving fields you do not pass. A space's template is fixed when it's created and can't be changed here: passing `template_name` raises an error. Create a new space to use another template.
 
 **Parameters:**
 - `name` (string): Name or ID of the space to update

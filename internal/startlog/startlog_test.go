@@ -48,3 +48,28 @@ func TestEntriesAreCapped(t *testing.T) {
 		t.Fatalf("len(history) = %d, want %d", len(history), maxEntries)
 	}
 }
+
+// Keep stops an old log nobody watches from being dropped; without it the
+// log goes.
+func TestKeepHoldsAnOldLog(t *testing.T) {
+	const kept, dropped = "space-kept", "space-dropped"
+	Begin(kept, "start")
+	Begin(dropped, "start")
+	mu.Lock()
+	old := time.Now().Add(-maxAge - time.Minute)
+	logs[kept].updated = old
+	logs[dropped].updated = old
+	mu.Unlock()
+
+	Keep(kept)
+	Keep("space-never-started") // no log: nothing is made
+	mu.Lock()
+	sweep(time.Now())
+	_, keptOk := logs[kept]
+	_, droppedOk := logs[dropped]
+	_, neverOk := logs["space-never-started"]
+	mu.Unlock()
+	if !keptOk || droppedOk || neverOk {
+		t.Fatalf("after sweep: kept %v, dropped %v, never started %v; want true, false, false", keptOk, droppedOk, neverOk)
+	}
+}

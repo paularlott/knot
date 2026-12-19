@@ -98,6 +98,17 @@ func add(spaceId string, level msg.LogLevel, text string) {
 	}
 }
 
+// Keep marks the space's start-up log as still wanted, so it isn't dropped
+// for its age: a start that was refused and isn't retried has its reason
+// only here.
+func Keep(spaceId string) {
+	mu.Lock()
+	defer mu.Unlock()
+	if l := logs[spaceId]; l != nil {
+		l.updated = time.Now()
+	}
+}
+
 // Subscribe returns the space's start-up log so far and a channel carrying
 // the lines added after it. Call cancel when done; it closes the channel.
 func Subscribe(spaceId string) (history []*msg.LogMessage, lines <-chan *msg.LogMessage, cancel func()) {
