@@ -14,7 +14,7 @@ func TestValidateRestrictionsBlock(t *testing.T) {
 		{model.PlatformApple, "image: x\nrestrictions:\n  network:\n    allow: [github.com:443, \"*.npmjs.org:443\", 10.0.0.5:5432]\n  user_secrets: true\n  ssh_key: false\n  events: true\n  update_custom_fields: [status, branch]\n"},
 		{model.PlatformKvm, "image: ubuntu-26.04\nrestrictions: {}\n"},
 		// Host devices and host paths are the template author's choice.
-		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0, usb_002_003]\n"},
+		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0, usb_1_1]\n"},
 		{model.PlatformDocker, "image: x\nrestrictions: {}\nprivileged: true\ndevices: [\"/dev/fuse:/dev/fuse\"]\ncap_add: [CAP_SYS_ADMIN]\nvolumes: [\"/srv:/srv\"]\n"},
 		// Template expressions in the block are checked at start, as on save.
 		{model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: [\"${{ fields.host }}:443\", github.com:443]\n  ssh_key: ${{ .custom.ssh }}\n"},

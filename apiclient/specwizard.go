@@ -141,8 +141,9 @@ type UnifiedSpec struct {
 	Disk string `json:"disk,omitempty" msgpack:"disk,omitempty"`
 
 	// HostDevices is KVM-only: host devices passed through to the VM in
-	// virt-install hostdev form (pci_0000_01_00_0, usb_002_003 or
-	// 0x8086:0x1234). Ignored by the container and Nomad emitters.
+	// virt-install hostdev form (pci_0000_01_00_0, USB bus.device 2.3,
+	// USB node device usb_1_1 or 0x8086:0x1234). Ignored by the container
+	// and Nomad emitters.
 	HostDevices []string `json:"host_devices,omitempty" msgpack:"host_devices,omitempty"`
 
 	// KvmNetwork is KVM-only: the network the template's VMs attach to,

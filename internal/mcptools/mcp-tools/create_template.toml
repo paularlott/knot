@@ -72,7 +72,7 @@ required = false
 [[parameters]]
 name = "devices"
 type = "array:string"
-description = "'kvm' only: host devices passed through to the VM: PCI addresses (pci_0000_01_00_0), USB bus.device (usb_002_003) or vendor:product hex pairs (0x8086:0x1234). PCI devices must be bound to vfio on the host."
+description = "'kvm' only: host devices passed through to the VM: PCI addresses (pci_0000_01_00_0), USB bus.device (2.3 or 002.003, as lsusb shows Bus and Device), USB node device names from virsh nodedev-list --cap usb_device (usb_1_1) or vendor:product hex pairs (0x8086:0x1234). PCI devices must be bound to vfio on the host."
 required = false
 
 [[parameters]]

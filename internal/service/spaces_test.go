@@ -1,6 +1,7 @@
 package service
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/paularlott/knot/internal/config"
@@ -105,4 +106,18 @@ func TestUpdateSpaceStackPrefix(t *testing.T) {
 			t.Errorf("StackPrefix = %q, want %q", after.StackPrefix, "myapp")
 		}
 	})
+}
+
+// A custom field value over MaxCustomFieldValueSize is refused before
+// anything is looked up or stored, so it is never gossiped.
+func TestSetSpaceCustomFieldValueCapped(t *testing.T) {
+	model.SetRoleCache(nil)
+	user := newTestUser(t)
+	err := GetSpaceService().SetSpaceCustomField("no-such-space", "f", strings.Repeat("v", MaxCustomFieldValueSize+1), user)
+	if err == nil || !strings.Contains(err.Error(), "the limit is") {
+		t.Fatalf("got %v", err)
+	}
+	if CustomFieldValueTooLarge("f", strings.Repeat("v", MaxCustomFieldValueSize)) != "" {
+		t.Fatal("a value at the limit was refused")
+	}
 }

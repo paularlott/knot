@@ -51,9 +51,11 @@ type jobSpec struct {
 	// Environment entries are written into the agent's environment file.
 	Environment []string `yaml:"environment,omitempty"`
 	// Devices are host devices passed through to the VM, in virt-install
-	// hostdev form: PCI addresses (pci_0000_01_00_0), USB bus.device
-	// (usb_002_003) or vendor:product hex pairs (0x8086:0x1234). The host
-	// must have the device bound to vfio (and IOMMU enabled) for PCI.
+	// hostdev form: PCI addresses (pci_0000_01_00_0), USB bus.device (2.3
+	// or 002.003), libvirt USB node device names as listed by `virsh
+	// nodedev-list --cap usb_device` (usb_1_1) or vendor:product hex pairs
+	// (0x8086:0x1234). The host must have the device bound to vfio (and
+	// IOMMU enabled) for PCI.
 	Devices []string `yaml:"devices,omitempty"`
 
 	// netRestricted is set for a restricted space: the VM gets no NIC, a

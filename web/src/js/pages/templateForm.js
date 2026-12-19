@@ -1662,6 +1662,36 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
     wizardToggleRestricted(on) {
       this.specWizard.spec.restrictions = on ? this.wizardRestrictions({}) : null;
     },
+    // What the spec grants on the host, for the note shown on a restricted
+    // template: restricting the network does not take that access away.
+    // Non-blocking, template authors may grant these.
+    wizardHostAccess() {
+      const spec = this.specWizard.spec || {};
+      const has = (v) => Array.isArray(v) && v.length > 0;
+      const out = [];
+      if (this.formData.platform === "kvm") {
+        if ((spec.host_devices || []).some((d) => String(d || "").trim())) out.push("host devices");
+        return out;
+      }
+      if (spec.privileged) out.push("privileged");
+      if (has(spec.cap_add)) out.push("cap_add");
+      if ((spec.devices || []).some((d) => d && String(d.host_path || "").trim())) out.push("devices");
+      // A bind naming another storage entry (a managed path or a volume) is
+      // not host access; any other bind source is an existing host path.
+      const storage = (spec.storage || []).filter((e) => e);
+      const managed = new Set(
+        storage.filter((e) => e.kind !== "bind").map((e) => String((e.kind === "volume" ? e.name : e.host_path) || "").trim()),
+      );
+      if (
+        storage.some((e) => {
+          const src = String(e.host_path || "").trim();
+          return e.kind === "bind" && src && !managed.has(src);
+        })
+      ) {
+        out.push("host paths");
+      }
+      return out;
+    },
     wizardAddAllow() {
       if (!this.wizardIsRestricted()) this.wizardToggleRestricted(true);
       this.specWizard.spec.restrictions.network.allow.unshift("");

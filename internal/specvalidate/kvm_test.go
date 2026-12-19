@@ -130,7 +130,11 @@ func TestValidateKvmDevices(t *testing.T) {
 	valid := `image: base
 devices:
   - pci_0000_01_00_0
-  - usb_002_003
+  - usb_1_1
+  - usb_1_1_1_0
+  - usb_usb1
+  - 1.2
+  - 002.003
   - 0x8086:0x1234
   - 10de:2684
 network:
@@ -143,7 +147,10 @@ network:
 	invalid := `image: base
 devices:
   - pci_0000_01
-  - usb_002
+  - usb_002_003
+  - usb_
+  - usb_1-1
+  - 1.2345
   - not-a-device
 network:
   mode: nat
@@ -152,10 +159,17 @@ network:
 	if !containsIssue(issues, 3, "PCI address") {
 		t.Fatalf("expected PCI format issue, got %+v", issues)
 	}
-	if !containsIssue(issues, 4, "USB bus.device") {
-		t.Fatalf("expected USB format issue, got %+v", issues)
+	// virt-install cannot resolve usb_002_003 ("Unknown hostdev address
+	// string format"): refused, pointing at the forms that work.
+	for _, line := range []int{4, 5, 6} {
+		if !containsIssue(issues, line, "not a USB node device name") {
+			t.Fatalf("expected USB node device issue on line %d, got %+v", line, issues)
+		}
 	}
-	if !containsIssue(issues, 5, "vendor:product") {
+	if !containsIssue(issues, 7, "USB bus.device") {
+		t.Fatalf("expected USB bus.device issue, got %+v", issues)
+	}
+	if !containsIssue(issues, 8, "vendor:product") {
 		t.Fatalf("expected vendor:product issue, got %+v", issues)
 	}
 }

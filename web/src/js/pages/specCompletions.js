@@ -178,7 +178,7 @@ export const kvmSpecCompletions = [
     value: 'devices:\n  - pci_0000_01_00_0',
     meta: "kvm",
     score: 970,
-    docHTML: docs("devices", "Host device passthrough: PCI address (pci_0000_01_00_0), USB pair (usb_002_003) or vendor:product (0x8086:0x1234). PCI needs IOMMU + vfio on the node."),
+    docHTML: docs("devices", "Host device passthrough: PCI address (pci_0000_01_00_0), USB bus.device (2.3), USB node device from virsh nodedev-list (usb_1_1) or vendor:product (0x8086:0x1234). PCI needs IOMMU + vfio on the node."),
   },
   {
     caption: "memory",

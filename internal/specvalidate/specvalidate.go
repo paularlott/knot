@@ -524,8 +524,11 @@ func validateKvmNetwork(node *yaml.Node) []Issue {
 }
 
 // validateKvmDevice checks a host device passthrough entry in the forms
-// virt-install's --hostdev accepts: a PCI address (pci_0000_01_00_0), a USB
-// bus.device pair (usb_002_003) or a vendor:product hex pair (0x8086:0x1234).
+// virt-install's --hostdev resolves: a libvirt node device name as listed by
+// `virsh nodedev-list` (pci_0000_01_00_0, usb_1_1), a USB bus.device pair
+// (1.2 or 001.002) or a vendor:product hex pair (0x8086:0x1234). virt-install
+// answers "Unknown hostdev address string format" for usb_002_003, which is
+// neither a node device name nor bus.device, so that shape is refused.
 func validateKvmDevice(v string) error {
 	v = strings.TrimSpace(v)
 	if v == "" {
@@ -556,21 +559,53 @@ func validateKvmDevice(v string) error {
 		}
 		return nil
 	case strings.HasPrefix(lower, "usb_"):
-		parts := strings.Split(strings.TrimPrefix(lower, "usb_"), "_")
-		if len(parts) != 2 {
-			return fmt.Errorf("device %q must be a USB bus.device pair like usb_002_003", v)
+		// A libvirt USB node device name: usb_ and the sysfs name with
+		// separators turned into underscores (usb_1_1, usb_1_1_1_0,
+		// usb_usb1). sysfs numbers carry no leading zeros, so a padded
+		// component (usb_002_003) is not a node device name.
+		usbErr := fmt.Errorf("device %q is not a USB node device name: use the USB bus.device (e.g. 2.3 or 002.003), the node device name from `virsh nodedev-list --cap usb_device` (e.g. usb_1_1) or vendor:product (e.g. 0x8086:0x1234)", v)
+		rest := strings.TrimPrefix(lower, "usb_")
+		if rest == "" {
+			return usbErr
 		}
-		for _, p := range parts {
-			if len(p) == 0 || len(p) > 3 {
-				return fmt.Errorf("device %q must be a USB bus.device pair like usb_002_003", v)
+		for _, p := range strings.Split(rest, "_") {
+			if p == "" {
+				return usbErr
 			}
+			numeric := true
 			for _, r := range p {
-				if r < '0' || r > '9' {
-					return fmt.Errorf("device %q must be a USB bus.device pair like usb_002_003", v)
+				switch {
+				case r >= '0' && r <= '9':
+				case r >= 'a' && r <= 'z':
+					numeric = false
+				default:
+					return usbErr
 				}
+			}
+			if numeric && len(p) > 1 && p[0] == '0' {
+				return usbErr
 			}
 		}
 		return nil
+	}
+
+	// USB bus.device, decimal, 1-3 digits each (1.2 or 001.002).
+	if bus, dev, found := strings.Cut(lower, "."); found {
+		decOk := func(s string) bool {
+			if len(s) == 0 || len(s) > 3 {
+				return false
+			}
+			for _, r := range s {
+				if r < '0' || r > '9' {
+					return false
+				}
+			}
+			return true
+		}
+		if decOk(bus) && decOk(dev) {
+			return nil
+		}
+		return fmt.Errorf("device %q must be a USB bus.device pair like 2.3 or 002.003", v)
 	}
 
 	// vendor:product hex pair, 0x prefix optional.
@@ -595,7 +630,7 @@ func validateKvmDevice(v string) error {
 		}
 	}
 
-	return fmt.Errorf("device %q must be a PCI address (pci_0000_01_00_0), USB pair (usb_002_003) or vendor:product pair (0x8086:0x1234)", v)
+	return fmt.Errorf("device %q must be a PCI node device (pci_0000_01_00_0), a USB bus.device (2.3 or 002.003), a USB node device from `virsh nodedev-list --cap usb_device` (usb_1_1) or a vendor:product pair (0x8086:0x1234)", v)
 }
 
 // validateKvmVolumes rejects any volume definition: KVM spaces carry no

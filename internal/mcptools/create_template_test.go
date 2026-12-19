@@ -102,10 +102,10 @@ func TestCreateTemplateToolKvm(t *testing.T) {
 			name: "restricted with host devices",
 			params: map[string]interface{}{
 				"name": "vm", "platform": "kvm", "image": "ubuntu-26.04", "restricted": true,
-				"devices": []interface{}{"pci_0000_01_00_0", "usb_002_003"},
+				"devices": []interface{}{"pci_0000_01_00_0", "usb_1_1"},
 			},
 			wantNetwork: nil,
-			wantInJob:   []string{"restrictions:", "pci_0000_01_00_0", "usb_002_003"},
+			wantInJob:   []string{"restrictions:", "pci_0000_01_00_0", "usb_1_1"},
 		},
 	}
 

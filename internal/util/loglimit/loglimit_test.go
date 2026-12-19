@@ -1,4 +1,4 @@
-package relay
+package loglimit
 
 import (
 	"fmt"
@@ -12,9 +12,9 @@ type logLine struct {
 	kv  []any
 }
 
-func TestLogLimiterBoundsFloodAndReportsSuppressed(t *testing.T) {
+func TestLimiterBoundsFloodAndReportsSuppressed(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	l := &logLimiter{now: func() time.Time { return now }}
+	l := &Limiter{Now: func() time.Time { return now }}
 	var lines []logLine
 	emit := func(msg string, kv ...any) { lines = append(lines, logLine{msg, kv}) }
 
@@ -22,7 +22,7 @@ func TestLogLimiterBoundsFloodAndReportsSuppressed(t *testing.T) {
 	// source.
 	const failures = 100_000
 	for i := 0; i < failures; i++ {
-		l.log(emit, "preamble", "src-a", "relay: bad preamble")
+		l.Log(emit, "preamble", "src-a", "relay: bad preamble")
 		now = now.Add(250 * time.Microsecond)
 	}
 
@@ -46,16 +46,16 @@ func TestLogLimiterBoundsFloodAndReportsSuppressed(t *testing.T) {
 	}
 }
 
-func TestLogLimiterSeparatesKindsAndSources(t *testing.T) {
+func TestLimiterSeparatesKindsAndSources(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	l := &logLimiter{now: func() time.Time { return now }}
+	l := &Limiter{Now: func() time.Time { return now }}
 	var lines []string
 	emit := func(msg string, kv ...any) { lines = append(lines, msg) }
 
 	for i := 0; i < 50; i++ {
-		l.log(emit, "preamble", "src-a", "a preamble")
-		l.log(emit, "preamble", "src-b", "b preamble")
-		l.log(emit, "dial", "src-a", "a dial", "target", "x")
+		l.Log(emit, "preamble", "src-a", "a preamble")
+		l.Log(emit, "preamble", "src-b", "b preamble")
+		l.Log(emit, "dial", "src-a", "a dial", "target", "x")
 	}
 	if got := strings.Join(lines, ","); got != "a preamble,b preamble,a dial" {
 		t.Fatalf("lines = %s, want one per kind and source", got)
@@ -64,38 +64,38 @@ func TestLogLimiterSeparatesKindsAndSources(t *testing.T) {
 	// After a quiet spell longer than the interval, the next line says
 	// how long it covers.
 	now = now.Add(time.Minute)
-	l.log(emit, "preamble", "src-a", "a preamble")
+	l.Log(emit, "preamble", "src-a", "a preamble")
 	if got := lines[len(lines)-1]; got != "a preamble (49 more in the last 1m0s)" {
 		t.Errorf("line after a quiet spell = %q", got)
 	}
 	// Nothing suppressed since: no summary.
 	now = now.Add(time.Minute)
-	l.log(emit, "preamble", "src-a", "a preamble")
+	l.Log(emit, "preamble", "src-a", "a preamble")
 	if got := lines[len(lines)-1]; got != "a preamble" {
 		t.Errorf("line with nothing suppressed = %q", got)
 	}
 }
 
-func TestLogLimiterBoundsState(t *testing.T) {
+func TestLimiterBoundsState(t *testing.T) {
 	now := time.Unix(1_000_000, 0)
-	l := &logLimiter{now: func() time.Time { return now }}
+	l := &Limiter{Now: func() time.Time { return now }}
 	logged := 0
 	emit := func(string, ...any) { logged++ }
 
 	// Many sources at once: past the cap they share the kind's limit.
-	for i := 0; i < 3*logLimitMaxKeys; i++ {
-		l.log(emit, "preamble", fmt.Sprint("src-", i), "bad preamble")
+	for i := 0; i < 3*MaxKeys; i++ {
+		l.Log(emit, "preamble", fmt.Sprint("src-", i), "bad preamble")
 	}
-	if len(l.seen) > logLimitMaxKeys+1 {
-		t.Errorf("limiter holds %d keys, want at most %d", len(l.seen), logLimitMaxKeys+1)
+	if len(l.seen) > MaxKeys+1 {
+		t.Errorf("limiter holds %d keys, want at most %d", len(l.seen), MaxKeys+1)
 	}
-	if logged > logLimitMaxKeys+1 {
-		t.Errorf("logged %d lines, want at most %d", logged, logLimitMaxKeys+1)
+	if logged > MaxKeys+1 {
+		t.Errorf("logged %d lines, want at most %d", logged, MaxKeys+1)
 	}
 
 	// Once their interval passed, old entries make room again.
-	now = now.Add(logLimitInterval)
-	l.log(emit, "preamble", "fresh", "bad preamble")
+	now = now.Add(DefaultInterval)
+	l.Log(emit, "preamble", "fresh", "bad preamble")
 	if _, ok := l.seen["preamble\x00fresh"]; !ok {
 		t.Error("a new source after the interval did not get its own limit")
 	}

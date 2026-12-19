@@ -330,6 +330,21 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		return err
 	}
 
+	// Get the user from the space
+	user, err := db.GetUser(space.UserId)
+	if err != nil {
+		log.WithError(err).Error("RestartSpace: failed to get user")
+		return err
+	}
+
+	// A start StartSpace would refuse refuses the restart before anything
+	// is stopped, rather than leaving the space stopped.
+	if err := service.CheckStartRestrictions(space, template, user); err != nil {
+		startlog.Begin(space.Id, "Restarting %s", space.Name)
+		startlog.Error(space.Id, "Couldn't restart the space: %v", err)
+		return err
+	}
+
 	// Mark the space as pending and save it
 	space.IsPending = true
 	space.UpdatedAt = hlc.Now()
@@ -341,13 +356,6 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		transport.GossipSpace(space)
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
-
-	// Get the user from the space
-	user, err := db.GetUser(space.UserId)
-	if err != nil {
-		log.WithError(err).Error("RestartSpace: failed to get user")
-		return err
-	}
 
 	containerClient, err := h.createClientFor(template)
 	if err != nil {

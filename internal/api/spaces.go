@@ -854,8 +854,15 @@ func HandleSpaceRestart(w http.ResponseWriter, r *http.Request) {
 
 	err = service.GetContainerService().RestartSpace(space)
 	if err != nil {
-		log.WithError(err).Error("HandleSpaceRestart:")
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		// A refused start is refused before the space is stopped: it keeps
+		// running and wasn't restarted.
+		status := http.StatusInternalServerError
+		if service.IsStartRefused(err) {
+			status = http.StatusBadRequest
+		} else {
+			log.WithError(err).Error("HandleSpaceRestart:")
+		}
+		rest.WriteResponse(status, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 

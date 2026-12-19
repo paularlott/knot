@@ -103,8 +103,10 @@
         </fieldset>
 
         <!-- VM Network (KVM only) — part of the job spec's `network:` block,
-             written into the YAML on Apply alongside the other fields. -->
-        <fieldset x-show="formData.platform === 'kvm'" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+             written into the YAML on Apply alongside the other fields. Hidden
+             for a restricted template: its VM has no NIC and the builder drops
+             the block. -->
+        <fieldset x-show="formData.platform === 'kvm' && !wizardIsRestricted()" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
           <legend class="text-sm font-medium text-gray-900 dark:text-white px-2">VM Network</legend>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
@@ -166,14 +168,14 @@
           </div>
           <template x-for="(d, i) in specWizard.spec.host_devices" :key="i">
             <div class="flex items-center gap-2 mb-2">
-              <input type="text" class="form-field font-mono grow" x-model="specWizard.spec.host_devices[i]" placeholder="pci_0000_01_00_0, usb_002_003 or 0x8086:0x1234" aria-label="Host device">
+              <input type="text" class="form-field font-mono grow" x-model="specWizard.spec.host_devices[i]" placeholder="pci_0000_01_00_0, 2.3, usb_1_1 or 0x8086:0x1234" aria-label="Host device">
               <button type="button" @click="wizardRemoveHostDevice(i)" class="text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg text-sm p-2.5 shrink-0">
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>
                 <span class="sr-only">Remove device</span>
               </button>
             </div>
           </template>
-          <p class="description">Host hardware passed through to the VM: PCI addresses (pci_0000_01_00_0), USB pairs (usb_002_003) or vendor:product pairs (0x8086:0x1234). PCI needs IOMMU and vfio on the node; devices are held exclusively while the VM runs.</p>
+          <p class="description">Host hardware passed through to the VM: PCI addresses (pci_0000_01_00_0), USB bus.device as lsusb shows it (2.3), USB node devices from <code>virsh nodedev-list --cap usb_device</code> (usb_1_1) or vendor:product pairs (0x8086:0x1234). PCI needs IOMMU and vfio on the node; devices are held exclusively while the VM runs.</p>
         </fieldset>
 
         <!-- Resources -->
@@ -255,6 +257,7 @@
             <span class="ms-3 text-sm font-medium text-gray-900 dark:text-gray-300">Restricted space</span>
           </label>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">No network device and no knot API from inside: the space reaches the knot server, and only the destinations below through knot's egress proxy. Everything below is off unless turned on. Its user works with it from outside as usual.</p>
+          <p x-show="wizardIsRestricted() && wizardHostAccess().length" x-cloak class="mt-2 text-xs text-amber-700 dark:text-amber-400">This template gives the space host access (<span x-text="wizardHostAccess().join(' / ')"></span>): whatever runs in it, such as an AI agent, controls that access.</p>
           <template x-if="wizardIsRestricted()">
             <div class="mt-3">
               <div class="flex items-center gap-2 mb-2">

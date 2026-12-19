@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 
@@ -298,11 +299,32 @@ func (s *SpaceService) GetSpaceCustomField(spaceId string, fieldName string, use
 	return "", nil
 }
 
+// MaxCustomFieldValueSize caps a custom field value set through the
+// custom-field API or by a space's agent (knot agent set-field). A value is
+// stored with the space and gossiped to every server, and a restricted
+// space may update the fields its template lists, so it is bounded. Fields
+// hold names, tokens and, in textarea fields, short YAML, JSON or scripts;
+// 1 MiB leaves ample room for those.
+const MaxCustomFieldValueSize = 1 << 20
+
+// CustomFieldValueTooLarge returns the refusal for a value over
+// MaxCustomFieldValueSize, or "" when it fits.
+func CustomFieldValueTooLarge(fieldName, fieldValue string) string {
+	if len(fieldValue) <= MaxCustomFieldValueSize {
+		return ""
+	}
+	return fmt.Sprintf("custom field %q value is %d bytes, the limit is %d", fieldName, len(fieldValue), MaxCustomFieldValueSize)
+}
+
 // SetSpaceCustomField sets or updates a single custom field on a space
 func (s *SpaceService) SetSpaceCustomField(spaceId string, fieldName string, fieldValue string, user *model.User) error {
 	// Validate permissions
 	if !user.HasPermission(model.PermissionUseSpaces) && !user.HasPermission(model.PermissionManageSpaces) {
 		return fmt.Errorf("no permission to manage or use spaces")
+	}
+
+	if refusal := CustomFieldValueTooLarge(fieldName, fieldValue); refusal != "" {
+		return errors.New(refusal)
 	}
 
 	// Get existing space to check ownership and zone

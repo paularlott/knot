@@ -342,7 +342,13 @@ func checkSchedules() {
 				continue
 			}
 
+			// A refused start is remembered while its space is stopped; one
+			// started some other way, or deleted, is forgotten.
+			stopped := make(map[string]bool)
 			for _, space := range spaces {
+				if !space.IsDeleted && !space.IsDeployed {
+					stopped[space.Id] = true
+				}
 				if !space.IsDeleted && !space.IsDeployed && !space.IsPending {
 					template, err := db.GetTemplate(space.TemplateId)
 					if err != nil {
@@ -350,6 +356,12 @@ func checkSchedules() {
 					}
 
 					if !template.IsManual() && template.ScheduleEnabled && template.AutoStart && template.AllowedBySchedule() {
+						// A start refused for this version of the template
+						// and space is not tried again until one changes.
+						if scheduledStartRefusals.skip(space, template) {
+							continue
+						}
+
 						logger.Info("starting space  due to schedule", "space_id", space.Id)
 
 						user, err := db.GetUser(space.UserId)
@@ -384,11 +396,17 @@ func checkSchedules() {
 							logger.Error("failed to lock space")
 							continue
 						}
-						service.GetContainerService().StartSpace(space, template, user)
+						err = service.GetContainerService().StartSpace(space, template, user)
 						transport.UnlockResource(space.Id, unlockToken)
+						if service.IsStartRefused(err) {
+							if scheduledStartRefusals.record(space, template) {
+								logger.WithError(err).Warn("scheduled start refused; not retried until the template or space changes", "space_id", space.Id, "space_name", space.Name)
+							}
+						}
 					}
 				}
 			}
+			scheduledStartRefusals.retain(stopped)
 		}
 	}()
 }

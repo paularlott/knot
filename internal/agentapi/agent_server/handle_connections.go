@@ -25,6 +25,7 @@ import (
 	"github.com/paularlott/knot/internal/tunnel_server"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/crypt"
+	"github.com/paularlott/knot/internal/util/loglimit"
 	"github.com/paularlott/knot/internal/util/netrestrictenv"
 
 	"github.com/hashicorp/yamux"
@@ -340,6 +341,23 @@ const maxLogMessageSize = msg.MaxLogMessageSize
 // short name fits in 1 MiB.
 const maxStateMessageSize = 1 << 20
 
+// maxSpaceVarMessageSize caps a custom field update from an agent: the
+// value, at most service.MaxCustomFieldValueSize, the field's name and the
+// encoding. A restricted space may send these for the fields its template
+// lists, and the value is stored and gossiped.
+const maxSpaceVarMessageSize = service.MaxCustomFieldValueSize + msg.MaxSmallMessageSize
+
+// maxEventMessageSize caps an event from an agent. The agent's local event
+// endpoint takes a request body of at most 8 MiB and sends the payload from
+// it, so an honest event fits; the rest is the event's type, id and the
+// encoding.
+const maxEventMessageSize = 8<<20 + msg.MaxSmallMessageSize
+
+// oversizedLimit rate limits the warnings for oversized messages from an
+// agent (a log message dropped, a custom field update or event refused), per
+// kind and session: an agent can send them as fast as it likes.
+var oversizedLimit loglimit.Limiter
+
 func handleAgentSession(stream net.Conn, session *Session) {
 	defer stream.Close()
 
@@ -461,7 +479,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			var logMsg msg.LogMessage
 			if err := msg.ReadMessageOrSkip(stream, &logMsg, 5*time.Second, maxLogMessageSize); err != nil {
 				if errors.Is(err, msg.ErrMessageSkipped) {
-					log.WithError(err).Warn("dropped an oversized log message from the agent", "space_id", session.Id)
+					oversizedLimit.Log(log.WithError(err).Warn, "oversized log message", session.Id,
+						"dropped an oversized log message from the agent", "space_id", session.Id)
 					continue
 				}
 				log.WithError(err).Error("reading log message:")
@@ -522,15 +541,27 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			return
 
 		case byte(msg.CmdUpdateSpaceVar):
-			var spaceVar msg.SpaceVar
-			if err := msg.ReadMessage(stream, &spaceVar); err != nil {
-				log.WithError(err).Error("reading space var message:")
-				return
-			}
 			// The agent waits for the outcome, so knot agent set-field
 			// reports what happened.
 			reply := func(errText string) {
 				msg.WriteMessage(stream, &msg.SpaceVarResponse{Error: errText})
+			}
+			var spaceVar msg.SpaceVar
+			if err := msg.ReadMessageOrSkip(stream, &spaceVar, 5*time.Second, maxSpaceVarMessageSize); err != nil {
+				if errors.Is(err, msg.ErrMessageSkipped) {
+					oversizedLimit.Log(log.Warn, "oversized custom field update", session.Id,
+						"refused an oversized custom field update from the agent", "space_id", session.Id)
+					reply(fmt.Sprintf("the custom field value is too large, the limit is %d bytes", service.MaxCustomFieldValueSize))
+					return
+				}
+				log.WithError(err).Error("reading space var message:")
+				return
+			}
+			if refusal := service.CustomFieldValueTooLarge(spaceVar.Name, spaceVar.Value); refusal != "" {
+				oversizedLimit.Log(log.Warn, "oversized custom field update", session.Id,
+					"refused an oversized custom field update from the agent", "space_id", session.Id, "name", spaceVar.Name)
+				reply(refusal)
+				return
 			}
 			if res := sessionRestrictions(session); res != nil && !res.FieldListed(spaceVar.Name) {
 				reply(fmt.Sprintf("this space is restricted: custom field %q is not one it may update", spaceVar.Name))
@@ -756,7 +787,13 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 func handleEvent(stream net.Conn, session *Session) {
 	var eventMsg msg.Event
-	if err := msg.ReadMessage(stream, &eventMsg); err != nil {
+	if err := msg.ReadMessageOrSkip(stream, &eventMsg, 5*time.Second, maxEventMessageSize); err != nil {
+		if errors.Is(err, msg.ErrMessageSkipped) {
+			oversizedLimit.Log(log.Warn, "oversized event", session.Id,
+				"refused an oversized event from the agent", "space_id", session.Id)
+			msg.WriteMessage(stream, &msg.EventReply{Error: fmt.Sprintf("the event is too large, the limit is %d bytes", maxEventMessageSize)})
+			return
+		}
 		log.WithError(err).Error("reading event message:")
 		return
 	}
