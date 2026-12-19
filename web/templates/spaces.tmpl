@@ -127,9 +127,12 @@
             <input id="pool-name" x-ref="poolNameInput" :value="poolFormModal.name" @input="poolFormModal.name = sanitizeName($event.target.value); if (!poolNameValid) checkPoolName()" @blur="if (!poolFormModal.isEdit) checkPoolName()" class="form-field" :class="{'form-field-error': !poolNameValid}" type="text" required aria-required="true" :disabled="poolFormModal.isEdit" :aria-invalid="!poolNameValid ? 'true' : 'false'" :aria-describedby="!poolNameValid ? 'pool-name-error' : null">
             <div id="pool-name-error" x-show="!poolNameValid" class="error-message" x-cloak x-text="(poolFormModal.name || '').trim() ? 'Pool name must start with a letter and can only contain letters, numbers, and hyphens (max 64 characters).' : 'Pool name is required.'"></div>
           </div>
-          <div class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
-            <span>Template:</span>
-            <span class="font-medium text-gray-900 dark:text-white" x-text="templateSelector.templates.find(t => t.template_id === poolFormModal.templateId)?.name || poolFormModal.templateId"></span>
+          <div>
+            <div class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+              <span>Template:</span>
+              <span class="font-medium text-gray-900 dark:text-white" x-text="templateSelector.templates.find(t => t.template_id === poolFormModal.templateId)?.name || poolFormModal.templateId"></span>
+            </div>
+            <p x-show="poolFormModal.isEdit" x-cloak class="description mt-1">A pool's template is fixed when it is created. To use another template, create a new pool.</p>
           </div>
           {{ if .permissionUseSpaceStartupScript }}
           <!-- Edit mode + running pool: show startup script as read-only text -->

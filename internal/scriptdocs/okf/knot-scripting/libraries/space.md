@@ -51,7 +51,7 @@ Inside AI scripts (`run_script`) the port forward functions (`port_forward`, `po
 | `set_field(name, field, value)` | Set a custom field value |
 | `restrict(name=None, buckets=None, files='', no_secrets=False, lock=False, secrets_allow=None, secrets_deny=None, set_buckets=False)` | Restrict what a space can reach |
 | `restrictions(name=None)` | Get a space's restrictions |
-| `clear_restrictions(name)` | Lift a space's restrictions (not from inside a space) |
+| `clear_restrictions(name)` | Lift a space's restrictions (owner only, not from inside a space) |
 | `transfer(name, user_id)` | Transfer space ownership |
 | `share(name, user_ids)` | Share space with one or more users |
 | `unshare(name, user_id=None)` | Remove space share, optionally for a specific user |
@@ -136,14 +136,13 @@ Create a new space.
 
 ### update(name, new_name=None, ...)
 
-Update a space while preserving fields you do not pass.
+Update a space while preserving fields you do not pass. A space's template is fixed when it's created and can't be changed here: create a new space to use another template.
 
 **Parameters:**
 - `name` (string): Name or ID of the space to update
 - `new_name` (string, optional): New space name
 - `description` (string, optional): New description
 - `shell` (string, optional): New default shell
-- `template_name` (string, optional): New template name or ID
 - `depends_on` (list, optional): New dependency space names or IDs
 - `stack` (string, optional): New stack name, or empty string to unstack
 - `selected_node_id` (string, optional): New node ID where allowed
@@ -772,7 +771,7 @@ Get a space's restrictions, including what its template switches off.
 
 ### clear_restrictions(name)
 
-Lift all of a space's restrictions. Refused from inside a space: they're lifted only from outside it.
+Lift all of a space's restrictions. Only the space's owner can, and not from inside a space: they're lifted only from outside it.
 
 **Parameters:**
 - `name` (string): Name or ID of the space

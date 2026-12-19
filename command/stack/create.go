@@ -124,11 +124,24 @@ var CreateCmd = &cli.Command{
 			}
 			if len(depIDs) > 0 {
 				spaceName := prefix + "-" + s.key
-				_, err := client.UpdateSpace(ctx, s.id, &apiclient.SpaceRequest{
-					Name:      spaceName,
-					DependsOn: depIDs,
-					Stack:     stackName,
-				})
+				// The update replaces the space's settings: send them all
+				// as created, with the dependencies added.
+				current, _, err := client.GetSpace(ctx, s.id)
+				if err == nil {
+					_, err = client.UpdateSpace(ctx, s.id, &apiclient.SpaceRequest{
+						Name:            current.Name,
+						Description:     current.Description,
+						TemplateId:      current.TemplateId,
+						Shell:           current.Shell,
+						AltNames:        current.AltNames,
+						IconURL:         current.IconURL,
+						CustomFields:    current.CustomFields,
+						SelectedNodeId:  current.NodeId,
+						StartupScriptId: current.StartupScriptId,
+						DependsOn:       depIDs,
+						Stack:           current.Stack,
+					})
+				}
 				if err != nil {
 					fmt.Printf("  Warning: failed to set dependencies for %q: %v\n", spaceName, cmdutil.Describe(err))
 				}

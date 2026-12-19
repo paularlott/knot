@@ -17,6 +17,7 @@ import (
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/netrestrictenv"
 )
 
@@ -69,21 +70,13 @@ func checkRestrictedSpec(spec *jobSpec) error {
 	case len(spec.DNS) > 0 || len(spec.AddHost) > 0:
 		return fmt.Errorf("a restricted space cannot set dns or add_host")
 	}
-	for _, v := range spec.Volumes {
-		// Apple publishes the agent's socket only from the container's
-		// own filesystem, so nothing may be mounted over it or a
-		// directory above it; nor over the agent binary or the
-		// resolv.conf mounted in (args), which the volume would replace
-		// or hide. A volume with no source is mounted at its one path.
-		target := container.VolumeTarget(v)
-		switch {
-		case container.MountCovers(target, netrestrictenv.ListenSocket):
-			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent's socket is", target)
-		case container.MountCovers(target, container.RestrictedAgentPath):
-			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent is (%s)", target, container.RestrictedAgentPath)
-		case container.MountCovers(target, container.RestrictedResolvConfPath):
-			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its resolv.conf is (%s)", target, container.RestrictedResolvConfPath)
-		}
+	// Apple publishes the agent's socket only from the container's own
+	// filesystem, so nothing may be mounted over it or a directory above
+	// it; nor over the agent binary or the resolv.conf mounted in (args),
+	// which the volume would replace or hide. The refusal is the
+	// template's, so it is a service.StartRefusedError.
+	if err := container.CheckRestrictedVolumes(model.PlatformApple, spec.Volumes); err != nil {
+		return &service.StartRefusedError{Reason: err.Error()}
 	}
 	spec.DNSSearch = nil
 	return nil

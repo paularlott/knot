@@ -70,10 +70,15 @@ restrictions:
   of an existing template (update, import over it, restore) refuses to add
   or remove the block (`specvalidate.RestrictedChanged`, read with
   `egress.SpecRestricted` as validation reads it), while the block's
-  contents may change. To change, create a new template and new spaces, so
-  no space is ever converted: nothing an ordinary space holds (an installed
-  SSH key, persistent forwards, a VM's network setup) reaches a restricted
-  one, and no restricted guest's setup is left in an ordinary one. A deleted
+  contents may change. A space's or pool's template is fixed when it is
+  created too: an update with another `template_id` is refused
+  (`service.SpaceTemplateFixedMessage`, `service.PoolTemplateFixedMessage`,
+  400), and restore skips a space record whose template differs from the
+  live space's. To change, create a new template and new spaces, so no space
+  is ever converted by either route: nothing an ordinary space holds (an
+  installed SSH key, persistent forwards, a VM's network setup) reaches a
+  restricted one, and no restricted guest's setup is left in an ordinary
+  one. A deleted
   template has no spaces left, so an import or restore over one creates it
   afresh, either way.
 
@@ -338,11 +343,20 @@ Kept because the feature cannot work otherwise:
   (`/usr/local/bin/knot`: so not `/usr/local/bin`, `/usr/local`, `/usr` or
   `/`), as the agent is copied or mounted there (`container.MountCovers`).
 - docker/podman: no volume exactly at `/run/knot` (the socket directory) or
-  `/etc/resolv.conf`, which are mounted in (`checkRestrictedVolumes`); a
-  volume above them is fine, the deeper mount wins.
+  `/etc/resolv.conf`, which are mounted in; a volume above them is fine, the
+  deeper mount wins.
 - Apple: no volume at or above `/etc/resolv.conf`, nor at or above
   `/tmp/.knot-agent.sock`, where the agent's socket is published (so not
   `/tmp`, nor `/etc`, nor `/`).
+- The volume rules are `container.RestrictedVolumeRefusal`, one place for
+  both checks: template saves (create, update, import, restore) and the
+  validate endpoint refuse them (`specvalidate.ValidateRestrictions`, which
+  skips `${{ }}` entries and YAML it can't read before resolution), and the
+  start checks the resolved spec (docker `checkRestrictedVolumes`, Apple
+  `checkRestrictedSpec`), refusing with a `service.StartRefusedError` (HTTP
+  400). The generic `container` platform runs on whichever runtime the node
+  has, so a save applies both sets of rules; its start applies the
+  runtime's.
 - KVM: no `network` block (the VM has no NIC; the template stores network
   mode `none`).
 - A kept KVM domain with a NIC is redefined before a restricted start.
@@ -395,8 +409,12 @@ when it returns, the agent reconnects to all of them.
   agent's local `/event` answers 413 when over.
 - Server log lines for refusals and allowed egress are rate limited
   (`loglimit`): the first, then at most one per 10 s per space (per space and
-  host for allowed egress) with a count of those left out. The audit log
-  records every refusal and summarises egress.
+  host for allowed egress) with a count of those left out. Refused
+  commands, custom field reads and events are only in the server log; the
+  audit log records egress decisions (`Space Egress`, aggregated) and, in
+  Pro, refused personal secret requests (User Secret Access). Other
+  refusals (a knot API request from inside, an update to a custom field not
+  in `update_custom_fields`) are answered to the space and not logged.
 - Only proxy-aware software gets out; Git over SSH needs a SOCKS
   `ProxyCommand`.
 - Docker Desktop, a runtime over TCP, and docker/podman on macOS cannot run
@@ -431,3 +449,12 @@ when it returns, the agent reconnects to all of them.
   names it as an IP literal. Do not allow knot servers' own addresses.
 - A process in the space can still kill a forward's listener locally; there
   is just no supported command for it.
+
+## Upgrading
+
+Saves check more than before: a template or space created by an earlier
+version with a custom field value (or template default) over 1 MiB, or a
+KVM `devices` entry in a form now refused (`usb_002_003`, upper-case node
+device names such as `USB_1_1`), cannot be saved again until fixed, and a
+restore skips it with its name in the errors. Fix them before upgrading or
+after.

@@ -1581,8 +1581,8 @@ export const knotLibraries = [
       },
       {
         "name": "update",
-        "signature": "update(name, new_name, description, shell, template_name, depends_on, stack, selected_node_id, alt_names, icon_url, custom_fields, startup_script_id, ip_address)",
-        "description": "Update space properties while preserving fields not passed. Lifecycle changes use start()/stop()/restart(). ip_address (bridged KVM only) requires the space stopped; applied at next boot.",
+        "signature": "update(name, new_name, description, shell, depends_on, stack, selected_node_id, alt_names, icon_url, custom_fields, startup_script_id, ip_address)",
+        "description": "Update space properties while preserving fields not passed. A space's template is fixed when it is created and can't be changed here. Lifecycle changes use start()/stop()/restart(). ip_address (bridged KVM only) requires the space stopped; applied at next boot.",
         "returns": "bool"
       },
       {

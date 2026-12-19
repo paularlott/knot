@@ -13,6 +13,13 @@
           <div x-show="formData.stack_prefix" class="description" x-cloak>This space belongs to a stack, so its name can't be changed. Remove the stack to rename it.</div>
           <div id="name-error" x-show="!nameValid" class="error-message" x-cloak>Space names can only contain the letters a - Z, 0 - 9 and -, max 64 characters.</div>
         </div>
+        <div x-show="spaceFormModal.isEdit && template.name" x-cloak>
+          <div class="flex items-center gap-2 text-sm text-gray-600 dark:text-gray-400">
+            <span>Template:</span>
+            <span class="font-medium text-gray-900 dark:text-white" x-text="template.name"></span>
+          </div>
+          <p class="description mt-1">A space's template is fixed when it is created. To use another template, create a new space.</p>
+        </div>
         <div x-show="!spaceFormModal.isEdit" x-cloak>
           <button type="button" @click="showAllOptions = !showAllOptions" :aria-expanded="showAllOptions ? 'true' : 'false'" class="inline-flex items-center gap-1 rounded-md text-sm font-medium text-blue-700 hover:text-blue-900 dark:text-blue-300 dark:hover:text-blue-200 cursor-pointer">
             <svg class="size-4 transition-transform duration-200 motion-reduce:transition-none" :class="{ 'rotate-90': showAllOptions }" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m8.25 4.5 7.5 7.5-7.5 7.5" /></svg>

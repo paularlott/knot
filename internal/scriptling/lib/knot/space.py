@@ -201,11 +201,14 @@ def create(name, template_name, description="", shell="bash", depends_on=None,
     return space_id
 
 
-def update(name, new_name=None, description=None, shell=None, template_name=None,
+def update(name, new_name=None, description=None, shell=None,
            depends_on=None, stack=None, selected_node_id=None, alt_names=None,
            icon_url=None, custom_fields=None, startup_script_id=None,
            ip_address=None):
     """Update space properties while preserving fields not explicitly changed.
+
+    A space's template is fixed when it is created and can't be changed
+    here: create a new space to use another template.
 
     ip_address applies to bridged KVM spaces and requires the space to be
     stopped — the new address is applied to the VM at its next boot.
@@ -219,8 +222,6 @@ def update(name, new_name=None, description=None, shell=None, template_name=None
         overrides["description"] = description
     if shell is not None:
         overrides["shell"] = shell
-    if template_name is not None:
-        overrides["template_id"] = _resolve_template_id(template_name)
     if depends_on is not None:
         overrides["depends_on"] = _resolve_dependency_ids(depends_on)
     if stack is not None:

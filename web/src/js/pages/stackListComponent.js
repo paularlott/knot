@@ -310,15 +310,47 @@ window.stackListComponent = function (userId, zone, permissionManageStackDefinit
             .filter(Boolean);
           if (depIDs.length > 0) {
             const spaceName = prefix + "-" + s.key;
-            await fetch(`/api/spaces/${s.id}`, {
+            // The update replaces the space's settings: send them all as
+            // created, with the dependencies added.
+            const getRes = await fetch(`/api/spaces/${s.id}`, {
+              headers: { Accept: "application/json" },
+            });
+            if (getRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!getRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`read the space "${spaceName}" to set its dependencies`, getRes),
+              );
+            }
+            const current = await getRes.json();
+            const putRes = await fetch(`/api/spaces/${s.id}`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                name: spaceName,
-                stack: stackName,
+                name: current.name,
+                description: current.description || "",
+                template_id: current.template_id,
+                shell: current.shell,
+                alt_names: current.alt_names || [],
+                icon_url: current.icon_url || "",
+                custom_fields: current.custom_fields || [],
+                selected_node_id: current.node_id || "",
+                startup_script_id: current.startup_script_id || "",
                 depends_on: depIDs,
+                stack: current.stack || stackName,
               }),
             });
+            if (putRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!putRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`set the dependencies of "${spaceName}"`, putRes),
+              );
+            }
           }
         }
 

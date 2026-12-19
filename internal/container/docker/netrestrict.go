@@ -18,6 +18,7 @@ import (
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/netrestrictenv"
 )
 
@@ -79,23 +80,13 @@ func (c *DockerClient) applyRestriction(ctx context.Context, template *model.Tem
 }
 
 // checkRestrictedVolumes refuses the template's volumes that would break a
-// restricted space's start: one at or above the agent binary's path, which
-// the agent is copied into before the container starts (it would land in the
-// volume, or a bind-mounted host directory, or fail on a read-only one), and
-// one at the socket directory or resolv.conf mounted in (a duplicate mount
-// point the runtime refuses). Mounts above those two are fine: the runtime
-// mounts the deeper path over them.
+// restricted space's start (container.RestrictedVolumeRefusal): one at or
+// above the agent binary's path, which the agent is copied into before the
+// container starts, and one at the socket directory or resolv.conf mounted
+// in. The refusal is the template's, so it is a service.StartRefusedError.
 func checkRestrictedVolumes(volumes []string) error {
-	for _, v := range volumes {
-		target := container.VolumeTarget(v)
-		switch {
-		case container.MountCovers(target, container.RestrictedAgentPath):
-			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its agent is put (%s)", target, container.RestrictedAgentPath)
-		case target == path.Clean(netrestrictenv.ContainerDir):
-			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its agent's socket is", target)
-		case target == container.RestrictedResolvConfPath:
-			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its resolv.conf is", target)
-		}
+	if err := container.CheckRestrictedVolumes(model.PlatformDocker, volumes); err != nil {
+		return &service.StartRefusedError{Reason: err.Error()}
 	}
 	return nil
 }

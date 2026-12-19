@@ -7,6 +7,8 @@ import (
 	goruntime "runtime"
 	"strings"
 	"testing"
+
+	"github.com/paularlott/knot/internal/service"
 )
 
 func TestCheckRestrictedSpec(t *testing.T) {
@@ -35,8 +37,14 @@ func TestCheckRestrictedSpec(t *testing.T) {
 		"volume on /":                     {Volumes: []string{"root:/"}},
 	}
 	for name, spec := range cases {
-		if err := checkRestrictedSpec(spec); err == nil {
+		err := checkRestrictedSpec(spec)
+		if err == nil {
 			t.Errorf("%s: accepted", name)
+		} else if strings.HasPrefix(name, "volume") || strings.HasPrefix(name, "sourceless") {
+			// The template's fault: the API answers 400.
+			if !service.IsStartRefused(err) {
+				t.Errorf("%s: %v is not a start refusal", name, err)
+			}
 		}
 	}
 }

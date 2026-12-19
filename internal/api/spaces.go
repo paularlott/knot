@@ -939,6 +939,14 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A space's template is fixed when it is created. A blank template_id
+	// means unchanged (the stack deploy sends none); any other must be the
+	// space's own. UpdateSpace refuses it too, for every caller.
+	if request.TemplateId != "" && request.TemplateId != space.TemplateId {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: service.SpaceTemplateFixedMessage})
+		return
+	}
+
 	// Remove any blank alt names, any that match the primary name, and any duplicates
 	request.AltNames = removeBlankAndDuplicates(request.AltNames, request.Name)
 
@@ -966,13 +974,9 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Update the space with request data
-	// The previous template is captured first: a template change on update is
-	// recorded on the audit entry.
-	previousTemplateId := space.TemplateId
+	// Update the space with request data; its template stays as it is.
 	space.Name = request.Name
 	space.Description = request.Description
-	space.TemplateId = request.TemplateId
 	space.Shell = request.Shell
 	space.AltNames = request.AltNames
 	space.IconURL = request.IconURL
@@ -997,8 +1001,8 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 	// A KVM space's IP is applied to the VM by cloud-init at boot, so it
 	// can be set or changed while the space is stopped (stacks and pools
 	// create VMs without one) but not while it runs. A blank IP in the
-	// request leaves the stored value untouched — the stack deploy PUTs
-	// partial bodies when wiring dependencies. Other platforms carry no IP.
+	// request leaves the stored value untouched — the stack deploy sends
+	// none when wiring dependencies. Other platforms carry no IP.
 	newIP := strings.TrimSpace(request.IPAddress)
 	if template.IsKvmNat() && newIP != "" {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "NAT virtual machines do not use IP addresses"})
@@ -1088,7 +1092,7 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// A restricted template must not be left pinned to a node that cannot
-	// restrict it, e.g. after switching an existing space to it.
+	// restrict it, e.g. after moving the space to another node.
 	if template.IsNodeRuntime() {
 		if refusal := service.NodeNetRestrictionRefusal(template, space.NodeId); refusal != "" {
 			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: refusal})
@@ -1102,22 +1106,17 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	auditProperties := &map[string]interface{}{
-		"space_id":    space.Id,
-		"space_name":  space.Name,
-		"template":    auditTemplateName(db, space),
-		"template_id": space.TemplateId,
-	}
-	if previousTemplateId != "" && previousTemplateId != space.TemplateId {
-		(*auditProperties)["template_previous"] = auditTemplateNameForId(db, previousTemplateId)
-	}
-
 	audit.LogWithRequest(r,
 		user.Username,
 		model.AuditActorTypeUser,
 		model.AuditEventSpaceUpdate,
 		fmt.Sprintf("Updated space %s", space.Name),
-		auditProperties,
+		&map[string]interface{}{
+			"space_id":    space.Id,
+			"space_name":  space.Name,
+			"template":    auditTemplateName(db, space),
+			"template_id": space.TemplateId,
+		},
 	)
 
 	if cleanupSpace != nil && template.IsLocalContainer() {

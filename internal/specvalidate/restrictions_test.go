@@ -134,3 +134,78 @@ func TestValidateRestrictions(t *testing.T) {
 		t.Errorf("mixed spec: %+v", issues)
 	}
 }
+
+// A restricted container spec's volumes that its start would refuse are
+// refused on save and by the validate endpoint, by the platform's rules
+// (both runtimes' for the generic container platform); ordinary specs and
+// template expressions are left alone.
+func TestRestrictedVolumes(t *testing.T) {
+	job := func(volume string) string {
+		return "image: x\nrestrictions: {}\nvolumes:\n  - \"" + volume + "\"\n"
+	}
+	docker := []string{model.PlatformDocker, model.PlatformPodman}
+	apple := []string{model.PlatformApple}
+	all := []string{model.PlatformDocker, model.PlatformPodman, model.PlatformApple, model.PlatformContainer}
+	both := []string{model.PlatformContainer}
+	cases := []struct {
+		volume    string
+		refusedOn []string
+		want      string
+	}{
+		{"/srv/knot:/usr/local/bin/knot", all, "where its agent"},
+		{"bin:/usr/local/bin/", all, "where its agent"},
+		{"usr:/usr:ro", all, "where its agent"},
+		{"root:/", all, "where its agent"},
+		{"/srv/x:/run/knot", append(append([]string{}, docker...), both...), "agent's socket"},
+		{"/srv/r:/etc/resolv.conf:ro", all, "resolv.conf"},
+		{"etc:/etc", append(append([]string{}, apple...), both...), "resolv.conf"},
+		{"scratch:/tmp", append(append([]string{}, apple...), both...), "agent's socket"},
+		{"/tmp/.knot-agent.sock", append(append([]string{}, apple...), both...), "agent's socket"},
+	}
+	for _, c := range cases {
+		for _, platform := range all {
+			refused := false
+			for _, p := range c.refusedOn {
+				refused = refused || p == platform
+			}
+			for what, issues := range map[string][]Issue{
+				"save":     ValidateRestrictions(platform, job(c.volume)),
+				"validate": ValidateTemplateSpec(platform, job(c.volume), ""),
+			} {
+				found := false
+				for _, i := range issues {
+					if strings.Contains(i.Message, "cannot mount a volume") {
+						found = true
+						if !strings.Contains(i.Message, c.want) || i.Line != 4 {
+							t.Errorf("%s %s %q: %+v", what, platform, c.volume, i)
+						}
+					}
+				}
+				if found != refused {
+					t.Errorf("%s %s %q: refused=%v, want %v: %+v", what, platform, c.volume, found, refused, issues)
+				}
+			}
+		}
+	}
+
+	// Allowed on every platform: mounts above the socket directory, other
+	// paths, template expressions; and any volume in an ordinary spec or
+	// on KVM, which has no volumes key of this kind.
+	for _, platform := range all {
+		for _, v := range []string{"home:/home", "run:/run", "lib:/usr/local/lib", "/srv/data", "conf:/etc/app", "${{ .custom.vol }}:/usr/local/bin"} {
+			if issues := ValidateRestrictions(platform, job(v)); len(issues) != 0 {
+				t.Errorf("save %s %q: %+v", platform, v, issues)
+			}
+		}
+		ordinary := "image: x\nvolumes:\n  - \"bin:/usr/local/bin\"\n  - \"etc:/etc\"\n  - \"r:/etc/resolv.conf\"\n"
+		if issues := ValidateTemplateSpec(platform, ordinary, ""); len(issues) != 0 {
+			t.Errorf("ordinary %s: %+v", platform, issues)
+		}
+		if issues := ValidateRestrictions(platform, ordinary); len(issues) != 0 {
+			t.Errorf("ordinary save %s: %+v", platform, issues)
+		}
+	}
+	if issues := ValidateRestrictions(model.PlatformDocker, "image: x\nrestrictions: {}\nvolumes: ${{ .custom.vols }}\n"); len(issues) != 0 {
+		t.Errorf("templated list: %+v", issues)
+	}
+}

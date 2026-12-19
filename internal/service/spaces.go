@@ -198,7 +198,18 @@ func (s *SpaceService) CreateSpace(space *model.Space, user *model.User) error {
 	return nil
 }
 
-// UpdateSpace updates an existing space with validation
+// SpaceTemplateFixedMessage refuses a change to an existing space's
+// template. Switching a space between a restricted and an ordinary template,
+// or between platforms, would leave it half converted; templates are edited
+// in place instead.
+const SpaceTemplateFixedMessage = "a space's template is fixed when it is created: to use another template, create a new space"
+
+// ErrSpaceTemplateFixed is UpdateSpace's refusal of a template change.
+var ErrSpaceTemplateFixed = errors.New(SpaceTemplateFixedMessage)
+
+// UpdateSpace updates an existing space with validation. Its template is
+// fixed: a blank TemplateId keeps the space's own, any other is refused
+// with ErrSpaceTemplateFixed.
 func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 	// Validate permissions
 	if !user.HasPermission(model.PermissionUseSpaces) && !user.HasPermission(model.PermissionManageSpaces) {
@@ -224,13 +235,12 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 		return err
 	}
 
-	// Validate template if changed
-	if space.TemplateId != existing.TemplateId {
-		db := database.GetInstance()
-		template, err := db.GetTemplate(space.TemplateId)
-		if err != nil || template == nil {
-			return fmt.Errorf("unknown template")
-		}
+	// A space's template is fixed when it is created: a blank one means
+	// unchanged, any other must be the space's own.
+	if space.TemplateId == "" {
+		space.TemplateId = existing.TemplateId
+	} else if space.TemplateId != existing.TemplateId {
+		return ErrSpaceTemplateFixed
 	}
 
 	// Update metadata
@@ -243,7 +253,7 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 
 	// Save to database
 	db := database.GetInstance()
-	if err := db.SaveSpace(space, []string{"Name", "Description", "TemplateId", "NodeId", "Shell", "IconURL", "AltNames", "CustomFields", "StartupScriptId", "DependsOn", "Stack", "StackPrefix", "ContainerId", "VolumeData", "UpdatedAt"}); err != nil {
+	if err := db.SaveSpace(space, []string{"Name", "Description", "NodeId", "Shell", "IconURL", "AltNames", "CustomFields", "StartupScriptId", "DependsOn", "Stack", "StackPrefix", "ContainerId", "VolumeData", "UpdatedAt"}); err != nil {
 		return fmt.Errorf("failed to save space: %v", err)
 	}
 

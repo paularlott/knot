@@ -497,6 +497,11 @@ func TestExecute_UpdateSpace(t *testing.T) {
 	if updateReq.Body["description"] != "new description" {
 		t.Errorf("description = %v, want 'new description'", updateReq.Body["description"])
 	}
+	// A space's template is fixed when it is created: the update sends
+	// the space's own.
+	if updateReq.Body["template_id"] != "tpl-1" {
+		t.Errorf("template_id = %v, want the space's own 'tpl-1'", updateReq.Body["template_id"])
+	}
 	cfs, _ := updateReq.Body["custom_fields"].([]interface{})
 	if len(cfs) != 1 {
 		t.Fatalf("expected 1 custom field in update body, got %d", len(cfs))

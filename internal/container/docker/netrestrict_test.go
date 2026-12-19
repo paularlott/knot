@@ -7,6 +7,7 @@ import (
 
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/rest"
 )
 
@@ -106,6 +107,19 @@ func TestNetRestrictionEnv(t *testing.T) {
 	got := removeEnv([]string{"HTTPS_PROXY=http://elsewhere", "KNOT_EGRESS_PROXY_PORT=1", "KNOT_PEER_PORT=12202", "TZ=UTC"}, container.NetRestrictionEnvNames...)
 	if len(got) != 1 || got[0] != "TZ=UTC" {
 		t.Fatalf("removeEnv: %v", got)
+	}
+}
+
+// A volume refusal is the template's: a service.StartRefusedError, which
+// the API answers with 400.
+func TestApplyRestrictionVolumeRefusalIsStartRefused(t *testing.T) {
+	c := testClient(t, "unix:///nonexistent.sock")
+	for _, v := range []string{"/srv/knot:/usr/local/bin/knot", "/srv/x:/run/knot", "/srv/r:/etc/resolv.conf"} {
+		spec := jobSpec{Volumes: []string{v}}
+		_, err := c.applyRestriction(context.Background(), restrictedTemplate, restrictedTemplate.Job, &spec)
+		if err == nil || !service.IsStartRefused(err) {
+			t.Errorf("%s: %v, want a start refusal", v, err)
+		}
 	}
 }
 

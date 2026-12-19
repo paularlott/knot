@@ -59,7 +59,12 @@ type PoolService struct {
 	rrCounters       map[string]int        // pool ID -> round-robin cursor
 	starting         map[string]bool       // space ID -> start running in the background
 	createMu         sync.Mutex            // serializes member ordinal allocation
+	refusals         StartRefusals         // members whose start was refused (IsStartRefused)
 }
+
+// PoolTemplateFixedMessage refuses a change to an existing pool's template:
+// its members would be left on the old one, or converted half way.
+const PoolTemplateFixedMessage = "a pool's template is fixed when it is created: to use another template, create a new pool"
 
 type PoolSessionState struct {
 	CPUPercent        float64
@@ -1258,6 +1263,10 @@ func (s *PoolService) SweepOnce() error {
 		return err
 	}
 	cfg := config.GetServerConfig()
+	// A refused member start is remembered while the member is stopped; one
+	// started some other way, or deleted, is forgotten.
+	stopped := make(map[string]bool)
+	defer s.refusals.Retain(stopped)
 	for _, pool := range pools {
 		// A pool's spaces are managed only by the leader of its owning zone.
 		// 10 zones => 10 leaders, each reconciling the pools created in its
@@ -1266,6 +1275,11 @@ func (s *PoolService) SweepOnce() error {
 			continue
 		}
 		members := poolMembers(pool, spaces)
+		for _, sp := range members {
+			if !sp.IsDeployed {
+				stopped[sp.Id] = true
+			}
+		}
 		// Reclaim ended leases first (works for stopped pools too): once a
 		// member is back its routing exclusion lifts and it counts as a
 		// normal keeper/shrink candidate again.
@@ -1380,11 +1394,30 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 		s.clearPending(sp.Id)
 	}
 
+	// A member whose start was refused for this version of the template,
+	// the member, the pool and the template variables is passed over until
+	// one changes, rather than tried and logged every sweep.
+	template, err := database.GetInstance().GetTemplate(pool.TemplateId)
+	if err != nil {
+		template = nil
+	}
+	version := ""
 	for _, sp := range members {
-		if !sp.IsDeployed {
-			_ = s.startPoolSpace(pool, sp)
-			return
+		if sp.IsDeployed {
+			continue
 		}
+		if template != nil {
+			if version == "" {
+				version = memberRefusalVersion(pool, TemplateVarsVersion())
+			}
+			if s.refusals.Skip(sp, template, version) {
+				continue
+			}
+		}
+		if err := s.startPoolSpace(pool, sp); IsStartRefused(err) {
+			continue
+		}
+		return
 	}
 
 	for len(members) < pool.DesiredCount {
@@ -1627,7 +1660,8 @@ func (s *PoolService) startInBackground(pool *model.PoolDefinition, spaces []*mo
 		s.setStarting(space.Id, true)
 		go func(space *model.Space) {
 			defer s.setStarting(space.Id, false)
-			if err := s.startPoolSpace(&snapshot, space); err != nil {
+			// startPoolSpace logs a refused start itself.
+			if err := s.startPoolSpace(&snapshot, space); err != nil && !IsStartRefused(err) {
 				log.WithError(err).Warn("pool member start failed", "pool", snapshot.Name, "space", space.Name)
 			}
 		}(space)
@@ -1664,7 +1698,25 @@ func (s *PoolService) startPoolSpace(pool *model.PoolDefinition, space *model.Sp
 		return fmt.Errorf("template not found")
 	}
 	s.syncMemberCustomFields(pool, template, space)
-	return GetContainerService().StartSpace(space, template, user)
+	err = GetContainerService().StartSpace(space, template, user)
+	if IsStartRefused(err) {
+		// Remembered, and logged once, until the template, the member, the
+		// pool or the template variables change; the sweep passes the
+		// member over until then.
+		if s.refusals.Record(space, template, memberRefusalVersion(pool, TemplateVarsVersion())) {
+			log.WithError(err).Warn("pool member start refused; not retried until the template, the space, the pool or the template variables change", "pool", pool.Name, "space", space.Name)
+		}
+	} else if err == nil {
+		s.refusals.Forget(space.Id)
+	}
+	return err
+}
+
+// memberRefusalVersion is what a refused member start is decided on beside
+// the template and the member (StartRefusals): the template variables, and
+// the pool, whose custom fields the member is given before it starts.
+func memberRefusalVersion(pool *model.PoolDefinition, varsVersion string) string {
+	return fmt.Sprintf("%s/%v", varsVersion, pool.UpdatedAt)
 }
 
 // deletePoolSpace initiates deletion of a STOPPED pool space via the normal

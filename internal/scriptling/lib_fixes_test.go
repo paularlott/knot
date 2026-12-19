@@ -128,6 +128,39 @@ result["run"] = jobs.run("web", "backup")
 	}
 }
 
+// TestKnotSpaceUpdateKeepsTemplate pins that space.update sends the space's
+// own template and takes no template_name: a space's template is fixed
+// when it is created.
+func TestKnotSpaceUpdateKeepsTemplate(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"GET /api/spaces/web":        `{"space_id":"` + spaceID + `","name":"web","template_id":"tpl-1","shell":"bash"}`,
+		"PUT /api/spaces/" + spaceID: ``,
+	}, nil)
+
+	mustRun(t, run, `
+import knot.space as space
+space.update("web", description="new")
+result = {}
+`)
+	puts := fake.find("PUT /api/spaces/" + spaceID)
+	if len(puts) != 1 {
+		t.Fatalf("update did not PUT to the space's UUID: %v", fake.calls)
+	}
+	if body := jsonBody(t, puts[0]); body["template_id"] != "tpl-1" || body["description"] != "new" {
+		t.Fatalf("update body = %v", body)
+	}
+
+	if _, err := run(`
+import knot.space as space
+space.update("web", template_name="other")
+`); err == nil || !strings.Contains(err.Error(), "template_name") {
+		t.Fatalf("space.update with template_name: %v, want an error naming it", err)
+	}
+	if len(fake.find("PUT /api/spaces/"+spaceID)) != 1 {
+		t.Fatal("space.update with template_name sent an update")
+	}
+}
+
 // TestKnotUserGroupUpdatePreserveQuotas pins that update() keeps the file
 // storage quota and bucket limit, and accepts them as arguments.
 func TestKnotUserGroupUpdatePreserveQuotas(t *testing.T) {

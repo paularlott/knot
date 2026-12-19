@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/container/nomad"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
@@ -34,6 +35,7 @@ func ValidateTemplateSpecWithNomadParser(platform, job, volumes string, parseNom
 		return nil
 	case model.PlatformDocker, model.PlatformPodman, model.PlatformApple, model.PlatformContainer:
 		issues := validateLocalContainerJob(job)
+		issues = append(issues, restrictedVolumeIssuesIn(platform, job)...)
 		issues = append(issues, validateLocalVolumeDefinitions(platform, "volumes", volumes, false)...)
 		return issues
 	case model.PlatformNomad:
@@ -239,7 +241,8 @@ func ValidateRestrictions(platform, job string) []Issue {
 	if platform == model.PlatformKvm {
 		return append(issues, kvmRestrictionConflicts(mapping)...)
 	}
-	return append(issues, containerRestrictionConflicts(mapping)...)
+	issues = append(issues, containerRestrictionConflicts(mapping)...)
+	return append(issues, restrictedVolumeIssues(platform, mapping)...)
 }
 
 // RestrictedFixedMessage refuses a save that would turn an existing template
@@ -320,6 +323,52 @@ func containerRestrictionConflicts(mapping *yaml.Node) []Issue {
 	for _, key := range []string{"network", "ports", "dns", "add_host"} {
 		if line, ok := conflicts[key]; ok {
 			issues = append(issues, Issue{Field: "job", Line: line, Message: fmt.Sprintf("%s cannot be used in a restricted space, which has no network", key)})
+		}
+	}
+	return issues
+}
+
+// restrictedVolumeIssuesIn is restrictedVolumeIssues for a spec not yet
+// read; a spec whose YAML can't be read has none (validateLocalContainerJob
+// reports it).
+func restrictedVolumeIssuesIn(platform, job string) []Issue {
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(job), &root); err != nil {
+		return nil
+	}
+	mapping := docMapping(&root)
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	return restrictedVolumeIssues(platform, mapping)
+}
+
+// restrictedVolumeIssues reports the volumes of a restricted container spec
+// that its space's start would refuse (container.RestrictedVolumeRefusal):
+// over the agent binary, its socket or its resolv.conf, by the rules of the
+// platform, both runtimes' for the generic container platform. Entries
+// written as template expressions are left to the start, which checks the
+// resolved spec.
+func restrictedVolumeIssues(platform string, mapping *yaml.Node) []Issue {
+	if restrictionsBlock(mapping) == nil {
+		return nil
+	}
+	var issues []Issue
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value != "volumes" {
+			continue
+		}
+		list := mapping.Content[i+1]
+		if list.Kind != yaml.SequenceNode {
+			continue
+		}
+		for _, item := range list.Content {
+			if item.Kind != yaml.ScalarNode || strings.Contains(item.Value, "${{") || strings.TrimSpace(item.Value) == "" {
+				continue
+			}
+			if reason := container.RestrictedVolumeRefusal(platform, strings.TrimSpace(item.Value)); reason != "" {
+				issues = append(issues, Issue{Field: "job", Line: item.Line, Message: reason})
+			}
 		}
 	}
 	return issues
@@ -645,6 +694,15 @@ func validateKvmDevice(v string) error {
 		return nil
 	}
 
+	// A PCI address as lspci writes it (01:00.0, 0000:01:00.0) is not a
+	// form --hostdev resolves: point to the node device name.
+	if strings.Contains(lower, ":") && strings.Contains(lower, ".") && strings.Trim(lower, "0123456789abcdef:.") == "" {
+		if name := pciNodeDeviceName(lower); name != "" {
+			return fmt.Errorf("device %q looks like a PCI address: write it as the node device name `virsh nodedev-list --cap pci` lists (%s)", v, name)
+		}
+		return fmt.Errorf("device %q looks like a PCI address: write it as the node device name `virsh nodedev-list --cap pci` lists (e.g. pci_0000_01_00_0 for 0000:01:00.0)", v)
+	}
+
 	// USB bus.device, decimal, 1-3 digits each (1.2 or 001.002).
 	if bus, dev, found := strings.Cut(lower, "."); found {
 		decOk := func(s string) bool {
@@ -687,6 +745,24 @@ func validateKvmDevice(v string) error {
 	}
 
 	return fmt.Errorf("device %q must be a PCI node device (pci_0000_01_00_0), a USB bus.device (2.3 or 002.003), a USB node device from `virsh nodedev-list --cap usb_device` (usb_1_1) or a vendor:product pair (0x8086:0x1234)", v)
+}
+
+// pciNodeDeviceName names the libvirt node device for a PCI address
+// written lspci-style ([domain:]bus:device.function, e.g. 01:00.0 is
+// pci_0000_01_00_0), or "" when addr is not one.
+func pciNodeDeviceName(addr string) string {
+	slot, fn, ok := strings.Cut(addr, ".")
+	if !ok || len(fn) != 1 || fn[0] < '0' || fn[0] > '7' {
+		return ""
+	}
+	parts := strings.Split(slot, ":")
+	if len(parts) == 2 {
+		parts = append([]string{"0000"}, parts...)
+	}
+	if len(parts) != 3 || len(parts[0]) != 4 || len(parts[1]) != 2 || len(parts[2]) != 2 {
+		return ""
+	}
+	return "pci_" + strings.Join(parts, "_") + "_" + fn
 }
 
 // validateKvmVolumes rejects any volume definition: KVM spaces carry no

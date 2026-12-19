@@ -219,6 +219,26 @@ func TestValidateKvmDeviceCase(t *testing.T) {
 	}
 }
 
+// A PCI address written lspci-style is refused with a message naming the
+// node device form, not the USB bus.device one.
+func TestValidateKvmDevicePCIAddress(t *testing.T) {
+	for in, want := range map[string]string{
+		"01:00.0":      "(pci_0000_01_00_0)",
+		"0000:01:00.0": "(pci_0000_01_00_0)",
+		"0000:0A:1f.3": "(pci_0000_0a_1f_3)",
+		"1:0.0":        "e.g. pci_0000_01_00_0",
+	} {
+		err := validateKvmDevice(in)
+		if err == nil || !strings.Contains(err.Error(), "looks like a PCI address") || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "USB") {
+			t.Errorf("%q: %v, want the PCI message with %q", in, err, want)
+		}
+	}
+	// The USB forms keep their message.
+	if err := validateKvmDevice("1.1.1"); err == nil || !strings.Contains(err.Error(), "bus.device") {
+		t.Errorf("1.1.1: %v", err)
+	}
+}
+
 // ValidateKvmDevices, for saves, checks only KVM devices entries, leaving template
 // expressions, unreadable YAML and other platforms alone.
 func TestValidateKvmDevicesOnSave(t *testing.T) {

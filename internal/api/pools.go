@@ -90,6 +90,13 @@ func HandleUpdatePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A pool's template is fixed when it is created; a blank or the same
+	// one is accepted as unchanged.
+	if request.TemplateId != nil && *request.TemplateId != "" && *request.TemplateId != pool.TemplateId {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: service.PoolTemplateFixedMessage})
+		return
+	}
+
 	if request.StartupScriptId != nil && *request.StartupScriptId != pool.StartupScriptId {
 		if pool.Active {
 			rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: "Stop the pool before changing the startup script"})

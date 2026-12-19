@@ -397,6 +397,13 @@ func HandleRestoreKind(w http.ResponseWriter, r *http.Request) {
 
 // restoreSaver returns a function that saves one record of a kind, and one
 // that finishes any batch it holds.
+// restoreLookupTemplate and restoreLookupSpace read the live record a
+// restored one would replace; variables so tests can make the lookup fail.
+var (
+	restoreLookupTemplate = func(id string) (*model.Template, error) { return database.GetInstance().GetTemplate(id) }
+	restoreLookupSpace    = func(id string) (*model.Space, error) { return database.GetInstance().GetSpace(id) }
+)
+
 func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error, int)) (func(json.RawMessage, int), func()) {
 	db := database.GetInstance()
 
@@ -446,9 +453,14 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 			}
 			// A template is restricted or ordinary from its creation: a
 			// record that would change a live template of its id is
-			// skipped. Over a deleted one, which has no spaces left, it is
-			// created afresh.
-			if existing, err := db.GetTemplate(template.Id); err == nil && existing != nil && !existing.IsDeleted && specvalidate.RestrictedChanged(existing.Job, template.Job) {
+			// skipped. Over a deleted or absent one, which has no spaces
+			// left, it is created afresh. A lookup that fails skips the
+			// record, as the check can't be made.
+			existing, err := restoreLookupTemplate(template.Id)
+			if err != nil && !database.IsNotFound(err) {
+				return fmt.Errorf("template %q: looking up the existing template: %v", template.Name, err)
+			}
+			if err == nil && existing != nil && !existing.IsDeleted && specvalidate.RestrictedChanged(existing.Job, template.Job) {
 				return fmt.Errorf("template %q: %s", template.Name, specvalidate.RestrictedFixedMessage)
 			}
 			return db.SaveTemplate(template, nil)
@@ -496,6 +508,18 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 				if tooLarge := service.CustomFieldValueTooLarge(field.Name, field.Value); tooLarge != "" {
 					return fmt.Errorf("space %q: %s", space.Name, tooLarge)
 				}
+			}
+			// A space's template is fixed when it is created: a record
+			// that would give a live space of its id another template is
+			// skipped. A deleted or absent space is created as restored.
+			// A lookup that fails skips the record, as the check can't be
+			// made.
+			existing, err := restoreLookupSpace(space.Id)
+			if err != nil && !database.IsNotFound(err) {
+				return fmt.Errorf("space %q: looking up the existing space: %v", space.Name, err)
+			}
+			if err == nil && existing != nil && !existing.IsDeleted && existing.TemplateId != space.TemplateId {
+				return fmt.Errorf("space %q: %s", space.Name, service.SpaceTemplateFixedMessage)
 			}
 			// A space that never started is given a start time.
 			if space.StartedAt.IsZero() {
