@@ -66,10 +66,16 @@ restrictions:
   and start, on the server) is unaffected: what a template puts into the
   space is its author's choice. The restriction is on what the running space
   can read.
-- Converting a template from ordinary to restricted does not clean up what
-  ordinary spaces already hold (an installed SSH key, persistent forwards);
-  restart and clean up such spaces, which templates being a system manager's
-  concern makes rare.
+- Whether a template is restricted is fixed when it is created. Every save
+  of an existing template (update, import over it, restore) refuses to add
+  or remove the block (`specvalidate.RestrictedChanged`, read with
+  `egress.SpecRestricted` as validation reads it), while the block's
+  contents may change. To change, create a new template and new spaces, so
+  no space is ever converted: nothing an ordinary space holds (an installed
+  SSH key, persistent forwards, a VM's network setup) reaches a restricted
+  one, and no restricted guest's setup is left in an ordinary one. A deleted
+  template has no spaces left, so an import or restore over one creates it
+  afresh, either way.
 
 ## How restricted status is decided and carried
 
@@ -103,11 +109,8 @@ and restricted, whatever the template says now:
   `X-Cluster-Space-Id` (and `X-Cluster-Space-Restricted: 1`) behind the
   cluster key, so the receiving member applies the same rule.
 
-So a template edit that removes the block while a space runs does not open
-anything: its agent and its processes still arrive through the relay and the
-channel, and get everything off until the space is restarted (when it starts
-with a network). A template edit that adds the block applies to the space's
-credential at once; the space keeps its network until restarted.
+A template edit can't add or remove the block (see above), so a running
+space's status never changes under it; only its options do.
 
 ## Inside the space: the knot API
 
@@ -331,7 +334,15 @@ Kept because the feature cannot work otherwise:
 - docker/podman/Apple: `network`, `ports`, `dns` and `add_host` are refused
   (the container has no network; docker rejects the last two with network
   `none`).
-- Apple: no volume at `/tmp`, where the agent's socket is published.
+- docker/podman/Apple: no volume at or above the agent binary
+  (`/usr/local/bin/knot`: so not `/usr/local/bin`, `/usr/local`, `/usr` or
+  `/`), as the agent is copied or mounted there (`container.MountCovers`).
+- docker/podman: no volume exactly at `/run/knot` (the socket directory) or
+  `/etc/resolv.conf`, which are mounted in (`checkRestrictedVolumes`); a
+  volume above them is fine, the deeper mount wins.
+- Apple: no volume at or above `/etc/resolv.conf`, nor at or above
+  `/tmp/.knot-agent.sock`, where the agent's socket is published (so not
+  `/tmp`, nor `/etc`, nor `/`).
 - KVM: no `network` block (the VM has no NIC; the template stores network
   mode `none`).
 - A kept KVM domain with a NIC is redefined before a restricted start.
@@ -378,6 +389,14 @@ when it returns, the agent reconnects to all of them.
 
 ## Known limits
 
+- A custom field's value is limited to 1 MiB on every path (API, agent,
+  pools, stacks, restore, template defaults).
+- An event from a space is limited to about 8 MiB after encoding; the
+  agent's local `/event` answers 413 when over.
+- Server log lines for refusals and allowed egress are rate limited
+  (`loglimit`): the first, then at most one per 10 s per space (per space and
+  host for allowed egress) with a count of those left out. The audit log
+  records every refusal and summarises egress.
 - Only proxy-aware software gets out; Git over SSH needs a SOCKS
   `ProxyCommand`.
 - Docker Desktop, a runtime over TCP, and docker/podman on macOS cannot run

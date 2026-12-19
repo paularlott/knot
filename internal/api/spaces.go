@@ -408,6 +408,12 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 			Value: field.Value,
 		})
 	}
+	// CreateSpace and UpdateSpace refuse this too; checked here before
+	// anything else is looked up.
+	if err := service.CustomFieldsTooLarge(customFields); err != nil {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
 
 	// Get template for node selection
 	db := database.GetInstance()
@@ -943,6 +949,12 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 			Name:  field.Name,
 			Value: field.Value,
 		})
+	}
+	// CreateSpace and UpdateSpace refuse this too; checked here before
+	// anything else is looked up.
+	if err := service.CustomFieldsTooLarge(customFields); err != nil {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
 	}
 
 	// Spaces that belong to a stack have structural names (prefix-key) used for
@@ -1844,6 +1856,32 @@ func startStackTier(tier []*model.Space, user *model.User) error {
 	return nil
 }
 
+// checkStackStartRestrictions refuses, naming the space, when any of the
+// spaces would have its start refused (service.CheckStartRestrictions), so
+// a stack start or restart refuses before starting or stopping any of them
+// rather than leaving part of the stack stopped. With onlyStopped, spaces
+// already running are skipped: a start leaves them be.
+func checkStackStartRestrictions(spaces []*model.Space, onlyStopped bool) error {
+	db := database.GetInstance()
+	for _, space := range spaces {
+		if onlyStopped && space.IsDeployed {
+			continue
+		}
+		template, err := db.GetTemplate(space.TemplateId)
+		if err != nil || template == nil {
+			continue // left to the start, which reports it
+		}
+		owner, err := db.GetUser(space.UserId)
+		if err != nil {
+			owner = nil
+		}
+		if err := service.CheckStartRestrictions(space, template, owner); err != nil {
+			return &service.StartRefusedError{Reason: fmt.Sprintf("space %q cannot be started: %v", space.Name, err)}
+		}
+	}
+	return nil
+}
+
 func startStack(stackName string, user *model.User) error {
 	spaces, err := stackSpaces(stackName, user.Id)
 	if err != nil {
@@ -1851,6 +1889,9 @@ func startStack(stackName string, user *model.User) error {
 	}
 	if len(spaces) == 0 {
 		return fmt.Errorf("no spaces found in stack %q", stackName)
+	}
+	if err := checkStackStartRestrictions(spaces, true); err != nil {
+		return err
 	}
 	db := database.GetInstance()
 	inStack := make(map[string]bool, len(spaces))
@@ -2009,7 +2050,7 @@ func HandleStackStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := startStack(stackName, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 	audit.LogWithRequest(r,
@@ -2050,6 +2091,17 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	// Every space restarts, so a start refused for any of them refuses
+	// the restart before any is stopped.
+	spaces, err := stackSpaces(stackName, user.Id)
+	if err != nil {
+		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if err := checkStackStartRestrictions(spaces, false); err != nil {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
 	if err := stopStack(stackName, user); err != nil {
 		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
 		return
@@ -2059,7 +2111,7 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := startStack(stackName, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 	audit.LogWithRequest(r,
@@ -2072,6 +2124,15 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// stackStartStatus is the status for a failed stack start: 400 for a start
+// refused for what a space's template says, 500 otherwise.
+func stackStartStatus(err error) int {
+	if service.IsStartRefused(err) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 // deleteStack validates that every space in the named stack is stoppable on this

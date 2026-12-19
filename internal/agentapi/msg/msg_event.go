@@ -4,7 +4,27 @@ import (
 	"net"
 
 	"github.com/paularlott/knot/internal/log"
+	"github.com/shamaton/msgpack/v3"
 )
+
+// MaxEventMessageSize caps an encoded Event a server reads from an agent.
+// The agent's local event endpoint takes a request body of at most 8 MiB and
+// sends the payload from it, so an honest event fits; the rest is the
+// event's type, id and the encoding.
+const MaxEventMessageSize = 8<<20 + MaxSmallMessageSize
+
+// EventSize is the encoded size of event as WriteMessage sends it. The
+// agent re-encodes the payload it was given, which can come out larger
+// than the request body (a number such as 1e20 is written out in full,
+// invalid UTF-8 becomes U+FFFD), so it checks this against
+// MaxEventMessageSize before sending.
+func EventSize(event *Event) (int, error) {
+	encoded, err := msgpack.Marshal(event)
+	if err != nil {
+		return 0, err
+	}
+	return len(encoded), nil
+}
 
 type Event struct {
 	EventId   string

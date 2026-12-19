@@ -111,3 +111,31 @@ func TestRestartSpaceRefusedBeforeStopping(t *testing.T) {
 		t.Fatalf("a refused restart touched the space: pending=%v deployed=%v", stored.IsPending, stored.IsDeployed)
 	}
 }
+
+// A start refused after the space was marked pending, as in a restart's
+// delete callback, clears the pending flag and stores that.
+func TestStartSpaceRefusalClearsPending(t *testing.T) {
+	prev := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}})
+	t.Cleanup(func() { config.SetServerConfig(prev) })
+
+	db := database.GetInstance()
+	user := &model.User{Id: uuid.NewString()}
+	template := &model.Template{Id: uuid.NewString(), Name: "n", Platform: model.PlatformNomad, Job: "job \"x\" {}\nrestrictions: {}\n"}
+	space := &model.Space{Id: uuid.NewString(), Name: "s", UserId: user.Id, TemplateId: template.Id, IsPending: true}
+	if err := db.SaveSpace(space, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	err := NewContainerHelper().StartSpace(space, template, user)
+	if !service.IsStartRefused(err) {
+		t.Fatalf("got %v, want a refusal", err)
+	}
+	stored, err := db.GetSpace(space.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if space.IsPending || stored.IsPending {
+		t.Fatalf("a refused start left the space pending: space=%v stored=%v", space.IsPending, stored.IsPending)
+	}
+}

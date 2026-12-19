@@ -198,7 +198,7 @@ func updateTemplate(w http.ResponseWriter, r *http.Request, restoreDeleted bool)
 		// The QEMU VNC bridge only applies to KVM templates.
 		request.WithVNC = false
 	}
-	if writeRestrictionsIssues(w, r, request.Platform, request.Job) {
+	if writeSaveSpecIssues(w, r, request.Platform, request.Job) {
 		return
 	}
 
@@ -219,6 +219,13 @@ func updateTemplate(w http.ResponseWriter, r *http.Request, restoreDeleted bool)
 		return
 	}
 	templateId = template.Id // Use the resolved ID for subsequent operations
+	// A template is restricted or ordinary from its creation. A deleted
+	// template has no spaces left, so one restored by an import over it is
+	// created afresh and may change.
+	if !template.IsDeleted && specvalidate.RestrictedChanged(template.Job, request.Job) {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: specvalidate.RestrictedFixedMessage})
+		return
+	}
 	template.IsDeleted = false
 
 	user := r.Context().Value("user").(*model.User)
@@ -344,7 +351,7 @@ func HandleCreateTemplate(w http.ResponseWriter, r *http.Request) {
 		// The QEMU VNC bridge only applies to KVM templates.
 		request.WithVNC = false
 	}
-	if writeRestrictionsIssues(w, r, request.Platform, request.Job) {
+	if writeSaveSpecIssues(w, r, request.Platform, request.Job) {
 		return
 	}
 
@@ -453,16 +460,17 @@ type SpecErrorResponse struct {
 	Errors []apiclient.ValidationError `json:"errors,omitempty" msgpack:"errors,omitempty"`
 }
 
-// writeRestrictionsIssues refuses, with a 400, a template save whose spec has
-// a restrictions block the platform can't honour or that is malformed,
-// reporting whether it did. Only restriction issues refuse the save: other
-// spec issues are the validate endpoint's to report.
-func writeRestrictionsIssues(w http.ResponseWriter, r *http.Request, platform, job string) bool {
-	issues := specvalidate.ValidateRestrictions(platform, job)
+// writeSaveSpecIssues refuses, with a 400, a template save whose spec has
+// a restrictions block the platform can't honour or that is malformed, or
+// KVM devices entries virt-install can't resolve, reporting whether it did.
+// Only these issues refuse a save: other spec issues are the validate
+// endpoint's to report.
+func writeSaveSpecIssues(w http.ResponseWriter, r *http.Request, platform, job string) bool {
+	text, issues := saveSpecIssues(platform, job)
 	if len(issues) == 0 {
 		return false
 	}
-	response := SpecErrorResponse{Error: restrictionsIssuesText(issues), Errors: make([]apiclient.ValidationError, 0, len(issues))}
+	response := SpecErrorResponse{Error: text, Errors: make([]apiclient.ValidationError, 0, len(issues))}
 	for _, issue := range issues {
 		response.Errors = append(response.Errors, apiclient.ValidationError{
 			Field:   issue.Field,
@@ -474,8 +482,20 @@ func writeRestrictionsIssues(w http.ResponseWriter, r *http.Request, platform, j
 	return true
 }
 
-// restrictionsIssuesText summarises restrictions issues in one line.
-func restrictionsIssuesText(issues []specvalidate.Issue) string {
+// saveSpecIssues returns the spec issues that refuse a template save, and
+// a one-line summary of them: restriction issues, else KVM device issues.
+func saveSpecIssues(platform, job string) (string, []specvalidate.Issue) {
+	if issues := specvalidate.ValidateRestrictions(platform, job); len(issues) > 0 {
+		return issuesText("invalid restrictions: ", issues), issues
+	}
+	if issues := specvalidate.ValidateKvmDevices(platform, job); len(issues) > 0 {
+		return issuesText("invalid devices: ", issues), issues
+	}
+	return "", nil
+}
+
+// issuesText summarises spec issues in one line after prefix.
+func issuesText(prefix string, issues []specvalidate.Issue) string {
 	messages := make([]string, 0, len(issues))
 	for _, issue := range issues {
 		if issue.Line > 0 {
@@ -484,7 +504,7 @@ func restrictionsIssuesText(issues []specvalidate.Issue) string {
 			messages = append(messages, issue.Message)
 		}
 	}
-	return "invalid restrictions: " + strings.Join(messages, "; ")
+	return prefix + strings.Join(messages, "; ")
 }
 
 func HandleValidateTemplate(w http.ResponseWriter, r *http.Request) {
@@ -730,6 +750,10 @@ func deriveKvmTemplateNetwork(template *model.Template) string {
 func normalizeCustomFields(fields []apiclient.CustomFieldDef) ([]model.TemplateCustomField, string) {
 	out := make([]model.TemplateCustomField, 0, len(fields))
 	for i, field := range fields {
+		// A default becomes a space's value, so it has the values' cap.
+		if tooLarge := service.CustomFieldValueTooLarge(field.Name, field.Default); tooLarge != "" {
+			return nil, fmt.Sprintf("custom_fields[%d].default: %s", i, tooLarge)
+		}
 		fieldType := field.Type
 		if fieldType == "" {
 			fieldType = "text"

@@ -242,6 +242,57 @@ func ValidateRestrictions(platform, job string) []Issue {
 	return append(issues, containerRestrictionConflicts(mapping)...)
 }
 
+// RestrictedFixedMessage refuses a save that would turn an existing template
+// restricted or ordinary.
+const RestrictedFixedMessage = "a template's restricted setting is fixed when it is created: to change it, create a new template"
+
+// RestrictedChanged reports whether saving job over a template whose spec
+// is existingJob would add or remove the restrictions block: a template is
+// restricted or ordinary from its creation, and only the block's contents
+// may change. Both specs are read as ValidateRestrictions reads them
+// (egress.SpecRestricted, a top-level restrictions key at the start of a
+// line), so a spec whose YAML can't be read is restricted when it has that
+// line.
+func RestrictedChanged(existingJob, job string) bool {
+	return egress.SpecRestricted(existingJob) != egress.SpecRestricted(job)
+}
+
+// ValidateKvmDevices checks only the devices entries of a KVM spec, for
+// template saves: forms virt-install's --hostdev can never resolve are
+// refused, as the validate endpoint reports them. Other platforms, a spec
+// whose YAML can't be read before its template variables are resolved, and
+// entries written as template expressions (${{ ... }}) have no issues here;
+// ValidateTemplateSpec reports the rest.
+func ValidateKvmDevices(platform, job string) []Issue {
+	if platform != model.PlatformKvm {
+		return nil
+	}
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(job), &root); err != nil {
+		return nil
+	}
+	mapping := docMapping(&root)
+	if mapping == nil || mapping.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(mapping.Content); i += 2 {
+		if mapping.Content[i].Value != "devices" {
+			continue
+		}
+		node := mapping.Content[i+1]
+		if node.Kind == yaml.ScalarNode && strings.Contains(node.Value, "${{") {
+			return nil
+		}
+		return validateStringList(node, "devices", func(v string) error {
+			if strings.Contains(v, "${{") {
+				return nil
+			}
+			return validateKvmDevice(v)
+		})
+	}
+	return nil
+}
+
 // restrictionsBlock returns the value of a spec's top-level restrictions
 // key, nil when it has none.
 func restrictionsBlock(mapping *yaml.Node) *yaml.Node {
@@ -536,6 +587,11 @@ func validateKvmDevice(v string) error {
 	}
 
 	lower := strings.ToLower(v)
+	// Node device names are matched exactly, and libvirt names them in
+	// lower case (pci_0000_00_1f_2, usb_1_1): USB_1_1 names no device.
+	if (strings.HasPrefix(lower, "pci_") || strings.HasPrefix(lower, "usb_")) && v != lower {
+		return fmt.Errorf("device %q must be written in lower case, as `virsh nodedev-list` lists it (e.g. %s)", v, lower)
+	}
 	switch {
 	case strings.HasPrefix(lower, "pci_"):
 		parts := strings.Split(strings.TrimPrefix(lower, "pci_"), "_")

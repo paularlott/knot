@@ -134,10 +134,20 @@ func TestTemplateSaveValidatesRestrictions(t *testing.T) {
 		t.Fatalf("create valid: %d %s", code, res)
 	}
 	restricted("create", name)
-	if code, res := update(existing.Id, existing.Name, model.PlatformDocker, validJob); code != http.StatusOK {
+	// A template is restricted from its creation: the valid block saves
+	// over a restricted one.
+	existingRestricted := &model.Template{Id: uuid.NewString(), Name: newName(), Platform: model.PlatformDocker, Job: "image: x\nrestrictions: {}\n", Active: true, MaxUptimeUnit: "disabled", IdleTimeoutUnit: "disabled"}
+	if err := db.SaveTemplate(existingRestricted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if code, res := update(existingRestricted.Id, existingRestricted.Name, model.PlatformDocker, validJob); code != http.StatusOK {
 		t.Fatalf("update valid: %d %s", code, res)
 	}
-	restricted("update", existing.Name)
+	restricted("update", existingRestricted.Name)
+	if code, res := importYAML(existingRestricted.Name, model.PlatformDocker, validJob); code != http.StatusOK {
+		t.Fatalf("import valid over existing: %d %s", code, res)
+	}
+	restricted("import over existing", existingRestricted.Name)
 	name = newName()
 	if code, res := importYAML(name, model.PlatformDocker, validJob); code != http.StatusCreated {
 		t.Fatalf("import valid: %d %s", code, res)

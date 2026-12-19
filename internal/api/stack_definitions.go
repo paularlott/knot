@@ -140,6 +140,10 @@ func HandleCreateStackDefinition(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Name is required"})
 		return
 	}
+	if refusal := stackCustomFieldTooLarge(&request); refusal != "" {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: refusal})
+		return
+	}
 
 	user := r.Context().Value("user").(*model.User)
 	cfg := config.GetServerConfig()
@@ -275,6 +279,10 @@ func HandleUpdateStackDefinition(w http.ResponseWriter, r *http.Request) {
 	err = rest.DecodeRequestBody(w, r, &request)
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if refusal := stackCustomFieldTooLarge(&request); refusal != "" {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: refusal})
 		return
 	}
 
@@ -423,6 +431,17 @@ func HandleValidateStackDefinition(w http.ResponseWriter, r *http.Request) {
 	}
 
 	errors := validate.ValidateStackDefinition(&request)
+	for i, space := range request.Spaces {
+		for _, cf := range space.CustomFields {
+			if refusal := service.CustomFieldValueTooLarge(cf.Name, cf.Value); refusal != "" {
+				errors = append(errors, apiclient.ValidationError{
+					Field:   fmt.Sprintf("spaces[%d].custom_fields", i),
+					Message: refusal,
+					Space:   space.Name,
+				})
+			}
+		}
+	}
 
 	rest.WriteResponse(http.StatusOK, w, r, apiclient.StackDefinitionValidationResponse{
 		Valid:  len(errors) == 0,
@@ -468,4 +487,18 @@ func stackDefToInfo(def *model.StackDefinition) apiclient.StackDefinitionInfo {
 		Spaces:      spaces,
 		IsManaged:   def.IsManaged,
 	}
+}
+
+// stackCustomFieldTooLarge returns the refusal for the first custom field
+// value in the definition over service.MaxCustomFieldValueSize, or "": the
+// values are given to the spaces made from it.
+func stackCustomFieldTooLarge(request *apiclient.StackDefinitionRequest) string {
+	for _, space := range request.Spaces {
+		for _, cf := range space.CustomFields {
+			if refusal := service.CustomFieldValueTooLarge(cf.Name, cf.Value); refusal != "" {
+				return refusal
+			}
+		}
+	}
+	return ""
 }

@@ -116,6 +116,9 @@ func (s *SpaceService) CreateSpace(space *model.Space, user *model.User) error {
 	if err := s.validateSpaceInput(space.Name, space.Description, space.Shell, space.AltNames); err != nil {
 		return err
 	}
+	if err := CustomFieldsTooLarge(space.CustomFields); err != nil {
+		return err
+	}
 
 	db := database.GetInstance()
 	cfg := config.GetServerConfig()
@@ -217,6 +220,9 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 	if err := s.validateSpaceInput(space.Name, space.Description, space.Shell, space.AltNames); err != nil {
 		return err
 	}
+	if err := CustomFieldsTooLarge(space.CustomFields); err != nil {
+		return err
+	}
 
 	// Validate template if changed
 	if space.TemplateId != existing.TemplateId {
@@ -299,12 +305,13 @@ func (s *SpaceService) GetSpaceCustomField(spaceId string, fieldName string, use
 	return "", nil
 }
 
-// MaxCustomFieldValueSize caps a custom field value set through the
-// custom-field API or by a space's agent (knot agent set-field). A value is
-// stored with the space and gossiped to every server, and a restricted
-// space may update the fields its template lists, so it is bounded. Fields
-// hold names, tokens and, in textarea fields, short YAML, JSON or scripts;
-// 1 MiB leaves ample room for those.
+// MaxCustomFieldValueSize caps a custom field value wherever a space's
+// values are set: creating or updating a space (CreateSpace, UpdateSpace),
+// the custom-field API, a space's agent (knot agent set-field), pools and
+// stack definitions. A value is stored with the space and gossiped to every
+// server, and a restricted space may update the fields its template lists,
+// so it is bounded. Fields hold names, tokens and, in textarea fields, short
+// YAML, JSON or scripts; 1 MiB leaves ample room for those.
 const MaxCustomFieldValueSize = 1 << 20
 
 // CustomFieldValueTooLarge returns the refusal for a value over
@@ -314,6 +321,17 @@ func CustomFieldValueTooLarge(fieldName, fieldValue string) string {
 		return ""
 	}
 	return fmt.Sprintf("custom field %q value is %d bytes, the limit is %d", fieldName, len(fieldValue), MaxCustomFieldValueSize)
+}
+
+// CustomFieldsTooLarge returns the refusal for the first value over
+// MaxCustomFieldValueSize, or nil when they all fit.
+func CustomFieldsTooLarge(fields []model.SpaceCustomField) error {
+	for _, field := range fields {
+		if refusal := CustomFieldValueTooLarge(field.Name, field.Value); refusal != "" {
+			return errors.New(refusal)
+		}
+	}
+	return nil
 }
 
 // SetSpaceCustomField sets or updates a single custom field on a space

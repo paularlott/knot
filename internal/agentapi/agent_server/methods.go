@@ -94,7 +94,7 @@ func (s *Session) SendCallMethod(call *msg.CallMethodRequest, timeoutSeconds int
 		timeoutSeconds = 30
 	}
 	var response msg.CallMethodResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, time.Duration(timeoutSeconds)*time.Second); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, time.Duration(timeoutSeconds)*time.Second, s.replyLimit()); err != nil {
 		return nil, err
 	}
 	return &response, nil
@@ -157,7 +157,7 @@ func (s *Session) SendCallMethodBatch(req *msg.CallMethodBatchRequest, timeoutSe
 	totalTimeout := timeoutSeconds * requestItems
 
 	var response msg.CallMethodBatchResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, time.Duration(totalTimeout)*time.Second); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, time.Duration(totalTimeout)*time.Second, s.replyLimit()); err != nil {
 		return nil, err
 	}
 	return &response, nil

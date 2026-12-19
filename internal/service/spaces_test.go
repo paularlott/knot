@@ -121,3 +121,46 @@ func TestSetSpaceCustomFieldValueCapped(t *testing.T) {
 		t.Fatal("a value at the limit was refused")
 	}
 }
+
+// CreateSpace and UpdateSpace, which the space API, pools and stacks use,
+// refuse a custom field value over MaxCustomFieldValueSize and store
+// nothing.
+func TestCreateUpdateSpaceCustomFieldCapped(t *testing.T) {
+	config.SetServerConfig(&config.ServerConfig{
+		BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()},
+	})
+	model.SetRoleCache(nil)
+	db := database.GetInstance()
+	user := newTestUser(t)
+	big := []model.SpaceCustomField{{Name: "f", Value: strings.Repeat("v", MaxCustomFieldValueSize+1)}}
+
+	altNames := []model.AltNameEntry{}
+	created := model.NewSpace("capped-create", "test", user.Id, "no-such-template", "bash", &altNames, "", "", big)
+	if err := GetSpaceService().CreateSpace(created, user); err == nil || !strings.Contains(err.Error(), "the limit is") {
+		t.Fatalf("CreateSpace = %v, want the size refusal", err)
+	}
+
+	space := newTestSpace(t, "capped-update")
+	if err := db.SaveSpace(space, nil); err != nil {
+		t.Fatalf("SaveSpace: %v", err)
+	}
+	t.Cleanup(func() { db.DeleteSpace(space) })
+	loaded, err := GetSpaceService().GetSpace(space.Id, user)
+	if err != nil {
+		t.Fatalf("GetSpace: %v", err)
+	}
+	loaded.CustomFields = big
+	if err := GetSpaceService().UpdateSpace(loaded, user); err == nil || !strings.Contains(err.Error(), "the limit is") {
+		t.Fatalf("UpdateSpace = %v, want the size refusal", err)
+	}
+	after, err := db.GetSpace(space.Id)
+	if err != nil {
+		t.Fatalf("db.GetSpace: %v", err)
+	}
+	if len(after.CustomFields) != 0 {
+		t.Fatalf("the oversized value was stored")
+	}
+	if err := CustomFieldsTooLarge([]model.SpaceCustomField{{Name: "f", Value: strings.Repeat("v", MaxCustomFieldValueSize)}}); err != nil {
+		t.Fatalf("a value at the limit was refused: %v", err)
+	}
+}

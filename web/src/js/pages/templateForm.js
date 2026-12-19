@@ -28,6 +28,13 @@ import { scriptLibraries } from "./scriptCompletions.js";
 // Platforms the spec wizard can build a spec for (internal/specwizard Parse).
 const WIZARD_PLATFORMS = ["docker", "podman", "apple", "container", "nomad", "kvm"];
 
+// Platforms a template can be restricted on (egress.PlatformSupportsNetRestriction).
+const RESTRICTABLE_PLATFORMS = ["docker", "podman", "apple", "container", "kvm"];
+
+// Whether a spec makes its template restricted, as the server decides it
+// (egress.SpecRestricted): a top-level restrictions key starting a line.
+const specHasRestrictions = (job) => /^["']?restrictions["']?[ \t]*:/m.test(job || "");
+
 window.templateForm = function (isEdit, templateId, isDuplicate = false) {
   return {
     cfDrag: { armed: null, from: null, over: null },
@@ -161,6 +168,9 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
     },
     loading: true,
     isEdit: isEdit,
+    // Whether the template being edited is restricted: fixed when it was
+    // created, so the wizard can't change it. null while creating one.
+    fixedRestricted: null,
     _formDirty: false,
     nameValid: true,
     jobValid: true,
@@ -351,6 +361,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
           this.formData.name = `Copy of ${this.formData.name}`;
           this.isEdit = isEdit = false;
         }
+        this.fixedRestricted = this.isEdit ? specHasRestrictions(this.formData.job) : null;
       }
 
       let darkMode = this.darkMode;
@@ -829,6 +840,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
             if (continueEditing) {
               this.templateId = data.template_id;
               this.isEdit = true;
+              this.fixedRestricted = this.formData.platform !== "manual" && specHasRestrictions(this.formData.job);
             } else {
               self.$dispatch("close-template-form");
             }
@@ -1272,6 +1284,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
         this.specWizard.notWizardableReason = data.reason || "";
         if (data.wizardable && data.spec) {
           this.specWizard.spec = this.normaliseSpec(data.spec);
+          this.wizardKeepFixedRestricted();
           // Default hostname/name for new templates (empty job) — matches the
           // convention used by all stock knot-base-images specs.
           if (!this.specWizard.spec.hostname && !job.trim()) {
@@ -1660,7 +1673,19 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       return !!this.specWizard.spec.restrictions;
     },
     wizardToggleRestricted(on) {
+      if (this.fixedRestricted !== null) return;
       this.specWizard.spec.restrictions = on ? this.wizardRestrictions({}) : null;
+    },
+    // While editing, holds the wizard to the template's fixed choice: a
+    // block missing from the spec is put back, and one added is dropped, so
+    // applying the wizard never turns the template restricted or ordinary.
+    wizardKeepFixedRestricted() {
+      if (this.fixedRestricted === null || !RESTRICTABLE_PLATFORMS.includes(this.formData.platform)) return;
+      if (!this.fixedRestricted) {
+        this.specWizard.spec.restrictions = null;
+      } else if (!this.specWizard.spec.restrictions) {
+        this.specWizard.spec.restrictions = this.wizardRestrictions({});
+      }
     },
     // What the spec grants on the host, for the note shown on a restricted
     // template: restricting the network does not take that access away.
@@ -1694,6 +1719,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
     },
     wizardAddAllow() {
       if (!this.wizardIsRestricted()) this.wizardToggleRestricted(true);
+      if (!this.wizardIsRestricted()) return;
       this.specWizard.spec.restrictions.network.allow.unshift("");
     },
     wizardRemoveAllow(i) {
@@ -2125,6 +2151,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       }
       this.specWizard.saving = true;
       this.specWizard.error = "";
+      this.wizardKeepFixedRestricted();
       try {
         const platform = this.formData.platform;
         const originalJob = this.jobEditor ? this.jobEditor.getValue() : this.formData.job;

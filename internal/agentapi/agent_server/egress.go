@@ -514,7 +514,8 @@ func handleEgressConnect(stream net.Conn, session *Session) {
 	stream.SetReadDeadline(time.Now().Add(30 * time.Second))
 	var req msg.EgressConnect
 	if err := msg.ReadMessageLimit(stream, &req, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
-		logger.WithError(err).Warn("reading egress request")
+		oversizedLimit.Log(logger.WithError(err).Warn, "unreadable egress request", session.Id,
+			"reading egress request", "space_id", session.Id)
 		return
 	}
 	stream.SetReadDeadline(time.Time{})
@@ -525,7 +526,9 @@ func handleEgressConnect(stream net.Conn, session *Session) {
 	// deny answers the space with a general reason and keeps the detail
 	// for the log and audit.
 	deny := func(reason, detail string) {
-		logger.Warn("egress denied", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
+		// The audit records every refusal; the log is rate limited, as
+		// a space can ask as fast as it likes.
+		oversizedLimit.Log(logger.Warn, "egress denied", session.Id, "egress denied", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
 			"host", host, "port", req.Port, "reason", reason, "detail", detail)
 		decision.Reason = reason
 		if detail != "" {
@@ -605,7 +608,9 @@ func handleEgressConnect(stream net.Conn, session *Session) {
 		return
 	}
 
-	logger.Info("egress allowed", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
+	// The audit aggregates allowed connections; the log is rate limited per
+	// space and host, as a space can open them as fast as it likes.
+	oversizedLimit.Log(logger.Info, "egress allowed", session.Id+"/"+host, "egress allowed", "space_id", session.Id, "space", session.SpaceName, "user", session.Username,
 		"host", host, "port", req.Port, "addr", upstream.RemoteAddr().String(), "rule", target.rule)
 	decision.Allowed = true
 	decision.Reason = target.rule

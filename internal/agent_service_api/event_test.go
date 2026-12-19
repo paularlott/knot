@@ -34,3 +34,35 @@ func TestEventOutcome(t *testing.T) {
 		})
 	}
 }
+
+// A payload of &, < and > is sent as it came, not six bytes per character,
+// so 2 MiB of them is not refused as too large (with no agent client the
+// event gets as far as delivery: 503).
+func TestEventPayloadNotHTMLEscaped(t *testing.T) {
+	encoded, err := encodeEventPayload(map[string]interface{}{"s": "a&b<c>"})
+	if err != nil || string(encoded) != `{"s":"a&b<c>"}` {
+		t.Fatalf("encodeEventPayload = %q, %v", encoded, err)
+	}
+
+	body := `{"type":"t","payload":{"s":"` + strings.Repeat("&", 2<<20) + `"}}`
+	rec := httptest.NewRecorder()
+	handleEvent(rec, httptest.NewRequest(http.MethodPost, "/event", strings.NewReader(body)))
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("2 MiB of & answered %d %q, want 503 (not too large)", rec.Code, rec.Body.String())
+	}
+}
+
+// A payload that re-encodes larger than the server's limit (1e20 is
+// written out as 21 digits) is answered 413 by the agent.
+func TestEventReEncodedOverServerLimit(t *testing.T) {
+	n := (2 << 20) / 5
+	body := `{"type":"t","payload":{"n":[` + strings.Repeat("1e20,", n) + `1]}}`
+	if len(body) >= 8<<20 {
+		t.Fatalf("test body is %d bytes, want under the 8 MiB request limit", len(body))
+	}
+	rec := httptest.NewRecorder()
+	handleEvent(rec, httptest.NewRequest(http.MethodPost, "/event", strings.NewReader(body)))
+	if rec.Code != http.StatusRequestEntityTooLarge || !strings.Contains(rec.Body.String(), "too large") {
+		t.Fatalf("answered %d %q, want 413", rec.Code, rec.Body.String())
+	}
+}

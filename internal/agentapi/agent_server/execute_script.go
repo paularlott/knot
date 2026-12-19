@@ -39,12 +39,13 @@ func (s *Session) SendExecuteScript(execMsg *msg.ExecuteScriptMessage) (chan *ms
 		}
 
 		var response msg.ExecuteScriptResponse
-		err = msg.ReadMessageWithTimeout(conn, &response, 6*time.Minute)
+		limit := s.replyLimit()
+		err = msg.ReadMessageLimit(conn, &response, 6*time.Minute, limit)
 		if err != nil {
 			s.logger.WithError(err).Error("reading execute script response:")
 			responseChannel <- &msg.ExecuteScriptResponse{
 				Success: false,
-				Error:   "Failed to read response from agent",
+				Error:   replyReadError(err, limit),
 			}
 			return
 		}

@@ -45,6 +45,11 @@ func TestApplyRestrictionConflicts(t *testing.T) {
 		"ports":                        {spec: jobSpec{Ports: []string{"80:80"}}, want: "cannot publish ports"},
 		"dns":                          {spec: jobSpec{DNS: []string{"1.1.1.1"}}, want: "dns or add_host"},
 		"add_host":                     {spec: jobSpec{AddHost: []string{"h:1.2.3.4"}}, want: "dns or add_host"},
+		"volume on the agent binary":   {spec: jobSpec{Volumes: []string{"/srv/knot:/usr/local/bin/knot"}}, want: "where its agent is put"},
+		"volume above the agent":       {spec: jobSpec{Volumes: []string{"bin:/usr/local/bin/"}}, want: "where its agent is put"},
+		"volume on /usr":               {spec: jobSpec{Volumes: []string{"usr:/usr:ro"}}, want: "where its agent is put"},
+		"volume on the socket dir":     {spec: jobSpec{Volumes: []string{"/srv/x:/run/knot"}}, want: "agent's socket"},
+		"volume on resolv.conf":        {spec: jobSpec{Volumes: []string{"/srv/r:/etc/resolv.conf:ro"}}, want: "resolv.conf"},
 	}
 	for name, tc := range cases {
 		spec := tc.spec
@@ -101,5 +106,13 @@ func TestNetRestrictionEnv(t *testing.T) {
 	got := removeEnv([]string{"HTTPS_PROXY=http://elsewhere", "KNOT_EGRESS_PROXY_PORT=1", "KNOT_PEER_PORT=12202", "TZ=UTC"}, container.NetRestrictionEnvNames...)
 	if len(got) != 1 || got[0] != "TZ=UTC" {
 		t.Fatalf("removeEnv: %v", got)
+	}
+}
+
+// Volumes above the socket directory or resolv.conf are left alone: the
+// runtime mounts the deeper path over them.
+func TestCheckRestrictedVolumesAllows(t *testing.T) {
+	if err := checkRestrictedVolumes([]string{"home:/home", "etc:/etc", "run:/run", "lib:/usr/local/lib", "/srv/data"}); err != nil {
+		t.Fatalf("refused: %v", err)
 	}
 }

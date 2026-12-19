@@ -289,7 +289,7 @@ func (s *PoolService) validate(pool *model.PoolDefinition) error {
 	if pool.LeaseMaxExtensions != 0 && pool.LeaseMaxTime == 0 {
 		return fmt.Errorf("lease_max_extensions requires leases to be enabled (lease_max_time)")
 	}
-	return nil
+	return CustomFieldsTooLarge(pool.CustomFields)
 }
 
 func (s *PoolService) Create(pool *model.PoolDefinition, user *model.User) error {
@@ -376,6 +376,9 @@ func (s *PoolService) savePool(pool *model.PoolDefinition) error {
 // Running members keep their current values until they next start; new
 // members get them on creation.
 func (s *PoolService) SaveCustomFields(pool *model.PoolDefinition, fields []model.SpaceCustomField, user *model.User) error {
+	if err := CustomFieldsTooLarge(fields); err != nil {
+		return err
+	}
 	pool.CustomFields = fields
 	pool.UpdatedUserId = user.Id
 	pool.UpdatedAt = hlc.Now()

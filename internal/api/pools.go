@@ -197,6 +197,9 @@ func validatePoolCustomFields(ctx context.Context, user *model.User, template *m
 	if len(unknown) > 0 {
 		return nil, http.StatusBadRequest, fmt.Errorf("template has no custom field(s): %s", strings.Join(unknown, ", "))
 	}
+	if err := service.CustomFieldsTooLarge(fields); err != nil {
+		return nil, http.StatusBadRequest, err
+	}
 
 	// Validate what members will carry: the values plus template defaults.
 	withDefaults := model.ApplyCustomFieldDefaults(template, slices.Clone(fields))

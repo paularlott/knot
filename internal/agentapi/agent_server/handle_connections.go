@@ -111,17 +111,27 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 
 	// Check the version of the agent
 	if !compareVersionMajorMinor(registerMsg.Version, build.Version) {
-		logger.Info("version mismatch, restarting space", "agent_version", registerMsg.Version, "expected_version", build.Version)
+		// A restart whose start would be refused (service.IsStartRefused)
+		// would leave the agent frozen and the space as it is, so the
+		// agent registers as it is instead, and the refusal is logged.
+		if refusal := versionRestartRefusal(space); refusal != nil {
+			oversizedLimit.Log(logger.WithError(refusal).Warn, "version restart refused", space.Id,
+				"version mismatch, but the space can't be restarted: leaving it running with its agent", "space_id", space.Id, "agent_version", registerMsg.Version, "expected_version", build.Version)
+		} else {
+			logger.Info("version mismatch, restarting space", "agent_version", registerMsg.Version, "expected_version", build.Version)
 
-		// Ask the agent to freeze while we reboot it
-		response.Freeze = true
-		msg.WriteMessage(conn, &response)
+			// Ask the agent to freeze while we reboot it
+			response.Freeze = true
+			msg.WriteMessage(conn, &response)
 
-		// Restart the space
-		time.Sleep(2 * time.Second)
-		containerService := service.GetContainerService()
-		containerService.RestartSpace(space)
-		return
+			// Restart the space
+			time.Sleep(2 * time.Second)
+			if err := service.GetContainerService().RestartSpace(space); err != nil {
+				oversizedLimit.Log(logger.WithError(err).Warn, "version restart failed", space.Id,
+					"version mismatch, but restarting the space failed", "space_id", space.Id)
+			}
+			return
+		}
 	}
 
 	// Load the template from the database
@@ -148,6 +158,7 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 	session.Username = user.Username
 	session.SpaceName = space.Name
 	session.ViaRelay = relayed
+	session.Restricted = relayed || service.SpaceRestrictions(space) != nil
 	clearAgentLossFailures(registerMsg.SpaceId)
 	sessionMutex.Lock()
 	sessions[registerMsg.SpaceId] = session
@@ -347,15 +358,14 @@ const maxStateMessageSize = 1 << 20
 // lists, and the value is stored and gossiped.
 const maxSpaceVarMessageSize = service.MaxCustomFieldValueSize + msg.MaxSmallMessageSize
 
-// maxEventMessageSize caps an event from an agent. The agent's local event
-// endpoint takes a request body of at most 8 MiB and sends the payload from
-// it, so an honest event fits; the rest is the event's type, id and the
-// encoding.
-const maxEventMessageSize = 8<<20 + msg.MaxSmallMessageSize
+// maxEventMessageSize caps an event from an agent; the agent checks an
+// event against it before sending (see msg.MaxEventMessageSize).
+const maxEventMessageSize = msg.MaxEventMessageSize
 
-// oversizedLimit rate limits the warnings for oversized messages from an
-// agent (a log message dropped, a custom field update or event refused), per
-// kind and session: an agent can send them as fast as it likes.
+// oversizedLimit rate limits the warnings an agent can provoke as fast as it
+// likes, per kind and session: oversized messages (a log message dropped, a
+// custom field update or event refused) and what a restricted space is
+// refused (a command, a custom field read, an event, an egress connection).
 var oversizedLimit loglimit.Limiter
 
 func handleAgentSession(stream net.Conn, session *Session) {
@@ -373,7 +383,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 		// A restricted space's agent may initiate only what
 		// restrictedCommandAllowed lists.
 		if !restrictedCommandAllowed(cmd) && sessionRestrictions(session) != nil {
-			log.Warn("refused agent command from a restricted space", "space_id", session.Id, "cmd", cmd)
+			oversizedLimit.Log(log.Warn, "refused command", session.Id,
+				"refused agent command from a restricted space", "space_id", session.Id, "cmd", cmd)
 			return
 		}
 
@@ -638,7 +649,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				return
 			}
 			if res := sessionRestrictions(session); res != nil && !res.FieldListed(spaceGetVar.Name) {
-				log.Warn("refused reading a custom field from a restricted space", "space_id", session.Id, "name", spaceGetVar.Name)
+				oversizedLimit.Log(log.Warn, "refused custom field read", session.Id,
+					"refused reading a custom field from a restricted space", "space_id", session.Id, "name", spaceGetVar.Name)
 				msg.WriteMessage(stream, &msg.SpaceGetVarResponse{Error: fmt.Sprintf("this space is restricted: custom field %q is not one it may read", spaceGetVar.Name)})
 				return
 			}
@@ -801,7 +813,8 @@ func handleEvent(stream net.Conn, session *Session) {
 	// A restricted space raises events only with restrictions events: true:
 	// an event can run the owner's event scripts.
 	if res := sessionRestrictions(session); res != nil && !res.Events {
-		log.Warn("refused an event from a restricted space", "space_id", session.Id, "event_type", eventMsg.EventType)
+		oversizedLimit.Log(log.Warn, "refused event", session.Id,
+			"refused an event from a restricted space", "space_id", session.Id, "event_type", eventMsg.EventType)
 		msg.WriteMessage(stream, &msg.EventReply{Error: netrestrictenv.EventRefusal})
 		return
 	}
@@ -829,6 +842,21 @@ func handleEvent(stream net.Conn, session *Session) {
 		log.WithError(err).Error("writing event reply:")
 		return
 	}
+}
+
+// versionRestartRefusal returns the refusal a restart of the space would
+// meet (service.CheckStartRestrictions), or nil.
+func versionRestartRefusal(space *model.Space) error {
+	db := database.GetInstance()
+	template, err := db.GetTemplate(space.TemplateId)
+	if err != nil || template == nil {
+		return nil
+	}
+	user, err := db.GetUser(space.UserId)
+	if err != nil {
+		user = nil
+	}
+	return service.CheckStartRestrictions(space, template, user)
 }
 
 func deltaCounter(current, previous uint64) uint64 {

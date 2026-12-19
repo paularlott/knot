@@ -203,3 +203,58 @@ func TestValidateKvmVolumesRejected(t *testing.T) {
 		t.Fatalf("expected volumes rejection, got %+v", issues)
 	}
 }
+
+// Node device names are matched exactly, in lower case as libvirt lists
+// them; vendor:product hex may be either case.
+func TestValidateKvmDeviceCase(t *testing.T) {
+	for _, bad := range []string{"USB_1_1", "Usb_1_1", "PCI_0000_01_00_0", "pci_0000_0A_00_0"} {
+		if err := validateKvmDevice(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	for _, good := range []string{"usb_1_1", "pci_0000_0a_00_0", "0X8086:0X1234", "0x8086:0xABCD"} {
+		if err := validateKvmDevice(good); err != nil {
+			t.Errorf("%q refused: %v", good, err)
+		}
+	}
+}
+
+// ValidateKvmDevices, for saves, checks only KVM devices entries, leaving template
+// expressions, unreadable YAML and other platforms alone.
+func TestValidateKvmDevicesOnSave(t *testing.T) {
+	issues := ValidateKvmDevices("kvm", "image: x\ncolour: red\ndevices:\n  - usb_1_1\n  - usb_002_003\n  - \"${{ .var.dev }}\"\n  - 1.1.1\n")
+	if len(issues) != 2 || issues[0].Line != 5 || issues[1].Line != 7 {
+		t.Fatalf("issues: %+v", issues)
+	}
+	for _, c := range []struct{ platform, job string }{
+		{"docker", "image: x\ndevices: [usb_002_003]\n"},
+		{"kvm", "image: x\ndevices: \"${{ .var.devices }}\"\n"},
+		{"kvm", "image: [x\ndevices: [usb_002_003]\n"},
+		{"kvm", "image: x\n"},
+	} {
+		if issues := ValidateKvmDevices(c.platform, c.job); len(issues) != 0 {
+			t.Errorf("%s %q: %+v", c.platform, c.job, issues)
+		}
+	}
+}
+
+// A save may change a restrictions block but not add or remove it.
+func TestRestrictedChanged(t *testing.T) {
+	for _, c := range []struct {
+		old, new string
+		want     bool
+	}{
+		{"image: x\n", "image: y\n", false},
+		{"image: x\nrestrictions: {}\n", "image: x\nrestrictions:\n  events: true\n", false},
+		{"image: x\n", "image: x\nrestrictions: {}\n", true},
+		{"image: x\nrestrictions: {}\n", "image: x\n", true},
+		// Read as ValidateRestrictions reads it: a key starting a line,
+		// whether or not the YAML parses.
+		{"image: [x\nrestrictions: {}\n", "image: x\nrestrictions: {}\n", false},
+		{"image: x\n  restrictions: {}\n", "image: x\n", false},
+	} {
+		if got := RestrictedChanged(c.old, c.new); got != c.want {
+			t.Errorf("RestrictedChanged(%q, %q) = %v", c.old, c.new, got)
+		}
+	}
+}

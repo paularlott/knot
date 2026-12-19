@@ -251,11 +251,12 @@
           <div class="flex items-center gap-2 mb-2">
             <span id="sw-legend-restrictions" class="text-sm font-medium text-gray-900 dark:text-white px-2">Restrictions</span>
           </div>
-          <label class="flex items-center cursor-pointer">
-            <input type="checkbox" class="sr-only peer" :checked="wizardIsRestricted()" @change="wizardToggleRestricted($event.target.checked)">
+          <label class="flex items-center" :class="fixedRestricted === null ? 'cursor-pointer' : 'cursor-not-allowed opacity-60'">
+            <input type="checkbox" class="sr-only peer" :checked="wizardIsRestricted()" :disabled="fixedRestricted !== null" aria-describedby="sw-restricted-fixed" @change="wizardToggleRestricted($event.target.checked)">
             <div class="relative w-9 h-5 bg-gray-200 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600 dark:peer-focus-visible:outline-blue-400 rounded-full peer dark:bg-gray-700 peer-checked:after:translate-x-full peer-checked:rtl:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:start-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-4 after:w-4 after:transition-all dark:border-gray-600 peer-checked:bg-blue-600 peer-checked:dark:bg-blue-600"></div>
             <span class="ms-3 text-sm font-medium text-gray-900 dark:text-gray-300">Restricted space</span>
           </label>
+          <p id="sw-restricted-fixed" x-show="fixedRestricted !== null" x-cloak class="mt-2 text-xs text-gray-500 dark:text-gray-400">Fixed when the template was created: to change it, create a new template.</p>
           <p class="mt-2 text-xs text-gray-500 dark:text-gray-400">No network device and no knot API from inside: the space reaches the knot server, and only the destinations below through knot's egress proxy. Everything below is off unless turned on. Its user works with it from outside as usual.</p>
           <p x-show="wizardIsRestricted() && wizardHostAccess().length" x-cloak class="mt-2 text-xs text-amber-700 dark:text-amber-400">This template gives the space host access (<span x-text="wizardHostAccess().join(' / ')"></span>): whatever runs in it, such as an AI agent, controls that access.</p>
           <template x-if="wizardIsRestricted()">

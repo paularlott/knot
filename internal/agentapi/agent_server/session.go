@@ -2,6 +2,7 @@ package agent_server
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -28,6 +29,41 @@ const (
 	agentWorkTimeout = 10 * time.Minute
 )
 
+// The most the server reads of an agent's reply. The agent is untrusted, so
+// none is read with the general 1 GiB cap unless its size is the user's
+// to choose.
+const (
+	// maxListReplySize caps a list the agent returns: port forwards,
+	// tunnels, scheduled jobs. Each entry is a few names and numbers.
+	maxListReplySize = 1 << 20
+
+	// maxRestrictedReplySize caps the large replies (command output,
+	// script, method and file operation results) from a restricted
+	// space's agent. A command's output is sent twice, interleaved and
+	// as stdout and stderr apart, so this leaves 32 MiB of output. An
+	// ordinary space's agent keeps msg.MaxMessageSize, as the API puts no
+	// limit on these; whole-file copies keep it for every space, as their
+	// size is the file's.
+	maxRestrictedReplySize = 64 << 20
+)
+
+// replyLimit is the cap on a large reply from the session's agent: see
+// maxRestrictedReplySize.
+func (s *Session) replyLimit() uint32 {
+	if s.Restricted || s.ViaRelay {
+		return maxRestrictedReplySize
+	}
+	return msg.MaxMessageSize
+}
+
+// replyReadError is the error answered for a reply that could not be read.
+func replyReadError(err error, limit uint32) string {
+	if errors.Is(err, msg.ErrMessageTooLarge) {
+		return fmt.Sprintf("the agent's reply is over the %d byte limit", limit)
+	}
+	return "Failed to read response from agent"
+}
+
 // runCommandWait is how long to wait for a command's result: the agent
 // answers when the command ends, which may take as long as its timeout, 30
 // seconds when none is given.
@@ -48,6 +84,7 @@ type Session struct {
 	Username              string // owner's username, attached to mirrored/forwarded logs
 	SpaceName             string // space name, attached to mirrored/forwarded logs
 	ViaRelay              bool   // the agent connected through the relay: the space runs restricted
+	Restricted            bool   // the space was restricted when its agent registered: its replies are capped (replyLimit)
 	HasCodeServer         bool
 	SSHPort               int
 	VNCHttpPort           int
@@ -214,7 +251,7 @@ func (s *Session) Ping() bool {
 
 	// Wait for the ping response
 	var pong msg.Pong
-	err = msg.ReadMessage(conn, &pong)
+	err = msg.ReadMessageLimit(conn, &pong, 5*time.Second, msg.MaxSmallMessageSize)
 	if err != nil || pong.Payload != "pong" {
 		return false
 	}
@@ -335,12 +372,13 @@ func (s *Session) SendRunCommand(runCmd *msg.RunCommandMessage) (chan *msg.RunCo
 		}
 
 		var response msg.RunCommandResponse
-		err = msg.ReadMessageWithTimeout(conn, &response, runCommandWait(runCmd.Timeout))
+		limit := s.replyLimit()
+		err = msg.ReadMessageLimit(conn, &response, runCommandWait(runCmd.Timeout), limit)
 		if err != nil {
 			s.logger.WithError(err).Error("reading run command response:")
 			responseChannel <- &msg.RunCommandResponse{
 				Success: false,
-				Error:   "Failed to read response from agent",
+				Error:   replyReadError(err, limit),
 			}
 			return
 		}
@@ -435,7 +473,7 @@ func sendSingleShot[Msg any, Resp any](s *Session, cmd msg.CmdType, cmdName stri
 		var response Resp
 		// File operations (find with hash, large writes, recursive deletes)
 		// can take minutes on big trees.
-		if err = msg.ReadMessageWithTimeout(conn, &response, agentWorkTimeout); err != nil {
+		if err = msg.ReadMessageLimit(conn, &response, agentWorkTimeout, s.replyLimit()); err != nil {
 			s.logger.WithError(err).Error("reading " + cmdName + " response:")
 			return
 		}
@@ -494,7 +532,7 @@ func (s *Session) SendPortForward(portCmd *msg.PortForwardRequest) (*msg.PortFor
 
 	// Read the response
 	var response msg.PortForwardResponse
-	err = msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout)
+	err = msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize)
 	if err != nil {
 		s.logger.WithError(err).Error("reading port forward response:")
 		return &msg.PortForwardResponse{Success: false, Error: "Failed to read response from agent"}, nil
@@ -519,7 +557,7 @@ func (s *Session) SendPortList() (*msg.PortListResponse, error) {
 
 	// Read the response
 	var response msg.PortListResponse
-	err = msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout)
+	err = msg.ReadMessageLimit(conn, &response, agentReplyTimeout, maxListReplySize)
 	if err != nil {
 		s.logger.WithError(err).Error("reading port list response:")
 		return nil, err
@@ -551,7 +589,7 @@ func (s *Session) SendPortStop(portCmd *msg.PortStopRequest) (*msg.PortStopRespo
 
 	// Read the response
 	var response msg.PortStopResponse
-	err = msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout)
+	err = msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize)
 	if err != nil {
 		s.logger.WithError(err).Error("reading port stop response:")
 		return &msg.PortStopResponse{Success: false, Error: "Failed to read response from agent"}, nil
@@ -578,7 +616,7 @@ func (s *Session) SendThrottle(req *msg.ThrottlePortRequest) (*msg.ThrottlePortR
 	}
 
 	var response msg.ThrottlePortResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize); err != nil {
 		s.logger.WithError(err).Error("reading throttle response:")
 		return &msg.ThrottlePortResponse{Success: false, Error: "Failed to read response from agent"}, nil
 	}
@@ -602,7 +640,7 @@ func (s *Session) SendTunnelStart(req *msg.TunnelStartRequest) (*msg.TunnelStart
 	}
 
 	var response msg.TunnelStartResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize); err != nil {
 		s.logger.WithError(err).Error("reading tunnel start response:")
 		return &msg.TunnelStartResponse{Success: false, Error: "Failed to read response from agent"}, nil
 	}
@@ -626,7 +664,7 @@ func (s *Session) SendTunnelStop(req *msg.TunnelStopRequest) (*msg.TunnelStopRes
 	}
 
 	var response msg.TunnelStopResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize); err != nil {
 		s.logger.WithError(err).Error("reading tunnel stop response:")
 		return &msg.TunnelStopResponse{Success: false, Error: "Failed to read response from agent"}, nil
 	}
@@ -646,7 +684,7 @@ func (s *Session) SendTunnelList() (*msg.TunnelListResponse, error) {
 	}
 
 	var response msg.TunnelListResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, maxListReplySize); err != nil {
 		s.logger.WithError(err).Error("reading tunnel list response:")
 		return nil, err
 	}
@@ -681,7 +719,7 @@ func (s *Session) SendSyncFlush(timeout time.Duration) error {
 		return err
 	}
 	var response msg.SyncFlushResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, timeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, timeout, msg.MaxSmallMessageSize); err != nil {
 		return err
 	}
 	if response.Error != "" {
@@ -704,7 +742,7 @@ func (s *Session) SendJobsList() (*spacejobs.JobsSnapshot, error) {
 	}
 
 	var response spacejobs.JobsSnapshot
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, maxListReplySize); err != nil {
 		s.logger.WithError(err).Error("reading jobs list response:")
 		return nil, err
 	}
@@ -729,7 +767,7 @@ func (s *Session) SendJobsRun(name string) (*msg.JobsResponse, error) {
 	}
 
 	var response msg.JobsResponse
-	if err := msg.ReadMessageWithTimeout(conn, &response, agentReplyTimeout); err != nil {
+	if err := msg.ReadMessageLimit(conn, &response, agentReplyTimeout, msg.MaxSmallMessageSize); err != nil {
 		s.logger.WithError(err).Error("reading jobs run response:")
 		return &msg.JobsResponse{Success: false, Error: "Failed to read response from agent"}, nil
 	}

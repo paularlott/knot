@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"time"
 
@@ -40,6 +41,9 @@ func (c *DockerClient) applyRestriction(ctx context.Context, template *model.Tem
 	case len(spec.DNS) > 0 || len(spec.AddHost) > 0:
 		return true, fmt.Errorf("a restricted space cannot set dns or add_host")
 	}
+	if err := checkRestrictedVolumes(spec.Volumes); err != nil {
+		return true, err
+	}
 
 	if err := c.checkNetRestrictionSupported(ctx); err != nil {
 		return true, err
@@ -66,12 +70,34 @@ func (c *DockerClient) applyRestriction(ctx context.Context, template *model.Tem
 	// connect to, a channel between spaces.
 	spec.Volumes = append(spec.Volumes,
 		cfg.RestrictedSocketDir+":"+netrestrictenv.ContainerDir+":ro"+relabel,
-		resolvConf+":/etc/resolv.conf:ro"+relabel,
+		resolvConf+":"+container.RestrictedResolvConfPath+":ro"+relabel,
 	)
 
 	spec.Environment = removeEnv(spec.Environment, container.NetRestrictionEnvNames...)
 	spec.Environment = append(spec.Environment, netRestrictionEnv(netrestrictenv.EgressProxyPort())...)
 	return true, nil
+}
+
+// checkRestrictedVolumes refuses the template's volumes that would break a
+// restricted space's start: one at or above the agent binary's path, which
+// the agent is copied into before the container starts (it would land in the
+// volume, or a bind-mounted host directory, or fail on a read-only one), and
+// one at the socket directory or resolv.conf mounted in (a duplicate mount
+// point the runtime refuses). Mounts above those two are fine: the runtime
+// mounts the deeper path over them.
+func checkRestrictedVolumes(volumes []string) error {
+	for _, v := range volumes {
+		target := container.VolumeTarget(v)
+		switch {
+		case container.MountCovers(target, container.RestrictedAgentPath):
+			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its agent is put (%s)", target, container.RestrictedAgentPath)
+		case target == path.Clean(netrestrictenv.ContainerDir):
+			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its agent's socket is", target)
+		case target == container.RestrictedResolvConfPath:
+			return fmt.Errorf("a restricted space cannot mount a volume at %s, where its resolv.conf is", target)
+		}
+	}
+	return nil
 }
 
 // netRestrictionEnv tells the agent to dial the relay socket, and proxy-aware
@@ -173,7 +199,7 @@ func (c *DockerClient) copyAgentIntoContainer(ctx context.Context, containerID, 
 	}
 
 	resp, err := c.httpClient.DoRaw(ctx, http.MethodPut,
-		"/v1.41/containers/"+containerID+"/archive?path="+url.QueryEscape("/usr/local/bin"),
+		"/v1.41/containers/"+containerID+"/archive?path="+url.QueryEscape(path.Dir(container.RestrictedAgentPath)),
 		&buf, int64(buf.Len()), map[string]string{"Content-Type": "application/x-tar"})
 	if err != nil {
 		return fmt.Errorf("copy agent into container: %w", err)

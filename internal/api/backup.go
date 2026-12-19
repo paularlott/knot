@@ -15,6 +15,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/filestore"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/specvalidate"
 	"github.com/paularlott/knot/internal/util/audit"
 	"github.com/paularlott/knot/internal/util/rest"
@@ -430,12 +431,25 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 		return plain(func() any { return &model.Template{} }, func(v any) error {
 			template := v.(*model.Template)
 			// As on any template save, a restrictions block the platform
-			// can't honour, or a malformed one, is refused. A deleted
-			// template is kept as it was: it starts no spaces.
+			// can't honour, a malformed one, or KVM devices virt-install
+			// can't resolve are refused. A deleted template is kept as it
+			// was: it starts no spaces.
 			if !template.IsDeleted {
-				if issues := specvalidate.ValidateRestrictions(template.Platform, template.Job); len(issues) > 0 {
-					return fmt.Errorf("template %q: %s", template.Name, restrictionsIssuesText(issues))
+				if text, issues := saveSpecIssues(template.Platform, template.Job); len(issues) > 0 {
+					return fmt.Errorf("template %q: %s", template.Name, text)
 				}
+			}
+			for _, field := range template.CustomFields {
+				if tooLarge := service.CustomFieldValueTooLarge(field.Name, field.Default); tooLarge != "" {
+					return fmt.Errorf("template %q: default of %s", template.Name, tooLarge)
+				}
+			}
+			// A template is restricted or ordinary from its creation: a
+			// record that would change a live template of its id is
+			// skipped. Over a deleted one, which has no spaces left, it is
+			// created afresh.
+			if existing, err := db.GetTemplate(template.Id); err == nil && existing != nil && !existing.IsDeleted && specvalidate.RestrictedChanged(existing.Job, template.Job) {
+				return fmt.Errorf("template %q: %s", template.Name, specvalidate.RestrictedFixedMessage)
 			}
 			return db.SaveTemplate(template, nil)
 		})
@@ -477,6 +491,12 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 	case "spaces":
 		return plain(func() any { return &model.Space{} }, func(v any) error {
 			space := v.(*model.Space)
+			// Custom field values have the cap a save through the API has.
+			for _, field := range space.CustomFields {
+				if tooLarge := service.CustomFieldValueTooLarge(field.Name, field.Value); tooLarge != "" {
+					return fmt.Errorf("space %q: %s", space.Name, tooLarge)
+				}
+			}
 			// A space that never started is given a start time.
 			if space.StartedAt.IsZero() {
 				space.StartedAt = time.Now().UTC()

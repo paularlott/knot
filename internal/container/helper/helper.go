@@ -164,6 +164,7 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	if err := service.CheckStartRestrictions(space, template, user); err != nil {
 		startlog.Begin(space.Id, "Starting %s", space.Name)
 		startlog.Error(space.Id, "Couldn't start the space: %v", err)
+		clearPendingAfterRefusal(space)
 		return err
 	}
 
@@ -174,6 +175,7 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	// creatable (stacks, pools) and startable only after being set via
 	// edit. NAT spaces DHCP and need no IP.
 	if template.IsKvmBridged() && strings.TrimSpace(space.IPAddress) == "" {
+		clearPendingAfterRefusal(space)
 		return fmt.Errorf("space has no IP address set — edit the space to choose one from the template's network range before starting it")
 	}
 
@@ -259,6 +261,25 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	}()
 
 	return nil
+}
+
+// clearPendingAfterRefusal clears a space's pending flag when StartSpace
+// refuses it before deploying anything: a caller that marked it pending
+// for this start (a restart, whose stop has finished) would otherwise leave
+// it pending with nothing happening.
+func clearPendingAfterRefusal(space *model.Space) {
+	if !space.IsPending {
+		return
+	}
+	space.IsPending = false
+	space.UpdatedAt = hlc.Now()
+	if err := database.GetInstance().SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+		log.WithError(err).Error("StartSpace: clearing pending after a refused start", "space_id", space.Id)
+	}
+	if transport := service.GetTransport(); transport != nil {
+		transport.GossipSpace(space)
+	}
+	sse.PublishSpaceChanged(space.Id, space.UserId)
 }
 
 func (h *Helper) StopSpace(space *model.Space) error {
@@ -372,8 +393,12 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 	flushSpaceSyncs(space)
 
 	if err := containerClient.DeleteSpaceJob(space, func() {
-		// Start the container again
-		h.StartSpace(space, template, user)
+		// Start the container again. Nothing waits on this, so a
+		// failure is logged; StartSpace leaves the space not pending
+		// whether it refused or failed.
+		if err := h.StartSpace(space, template, user); err != nil {
+			log.WithError(err).Warn("RestartSpace: the space was stopped but could not be started again", "space_id", space.Id, "space_name", space.Name)
+		}
 	}); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()

@@ -10,7 +10,7 @@ import (
 )
 
 func TestCheckRestrictedSpec(t *testing.T) {
-	ok := &jobSpec{Image: "x", DNSSearch: []string{"example.com"}, Volumes: []string{"home:/home", "/Users/me/src:/src"}}
+	ok := &jobSpec{Image: "x", DNSSearch: []string{"example.com"}, Volumes: []string{"home:/home", "/Users/me/src:/src", "lib:/usr/local/lib", "conf:/etc/app", "t:/tmp/other"}}
 	if err := checkRestrictedSpec(ok); err != nil {
 		t.Fatalf("plain restricted spec refused: %v", err)
 	}
@@ -27,6 +27,12 @@ func TestCheckRestrictedSpec(t *testing.T) {
 		"volume on the agent socket, ro":  {Volumes: []string{"scratch:/tmp//.knot-agent.sock:ro"}},
 		"sourceless volume on the socket": {Volumes: []string{"/tmp/.knot-agent.sock"}},
 		"sourceless volume on /tmp":       {Volumes: []string{"/tmp"}},
+		"volume on the agent binary":      {Volumes: []string{"/Users/me/knot:/usr/local/bin/knot"}},
+		"volume above the agent binary":   {Volumes: []string{"bin:/usr/local/bin"}},
+		"volume on /usr":                  {Volumes: []string{"usr:/usr/"}},
+		"volume on resolv.conf":           {Volumes: []string{"/Users/me/resolv:/etc/resolv.conf:ro"}},
+		"volume on /etc":                  {Volumes: []string{"etc:/etc"}},
+		"volume on /":                     {Volumes: []string{"root:/"}},
 	}
 	for name, spec := range cases {
 		if err := checkRestrictedSpec(spec); err == nil {

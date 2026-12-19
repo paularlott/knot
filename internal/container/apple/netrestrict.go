@@ -7,10 +7,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path"
 	"path/filepath"
 	goruntime "runtime"
-	"strings"
 	"time"
 
 	"github.com/paularlott/knot/internal/agentapi/relay"
@@ -54,8 +52,8 @@ func (iso *netRestrictedSpec) args() []string {
 	return []string{
 		"--no-dns",
 		"--publish-socket", iso.hostSocket + ":" + netrestrictenv.ListenSocket,
-		"-v", iso.agentFile + ":/usr/local/bin/knot",
-		"-v", iso.resolvConf + ":/etc/resolv.conf:ro",
+		"-v", iso.agentFile + ":" + container.RestrictedAgentPath,
+		"-v", iso.resolvConf + ":" + container.RestrictedResolvConfPath + ":ro",
 	}
 }
 
@@ -73,16 +71,18 @@ func checkRestrictedSpec(spec *jobSpec) error {
 	}
 	for _, v := range spec.Volumes {
 		// Apple publishes the agent's socket only from the container's
-		// own filesystem, so nothing may be mounted over it or its
-		// directory. A volume with no source is mounted at its one path.
-		parts := strings.Split(v, ":")
-		target := parts[0]
-		if len(parts) >= 2 {
-			target = parts[1]
-		}
-		switch path.Clean(target) {
-		case netrestrictenv.ListenSocket, path.Dir(netrestrictenv.ListenSocket):
-			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent's socket is", path.Clean(target))
+		// own filesystem, so nothing may be mounted over it or a
+		// directory above it; nor over the agent binary or the
+		// resolv.conf mounted in (args), which the volume would replace
+		// or hide. A volume with no source is mounted at its one path.
+		target := container.VolumeTarget(v)
+		switch {
+		case container.MountCovers(target, netrestrictenv.ListenSocket):
+			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent's socket is", target)
+		case container.MountCovers(target, container.RestrictedAgentPath):
+			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent is (%s)", target, container.RestrictedAgentPath)
+		case container.MountCovers(target, container.RestrictedResolvConfPath):
+			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its resolv.conf is (%s)", target, container.RestrictedResolvConfPath)
 		}
 	}
 	spec.DNSSearch = nil
