@@ -1,9 +1,11 @@
 package helper
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 )
 
 func TestNewContainerHelper(t *testing.T) {
@@ -53,5 +55,20 @@ func TestCreateClient(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A restricted Nomad template, which a restore, gossip or leaf sync can
+// bring in unchecked, is refused at start before the space is touched,
+// rather than run as an ordinary space.
+func TestStartSpaceRefusesUnrestrictablePlatform(t *testing.T) {
+	space := &model.Space{Id: "s1", Name: "s1", UserId: "u1"}
+	template := &model.Template{Name: "n", Platform: model.PlatformNomad, Job: "job \"x\" {}\nrestrictions: {}\n"}
+	err := NewContainerHelper().StartSpace(space, template, &model.User{Id: "u1"})
+	if err == nil || !service.IsStartRefused(err) || !strings.Contains(err.Error(), "cannot run restricted spaces") {
+		t.Fatalf("got %v", err)
+	}
+	if space.IsPending {
+		t.Fatal("a refused space must not be marked pending")
 	}
 }

@@ -513,7 +513,7 @@ func handleEgressConnect(stream net.Conn, session *Session) {
 
 	stream.SetReadDeadline(time.Now().Add(30 * time.Second))
 	var req msg.EgressConnect
-	if err := msg.ReadMessage(stream, &req); err != nil {
+	if err := msg.ReadMessageLimit(stream, &req, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 		logger.WithError(err).Warn("reading egress request")
 		return
 	}

@@ -333,11 +333,27 @@ Kept because the feature cannot work otherwise:
   `none`).
 - Apple: no volume at `/tmp`, where the agent's socket is published.
 - KVM: no `network` block (the VM has no NIC; the template stores network
-  mode `none`), and no `devices`: a passed-through host device can be a
-  network card.
+  mode `none`).
 - A kept KVM domain with a NIC is redefined before a restricted start.
 
-Everything else the author mounts or grants is their choice.
+Everything else the author mounts or grants is their choice, including host
+paths (container volumes, KVM disks) and host devices on every platform, and
+`privileged` and `cap_add` on docker/podman. knot refuses none of them in a
+restricted template.
+
+Warning, for the docs and for template authors: whatever the template hands
+the space comes under the control of whatever runs in it, e.g. a
+prompt-injected agent.
+
+- `privileged` gives every capability and the host's device nodes; a live
+  test read the host's root filesystem from a privileged restricted space.
+- A host device or disk passed through gives the space that device.
+- A network card passed through to a VM gives the space a network outside
+  knot's egress proxy and allow list.
+- Host paths expose those paths.
+- `cap_add` gives the capabilities listed.
+
+Use them only when the space needs them.
 
 ## Placement
 
@@ -367,7 +383,13 @@ when it returns, the agent reconnects to all of them.
 - Docker Desktop, a runtime over TCP, and docker/podman on macOS cannot run
   restricted spaces.
 - KVM: any VM with a vsock device can connect to any vsock listener on the
-  host; keep the host free of other vsock listeners.
+  host; keep the host free of other vsock listeners. VMs reach only the
+  host's listeners, not each other: vhost-vsock drops guest packets whose
+  `dst_cid` is not the host's CID (`vhost_vsock_handle_tx_kick`, "Only accept
+  correctly addressed packets"; commit 8a3cc29c316c "vhost/vsock: accept only
+  packets with the right dst_cid", Linux 5.5). The KVM test host runs
+  7.0.0-48-generic. Before 5.5 only `src_cid` was checked, but the packet
+  still went only to host sockets, never to another guest.
 - Wildcard entries leak data through DNS (the server resolves whatever name
   is asked for). Prefer exact names.
 - An allowed destination is as open as that service is; knot checks host

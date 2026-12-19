@@ -106,6 +106,14 @@ const (
 	// and two nonces.
 	MaxPreAuthMessageSize = 64 << 10
 
+	// MaxSmallMessageSize caps the messages an agent sends a server that
+	// hold only a few names, ports or flags: an egress connect (a host
+	// name of at most 253 bytes and a port), an SSH auth result, a port
+	// forward, a peer introduction request, a user secret reference. The
+	// agent is untrusted, so these are read with this rather than
+	// MaxMessageSize; 64 KiB leaves ample headroom.
+	MaxSmallMessageSize = 64 << 10
+
 	// initialReadBuffer is the most a reader allocates up front; beyond
 	// it the buffer grows only as bytes arrive, so a length field alone
 	// cannot make the reader allocate.
@@ -116,6 +124,11 @@ const (
 // writer's limit.
 var ErrMessageTooLarge = errors.New("agent protocol message too large")
 
+// ErrMessageSkipped is returned by ReadMessageOrSkip for a message over its
+// limit whose payload it read and threw away: the stream is still in step
+// and the next message can be read. It also matches ErrMessageTooLarge.
+var ErrMessageSkipped = errors.New("agent protocol message skipped")
+
 func WriteMessage(conn net.Conn, payload interface{}) error {
 	// Serialize the payload using MessagePack
 	encodedPayload, err := msgpack.Marshal(payload)
@@ -125,7 +138,11 @@ func WriteMessage(conn net.Conn, payload interface{}) error {
 	if len(encodedPayload) > MaxMessageSize {
 		return fmt.Errorf("%w: %d bytes, the limit is %d", ErrMessageTooLarge, len(encodedPayload), MaxMessageSize)
 	}
+	return writeEncoded(conn, encodedPayload)
+}
 
+// writeEncoded writes an already encoded payload with its length prefix.
+func writeEncoded(conn net.Conn, encodedPayload []byte) error {
 	// Write the size of the payload using binary.BigEndian
 	payloadSize := uint32(len(encodedPayload))
 	sizeBytes := make([]byte, 4)
@@ -167,15 +184,35 @@ func ReadMessageLimit(conn net.Conn, v interface{}, timeout time.Duration, maxSi
 	return nil
 }
 
+// ReadMessageOrSkip reads a message of at most maxSize bytes like
+// ReadMessageLimit, but a larger one is not fatal to the stream: its
+// payload is read and discarded, within the same timeout, and the error
+// matches ErrMessageSkipped (and ErrMessageTooLarge). Use it where the
+// peer's next message should still be read, as for log messages; a peer
+// that cannot deliver the announced bytes in time gets the read error and
+// the stream is out of step.
+func ReadMessageOrSkip(conn net.Conn, v interface{}, timeout time.Duration, maxSize uint32) error {
+	payloadBuf, err := readPayloadSkip(conn, timeout, maxSize, true)
+	if err != nil {
+		return err
+	}
+	return msgpack.Unmarshal(payloadBuf, v)
+}
+
 func readPayload(conn net.Conn, timeout time.Duration) ([]byte, error) {
 	return readPayloadLimit(conn, timeout, MaxMessageSize)
 }
 
-// readPayloadLimit reads one length-prefixed payload of at most maxSize
+func readPayloadLimit(conn net.Conn, timeout time.Duration, maxSize uint32) ([]byte, error) {
+	return readPayloadSkip(conn, timeout, maxSize, false)
+}
+
+// readPayloadSkip reads one length-prefixed payload of at most maxSize
 // bytes. The buffer starts at no more than initialReadBuffer and grows as
 // bytes actually arrive, so a peer has to send the bytes it announces
-// before the reader holds memory for them.
-func readPayloadLimit(conn net.Conn, timeout time.Duration, maxSize uint32) ([]byte, error) {
+// before the reader holds memory for them. With skip, a payload over
+// maxSize is read into io.Discard and ErrMessageSkipped returned.
+func readPayloadSkip(conn net.Conn, timeout time.Duration, maxSize uint32, skip bool) ([]byte, error) {
 	// Set a read deadline
 	conn.SetReadDeadline(time.Now().Add(timeout))
 	defer conn.SetReadDeadline(time.Time{})
@@ -187,7 +224,17 @@ func readPayloadLimit(conn net.Conn, timeout time.Duration, maxSize uint32) ([]b
 	}
 	payloadSize := binary.BigEndian.Uint32(sizeBytes[:])
 	if payloadSize > maxSize {
-		return nil, fmt.Errorf("%w: %d bytes announced, the limit is %d", ErrMessageTooLarge, payloadSize, maxSize)
+		if !skip {
+			return nil, fmt.Errorf("%w: %d bytes announced, the limit is %d", ErrMessageTooLarge, payloadSize, maxSize)
+		}
+		n, err := io.CopyN(io.Discard, conn, int64(payloadSize))
+		if err != nil {
+			if errors.Is(err, io.EOF) && n < int64(payloadSize) {
+				return nil, io.ErrUnexpectedEOF
+			}
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w (%w): %d bytes, the limit is %d", ErrMessageSkipped, ErrMessageTooLarge, payloadSize, maxSize)
 	}
 
 	initial := payloadSize

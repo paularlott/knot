@@ -2,6 +2,7 @@ package agent_server
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -327,8 +328,17 @@ func shouldMarkHealthyOnRegistration(template *model.Template) bool {
 // headroom over that. The session keeps AGENT_SESSION_LOG_HISTORY messages
 // whatever their size, so with the general 1 GiB cap (msg.MaxMessageSize)
 // an agent in a restricted space could pin about 1 TB; with this one, 4 GB
-// at most. A larger message drops the stream.
-const maxLogMessageSize = 4 << 20 // 4 MiB
+// at most. A larger message is read and thrown away, and the session goes
+// on: the agent would otherwise resend it from its backlog on every
+// reconnect and no later log message would get through. Current agents trim
+// what they send to stay well under it (msg.TrimLogMessage).
+const maxLogMessageSize = msg.MaxLogMessageSize
+
+// maxStateMessageSize caps an agent's state report. It is counters and
+// flags plus the space's TCP and HTTP port maps (port number to name); a
+// space has a handful of ports, and even every one of the 65,535 with a
+// short name fits in 1 MiB.
+const maxStateMessageSize = 1 << 20
 
 func handleAgentSession(stream net.Conn, session *Session) {
 	defer stream.Close()
@@ -354,7 +364,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 			// Read the state message
 			var state msg.AgentState
-			if err := msg.ReadMessage(stream, &state); err != nil {
+			if err := msg.ReadMessageLimit(stream, &state, 5*time.Second, maxStateMessageSize); err != nil {
 				log.WithError(err).Error("reading state message:")
 				return
 			}
@@ -440,7 +450,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdSSHPortAuthResult):
 			var authResult msg.SSHAuthResultMessage
-			if err := msg.ReadMessage(stream, &authResult); err != nil {
+			if err := msg.ReadMessageLimit(stream, &authResult, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 				log.WithError(err).Error("reading ssh auth result:")
 				return
 			}
@@ -449,7 +459,11 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdLogMessage):
 			var logMsg msg.LogMessage
-			if err := msg.ReadMessageLimit(stream, &logMsg, 5*time.Second, maxLogMessageSize); err != nil {
+			if err := msg.ReadMessageOrSkip(stream, &logMsg, 5*time.Second, maxLogMessageSize); err != nil {
+				if errors.Is(err, msg.ErrMessageSkipped) {
+					log.WithError(err).Warn("dropped an oversized log message from the agent", "space_id", session.Id)
+					continue
+				}
 				log.WithError(err).Error("reading log message:")
 				return
 			}
@@ -588,7 +602,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdGetSpaceVar):
 			var spaceGetVar msg.SpaceGetVar
-			if err := msg.ReadMessage(stream, &spaceGetVar); err != nil {
+			if err := msg.ReadMessageLimit(stream, &spaceGetVar, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 				log.WithError(err).Error("reading space get var message:")
 				return
 			}
@@ -651,7 +665,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdTunnelPortConnection):
 			var reversePort msg.TcpPort
-			if err := msg.ReadMessage(stream, &reversePort); err != nil {
+			if err := msg.ReadMessageLimit(stream, &reversePort, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 				log.WithError(err).Error("reading reverse port message:")
 				return
 			}
@@ -709,7 +723,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 		case byte(msg.CmdPeerRequestIntro):
 			var req msg.PeerRequestIntro
-			if err := msg.ReadMessage(stream, &req); err != nil {
+			if err := msg.ReadMessageLimit(stream, &req, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 				log.WithError(err).Error("reading peer request intro:")
 				return
 			}
@@ -824,7 +838,7 @@ func mapsEqual(a, b map[string]string) bool {
 
 func handleAddPortForward(stream net.Conn, session *Session) {
 	var addMsg msg.AddPortForwardMsg
-	if err := msg.ReadMessage(stream, &addMsg); err != nil {
+	if err := msg.ReadMessageLimit(stream, &addMsg, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 		log.WithError(err).Error("reading add port forward message:")
 		return
 	}
@@ -861,7 +875,7 @@ func handleAddPortForward(stream net.Conn, session *Session) {
 
 func handleRemovePortForward(stream net.Conn, session *Session) {
 	var removeMsg msg.RemovePortForwardMsg
-	if err := msg.ReadMessage(stream, &removeMsg); err != nil {
+	if err := msg.ReadMessageLimit(stream, &removeMsg, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 		log.WithError(err).Error("reading remove port forward message:")
 		return
 	}
@@ -1055,7 +1069,7 @@ var UserSecretRefusedHook func(session *Session, path, refusal string)
 // space whose template does not give them.
 func refuseUserSecret(stream net.Conn, session *Session) {
 	var req msg.UserSecretRequest
-	if err := msg.ReadMessage(stream, &req); err != nil {
+	if err := msg.ReadMessageLimit(stream, &req, 5*time.Second, msg.MaxSmallMessageSize); err != nil {
 		return
 	}
 	const refusal = "this space is restricted: its template does not give it personal secrets"

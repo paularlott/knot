@@ -231,3 +231,26 @@ func TestRestrictedSpaceAllowlist(t *testing.T) {
 		t.Errorf("channel refusal: %d, version header %q", rec.Code, rec.Header().Get(build.VersionHeader))
 	}
 }
+
+// A reference that is a UUID matches only the space's id, and anything
+// else only its name, as the handlers resolve them: a space named with
+// another space's id is not taken for it.
+func TestRestrictedOwnRefMatchesLikeHandlers(t *testing.T) {
+	other := uuid.NewString()
+	space := &model.Space{Id: uuid.NewString(), Name: other}
+	allows := func(ref string) bool {
+		r := httptest.NewRequest(http.MethodGet, "/api/spaces/"+ref+"/restrictions", nil)
+		return restrictedAllows(r, space, nil)
+	}
+	if !allows(space.Id) {
+		t.Fatal("own id refused")
+	}
+	if allows(other) {
+		t.Fatal("a UUID equal to the space's name matched, but handlers read it as another space's id")
+	}
+	named := &model.Space{Id: uuid.NewString(), Name: "agent"}
+	r := httptest.NewRequest(http.MethodGet, "/api/spaces/agent/restrictions", nil)
+	if !restrictedAllows(r, named, nil) {
+		t.Fatal("own name refused")
+	}
+}

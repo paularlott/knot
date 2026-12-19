@@ -31,8 +31,9 @@ import (
 //
 //   - --network none, and --no-dns with a knot-written resolv.conf
 //     (127.0.0.1, the agent's resolver) bind-mounted read-only;
-//   - the agent binary bind-mounted at /usr/local/bin/knot from a copy made
-//     for this space alone (the image's entrypoint runs setcap on it, which
+//   - the agent binary, for the architecture the pulled image runs as,
+//     bind-mounted at /usr/local/bin/knot from a copy made for this space
+//     alone (the image's entrypoint runs setcap on it, which
 //     fails on a read-only mount, so the mount is writable: a space can
 //     only spoil its own copy, which is rewritten at every start);
 //   - --publish-socket <socket dir>/apple/<space id>.sock:/tmp/.knot-agent.sock,
@@ -72,9 +73,16 @@ func checkRestrictedSpec(spec *jobSpec) error {
 	}
 	for _, v := range spec.Volumes {
 		// Apple publishes the agent's socket only from the container's
-		// own filesystem, so nothing may be mounted over its directory.
-		if parts := strings.Split(v, ":"); len(parts) >= 2 && path.Clean(parts[1]) == path.Dir(netrestrictenv.ListenSocket) {
-			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent's socket is", path.Dir(netrestrictenv.ListenSocket))
+		// own filesystem, so nothing may be mounted over it or its
+		// directory. A volume with no source is mounted at its one path.
+		parts := strings.Split(v, ":")
+		target := parts[0]
+		if len(parts) >= 2 {
+			target = parts[1]
+		}
+		switch path.Clean(target) {
+		case netrestrictenv.ListenSocket, path.Dir(netrestrictenv.ListenSocket):
+			return fmt.Errorf("a restricted Apple container cannot mount a volume at %s, where its agent's socket is", path.Clean(target))
 		}
 	}
 	spec.DNSSearch = nil
@@ -110,17 +118,8 @@ func applyRestriction(template *model.Template, job string, space *model.Space, 
 	}
 	// A socket left by a container that did not shut down cleanly.
 	os.Remove(out.hostSocket)
-
-	arch := imageArchitecture(spec.Image)
-	bin, err := container.AgentBinary(arch)
-	if err != nil {
-		return nil, fmt.Errorf("the restricted space's agent: %w", err)
-	}
-	// A fresh file each start: the space could have changed its copy.
+	// The agent binary is written by writeAgent, once the image is pulled.
 	os.Remove(out.agentFile)
-	if err := os.WriteFile(out.agentFile, bin, 0o755); err != nil {
-		return nil, fmt.Errorf("writing the restricted space's agent: %w", err)
-	}
 
 	out.resolvConf, err = container.NetRestrictionResolvConf(cfg.RestrictedSocketDir)
 	if err != nil {
@@ -156,15 +155,48 @@ func removeNetRestrictionFiles(spaceId string) {
 	}
 }
 
-// imageArchitecture returns the linux architecture Apple will run the
-// image as: the host's, unless the (pulled) image has no variant for it,
-// then the image's own.
-func imageArchitecture(image string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "container", "image", "inspect", image).Output()
+// writeAgent writes the restricted space's agent binary, for the
+// architecture the image will run as, to the file bind-mounted into the
+// container. The architecture is read from the pulled image, so an image not
+// yet on the host is pulled first; otherwise the first start of an image
+// with no variant for the host would get the host's agent.
+func (iso *netRestrictedSpec) writeAgent(ctx context.Context, image string) error {
+	bin, err := container.AgentBinary(imageArchitecture(ctx, image))
 	if err != nil {
-		return goruntime.GOARCH
+		return fmt.Errorf("the restricted space's agent: %w", err)
+	}
+	// A fresh file each start: the space could have changed its copy.
+	os.Remove(iso.agentFile)
+	if err := os.WriteFile(iso.agentFile, bin, 0o755); err != nil {
+		return fmt.Errorf("writing the restricted space's agent: %w", err)
+	}
+	return nil
+}
+
+// appleImageCommand runs `container image <args>` and returns its standard
+// output; a variable so tests can stand in for the container CLI.
+var appleImageCommand = func(ctx context.Context, args ...string) ([]byte, error) {
+	return exec.CommandContext(ctx, "container", append([]string{"image"}, args...)...).Output()
+}
+
+// imageArchitecture returns the linux architecture Apple will run the
+// image as: the host's, unless the image has no variant for it, then the
+// image's own. An image not on the host is pulled first, as `container run`
+// would; if it can't be, the host's is assumed and run reports the error.
+func imageArchitecture(ctx context.Context, image string) string {
+	inspect := func() ([]byte, error) {
+		ictx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		return appleImageCommand(ictx, "inspect", image)
+	}
+	out, err := inspect()
+	if err != nil {
+		if _, err := appleImageCommand(ctx, "pull", image); err != nil {
+			return goruntime.GOARCH
+		}
+		if out, err = inspect(); err != nil {
+			return goruntime.GOARCH
+		}
 	}
 	return archFromInspect(out, goruntime.GOARCH)
 }

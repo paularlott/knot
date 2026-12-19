@@ -119,9 +119,11 @@ func TestParseVsockCID(t *testing.T) {
 func TestCheckRestriction(t *testing.T) {
 	const job = "image: x\nrestrictions: {}\n"
 	isoT := &model.Template{Platform: model.PlatformKvm, KvmNetworkMode: model.KvmNetworkModeNone, Job: job}
+	// Host devices are the template author's choice: only the node's
+	// reason (no vsock listener on this test machine) refuses it.
 	spec := &jobSpec{Image: "x", Devices: []string{"pci_0000_01_00_0"}}
-	if err := checkRestriction(job, isoT, spec); err == nil || !strings.Contains(err.Error(), "host devices") {
-		t.Fatalf("devices must be refused: %v", err)
+	if err := checkRestriction(job, isoT, spec); !spec.netRestricted || err == nil || strings.Contains(err.Error(), "device") || !strings.Contains(err.Error(), "KVM spaces") {
+		t.Fatalf("devices must not be refused: %v (restricted=%v)", err, spec.netRestricted)
 	}
 	if err := checkRestriction("image: x\nrestrictions:\n  network:\n    allow: [nohost]\n", isoT, &jobSpec{}); err == nil {
 		t.Fatal("a broken allow list must be refused")

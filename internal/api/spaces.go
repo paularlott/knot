@@ -683,7 +683,11 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := service.GetContainerService().StartSpace(space, template, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		status := http.StatusInternalServerError
+		if service.IsStartRefused(err) {
+			status = http.StatusBadRequest
+		}
+		rest.WriteResponse(status, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 

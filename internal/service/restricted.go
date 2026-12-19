@@ -1,9 +1,13 @@
 package service
 
 import (
+	"errors"
+	"fmt"
+
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
+	"gopkg.in/yaml.v3"
 )
 
 // Restricted spaces. Whether a space is restricted, and what its template
@@ -68,6 +72,52 @@ func resolvedRestrictions(space *model.Space, template *model.Template) *egress.
 		return &egress.Restrictions{}
 	}
 	return r
+}
+
+// StartRefusedError is a space start refused for what the space's template
+// says, not a failure of the platform: the request's fault, to report as
+// such.
+type StartRefusedError struct{ Reason string }
+
+func (e *StartRefusedError) Error() string { return e.Reason }
+
+// IsStartRefused reports whether err is, or wraps, a StartRefusedError.
+func IsStartRefused(err error) bool {
+	var refused *StartRefusedError
+	return errors.As(err, &refused)
+}
+
+// CheckStartRestrictions refuses to start a space whose template has a
+// restrictions block the space can't run with: on a platform that can't
+// restrict, where it would otherwise run as an ordinary space with a
+// network, or a block that, resolved for the space, is malformed. Template
+// saves refuse both, but a template can also arrive by restore, cluster
+// gossip, leaf sync or from a server that doesn't check, so every start is
+// checked. A spec that can't be resolved or read is left to the platform,
+// which fails it.
+func CheckStartRestrictions(space *model.Space, template *model.Template, user *model.User) error {
+	if template == nil || !egress.SpecRestricted(template.Job) {
+		return nil
+	}
+	if !egress.PlatformSupportsNetRestriction(template.Platform) {
+		return &StartRefusedError{Reason: fmt.Sprintf("the template %q has a restrictions block, but its platform (%s) cannot run restricted spaces; remove the block or use a platform that can", template.Name, template.Platform)}
+	}
+	if space == nil || user == nil {
+		return nil
+	}
+	vars, _ := database.GetInstance().GetTemplateVars()
+	job, err := model.ResolveVariables(template.Job, template, space, user, model.FilterVars(vars))
+	if err != nil {
+		return nil
+	}
+	var root yaml.Node
+	if yaml.Unmarshal([]byte(job), &root) != nil {
+		return nil
+	}
+	if _, _, err := egress.ParseRestrictions(job); err != nil {
+		return &StartRefusedError{Reason: fmt.Sprintf("the template %q has an invalid restrictions block: %v", template.Name, err)}
+	}
+	return nil
 }
 
 // GivesSSHKey reports whether the owner's SSH private key may be delivered

@@ -158,6 +158,15 @@ func (h *Helper) DeleteVolume(volume *model.Volume) error {
 }
 
 func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *model.User) error {
+	// A restrictions block the space can't run with refuses the start,
+	// rather than running it as an ordinary space or failing in the
+	// platform.
+	if err := service.CheckStartRestrictions(space, template, user); err != nil {
+		startlog.Begin(space.Id, "Starting %s", space.Name)
+		startlog.Error(space.Id, "Couldn't start the space: %v", err)
+		return err
+	}
+
 	db := database.GetInstance()
 
 	// A bridged KVM space with no IP cannot boot: the address is baked

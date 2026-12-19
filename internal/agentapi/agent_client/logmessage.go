@@ -41,14 +41,19 @@ func (c *AgentClient) SendStructuredLogMessage(service string, level msg.LogLeve
 	// Strip any trailing \r\n
 	message = strings.TrimRight(message, "\r\n")
 
-	select {
-	case c.logChannel <- &msg.LogMessage{
+	logMsg := &msg.LogMessage{
 		Service: service,
 		Level:   level,
 		Message: message,
 		Date:    time.Now(),
 		Fields:  fields,
-	}:
+	}
+	// Any process in the space can post a log record, of any size; cut it
+	// down so the server never refuses it.
+	msg.TrimLogMessage(logMsg)
+
+	select {
+	case c.logChannel <- logMsg:
 	default:
 		// Queue full, drop message
 	}

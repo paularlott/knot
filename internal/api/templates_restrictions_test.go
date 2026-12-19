@@ -151,3 +151,62 @@ func TestTemplateSaveValidatesRestrictions(t *testing.T) {
 		t.Errorf("unrelated spec issue: %d %s", code, res)
 	}
 }
+
+// A restore writes templates too: each is checked as a save is, and an
+// invalid one is skipped with its name in the errors while the rest are
+// restored.
+func TestRestoreTemplatesValidatesRestrictions(t *testing.T) {
+	setupDataAccessAudit(t)
+	db := database.GetInstance()
+	user := &model.User{Id: uuid.NewString(), Active: true, Roles: []string{model.RoleAdminUUID}}
+
+	tpl := func(platform, job string, deleted bool) *model.Template {
+		return &model.Template{Id: uuid.NewString(), Name: "rr-" + uuid.NewString()[:8], Platform: platform, Job: job, Active: true, IsDeleted: deleted, MaxUptimeUnit: "disabled", IdleTimeoutUnit: "disabled"}
+	}
+	nomad := tpl(model.PlatformNomad, "job \"x\" {}\nrestrictions: {}\n", false)
+	malformed := tpl(model.PlatformDocker, "image: x\nrestrictions:\n  colour: true\n", false)
+	valid := tpl(model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: [github.com:443]\n", false)
+	ordinary := tpl(model.PlatformNomad, "job \"x\" {}\n", false)
+	deleted := tpl(model.PlatformNomad, "job \"x\" {}\nrestrictions: {}\n", true)
+
+	var body strings.Builder
+	for _, x := range []*model.Template{nomad, malformed, valid, ordinary, deleted} {
+		b, _ := json.Marshal(x)
+		body.Write(b)
+		body.WriteString("\n")
+	}
+	req := filesRequest("POST", "/api/restore/templates", body.String(), user)
+	req.SetPathValue("kind", "templates")
+	rr := httptest.NewRecorder()
+	HandleRestoreKind(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("restore: %d %s", rr.Code, rr.Body.String())
+	}
+	var res struct {
+		Restored int      `json:"restored"`
+		Skipped  int      `json:"skipped"`
+		Errors   []string `json:"errors"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Restored != 3 || res.Skipped != 2 || len(res.Errors) != 2 {
+		t.Fatalf("result: %+v", res)
+	}
+	if !strings.Contains(res.Errors[0], "record 1") || !strings.Contains(res.Errors[0], nomad.Name) || !strings.Contains(res.Errors[0], "not supported on Nomad") {
+		t.Errorf("nomad error: %q", res.Errors[0])
+	}
+	if !strings.Contains(res.Errors[1], "record 2") || !strings.Contains(res.Errors[1], malformed.Name) || !strings.Contains(res.Errors[1], `unknown restrictions field "colour"`) {
+		t.Errorf("malformed error: %q", res.Errors[1])
+	}
+	for _, x := range []*model.Template{nomad, malformed} {
+		if got, err := db.GetTemplate(x.Id); err == nil && got != nil {
+			t.Errorf("%s was restored", x.Name)
+		}
+	}
+	for _, x := range []*model.Template{valid, ordinary, deleted} {
+		if got, err := db.GetTemplate(x.Id); err != nil || got == nil {
+			t.Errorf("%s was not restored: %v", x.Name, err)
+		}
+	}
+}

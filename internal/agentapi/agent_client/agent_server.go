@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -564,9 +565,10 @@ func (s *agentServer) flushLogBacklog(backlog []func(net.Conn) error) []func(net
 // serverListMutex, so they are read under the same lock to observe
 // reconnects and not race the teardown.
 //
-// It reports whether the message was sent; one that wasn't, because the
-// agent isn't connected to the server yet or the stream failed, is kept by
-// logWorker and sent once the connection is back.
+// It reports whether the message is done with: sent, or dropped as too
+// large to send. One that wasn't, because the agent isn't connected to the
+// server yet or the stream failed, is kept by logWorker and sent once the
+// connection is back.
 func (s *agentServer) sendOnLogConn(send func(net.Conn) error) bool {
 	s.agentClient.serverListMutex.RLock()
 	defer s.agentClient.serverListMutex.RUnlock()
@@ -588,6 +590,13 @@ func (s *agentServer) sendOnLogConn(send func(net.Conn) error) bool {
 	}
 
 	if err := send(s.logConn); err != nil {
+		// A message too large to send was not written, so the stream is
+		// still good; drop the message rather than keep it at the head of
+		// the backlog, where it would hold back everything after it.
+		if errors.Is(err, msg.ErrMessageTooLarge) {
+			log.Local().Warn("dropped a message too large to send to server", "server", s.address, "error", err)
+			return true
+		}
 		log.Local().Error("failed to send message to server", "server", s.address)
 		s.logConn.Close()
 		s.logConn = nil

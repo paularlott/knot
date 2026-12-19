@@ -392,3 +392,140 @@ func TestUpdateSSHPrivateKeyFailedWriteLeavesNoPartialKey(t *testing.T) {
 		t.Fatalf("key mode: %v, %v", info, err)
 	}
 }
+
+// crashSSHKeyUpdate runs updateSSHPrivateKeyIn with the process stopping, as
+// a crash would, when the nth file write (1-based; the record and the key are
+// each one write) begins: nothing after that point runs, not even error
+// handling. The write it stops in is not completed.
+func crashSSHKeyUpdate(t *testing.T, dir, privateKey string, n int) {
+	t.Helper()
+	type crash struct{}
+	prev := writeKeyContent
+	calls := 0
+	writeKeyContent = func(f *os.File, content []byte) (int, error) {
+		calls++
+		if calls == n {
+			panic(crash{})
+		}
+		return f.Write(content)
+	}
+	defer func() {
+		writeKeyContent = prev
+		r := recover()
+		if _, ok := r.(crash); !ok {
+			if r != nil {
+				panic(r)
+			}
+			t.Fatalf("update finished without reaching write %d", n)
+		}
+	}()
+	updateSSHPrivateKeyIn(dir, privateKey)
+}
+
+// A crash at any point while knot replaces its own key leaves knot's
+// ownership intact: the next delivery installs the owner's key, and a later
+// withdrawal removes it, rather than either being refused as a key the user
+// made.
+func TestUpdateSSHPrivateKeyCrashKeepsOwnership(t *testing.T) {
+	first := testSSHKeys(t)
+	second := testSSHKeySet(t, 1)
+	content := func(k string) string { return strings.TrimSpace(k) + "\n" }
+
+	cases := []struct {
+		name     string
+		from, to string // key file names
+	}{
+		{"same type", "id_ed25519", "id_ed25519"},
+		{"type change", "id_ed25519", "id_rsa"},
+	}
+	// Writes per update: 1 the transition record, 2 the key, 3 the final record.
+	for _, c := range cases {
+		for _, at := range []int{1, 2, 3} {
+			t.Run(c.name+"/write "+string(rune('0'+at)), func(t *testing.T) {
+				dir := t.TempDir()
+				oldKey := first[c.from]["knot"]
+				newKey := second[c.to]["knot"]
+				if err := updateSSHPrivateKeyIn(dir, oldKey); err != nil {
+					t.Fatal(err)
+				}
+
+				crashSSHKeyUpdate(t, dir, newKey, at)
+
+				// Whatever the crash left at the old key's path is knot's:
+				// the old key, untouched, or, once the key is written, the
+				// new one (same type) or nothing (old key removed).
+				got := readOrEmpty(t, filepath.Join(dir, c.from))
+				afterKey := at == 3
+				if got != content(oldKey) && !(afterKey && c.from == c.to && got == content(newKey)) && !(afterKey && c.from != c.to && got == "") {
+					t.Fatalf("crash left %s holding neither key: %q", c.from, got)
+				}
+
+				// The next delivery installs the owner's new key...
+				if err := updateSSHPrivateKeyIn(dir, newKey); err != nil {
+					t.Fatal(err)
+				}
+				if got := readOrEmpty(t, filepath.Join(dir, c.to)); got != content(newKey) {
+					t.Fatalf("owner's key not installed after a crash: %q", got)
+				}
+				if c.from != c.to && readOrEmpty(t, filepath.Join(dir, c.from)) != "" {
+					t.Fatalf("knot's old %s not removed after a crash", c.from)
+				}
+				if rec := readSSHPrivateKeyRecord(dir); rec.String() != c.to+" "+sshPrivateKeyHash([]byte(content(newKey)))+"\n" {
+					t.Fatalf("record after recovery = %q", rec.String())
+				}
+
+				// ...and withdrawing it removes it.
+				if err := updateSSHPrivateKeyIn(dir, ""); err != nil {
+					t.Fatal(err)
+				}
+				for _, name := range []string{c.from, c.to} {
+					if readOrEmpty(t, filepath.Join(dir, name)) != "" {
+						t.Fatalf("knot's %s not removed after a crash", name)
+					}
+				}
+			})
+		}
+	}
+}
+
+// A crash after the transition record is written, followed by the key being
+// withdrawn, removes knot's old key.
+func TestUpdateSSHPrivateKeyCrashThenWithdraw(t *testing.T) {
+	first := testSSHKeys(t)
+	second := testSSHKeySet(t, 1)
+	dir := t.TempDir()
+	if err := updateSSHPrivateKeyIn(dir, first["id_ecdsa"]["knot"]); err != nil {
+		t.Fatal(err)
+	}
+	crashSSHKeyUpdate(t, dir, second["id_ecdsa"]["knot"], 2)
+	if err := updateSSHPrivateKeyIn(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if readOrEmpty(t, filepath.Join(dir, "id_ecdsa")) != "" {
+		t.Fatal("knot's key not removed after a crash")
+	}
+	if _, err := os.Stat(filepath.Join(dir, sshPrivateKeyRecord)); !os.IsNotExist(err) {
+		t.Fatalf("record not removed: %v", err)
+	}
+}
+
+// A record written by an earlier agent (one line, one hash) is read as before.
+func TestUpdateSSHPrivateKeyReadsSingleHashRecord(t *testing.T) {
+	keys := testSSHKeys(t)
+	second := testSSHKeySet(t, 1)
+	dir := t.TempDir()
+	content := strings.TrimSpace(keys["id_rsa"]["knot"]) + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "id_rsa"), []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sshPrivateKeyRecord), []byte("id_rsa "+sshPrivateKeyHash([]byte(content))+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A different key of the same type replaces it: it is knot's.
+	if err := updateSSHPrivateKeyIn(dir, second["id_rsa"]["knot"]); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOrEmpty(t, filepath.Join(dir, "id_rsa")); got != strings.TrimSpace(second["id_rsa"]["knot"])+"\n" {
+		t.Fatal("key recorded by an earlier agent not replaced")
+	}
+}

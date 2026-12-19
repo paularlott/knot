@@ -98,6 +98,15 @@ func TestCreateTemplateToolKvm(t *testing.T) {
 			wantNetwork: nil,
 			wantInJob:   []string{"restrictions:", "github.com:443"},
 		},
+		{
+			name: "restricted with host devices",
+			params: map[string]interface{}{
+				"name": "vm", "platform": "kvm", "image": "ubuntu-26.04", "restricted": true,
+				"devices": []interface{}{"pci_0000_01_00_0", "usb_002_003"},
+			},
+			wantNetwork: nil,
+			wantInJob:   []string{"restrictions:", "pci_0000_01_00_0", "usb_002_003"},
+		},
 	}
 
 	for _, tt := range tests {

@@ -462,23 +462,29 @@ func writeRestrictionsIssues(w http.ResponseWriter, r *http.Request, platform, j
 	if len(issues) == 0 {
 		return false
 	}
-	response := SpecErrorResponse{Errors: make([]apiclient.ValidationError, 0, len(issues))}
-	messages := make([]string, 0, len(issues))
+	response := SpecErrorResponse{Error: restrictionsIssuesText(issues), Errors: make([]apiclient.ValidationError, 0, len(issues))}
 	for _, issue := range issues {
 		response.Errors = append(response.Errors, apiclient.ValidationError{
 			Field:   issue.Field,
 			Message: issue.Message,
 			Line:    issue.Line,
 		})
+	}
+	rest.WriteResponse(http.StatusBadRequest, w, r, response)
+	return true
+}
+
+// restrictionsIssuesText summarises restrictions issues in one line.
+func restrictionsIssuesText(issues []specvalidate.Issue) string {
+	messages := make([]string, 0, len(issues))
+	for _, issue := range issues {
 		if issue.Line > 0 {
 			messages = append(messages, fmt.Sprintf("line %d: %s", issue.Line, issue.Message))
 		} else {
 			messages = append(messages, issue.Message)
 		}
 	}
-	response.Error = "invalid restrictions: " + strings.Join(messages, "; ")
-	rest.WriteResponse(http.StatusBadRequest, w, r, response)
-	return true
+	return "invalid restrictions: " + strings.Join(messages, "; ")
 }
 
 func HandleValidateTemplate(w http.ResponseWriter, r *http.Request) {

@@ -15,6 +15,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/filestore"
+	"github.com/paularlott/knot/internal/specvalidate"
 	"github.com/paularlott/knot/internal/util/audit"
 	"github.com/paularlott/knot/internal/util/rest"
 )
@@ -426,7 +427,18 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 	case "cfg-values":
 		return plain(func() any { return &model.CfgValue{} }, func(v any) error { return db.SaveCfgValue(v.(*model.CfgValue)) })
 	case "templates":
-		return plain(func() any { return &model.Template{} }, func(v any) error { return db.SaveTemplate(v.(*model.Template), nil) })
+		return plain(func() any { return &model.Template{} }, func(v any) error {
+			template := v.(*model.Template)
+			// As on any template save, a restrictions block the platform
+			// can't honour, or a malformed one, is refused. A deleted
+			// template is kept as it was: it starts no spaces.
+			if !template.IsDeleted {
+				if issues := specvalidate.ValidateRestrictions(template.Platform, template.Job); len(issues) > 0 {
+					return fmt.Errorf("template %q: %s", template.Name, restrictionsIssuesText(issues))
+				}
+			}
+			return db.SaveTemplate(template, nil)
+		})
 	case "template-vars":
 		return plain(func() any { return &model.TemplateVar{} }, func(v any) error { return db.SaveTemplateVar(v.(*model.TemplateVar)) })
 	case "volumes":

@@ -1,7 +1,10 @@
 package agent_service_api
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -29,11 +32,11 @@ func ListenAndServe(agent *agent_client.AgentClient) {
 	go func() {
 
 		router := http.NewServeMux()
-		router.HandleFunc("POST /logs", handleLogMessage)
-		router.HandleFunc("POST /gelf", handleGelf)
-		router.HandleFunc("POST /loki/api/v1/push", handleLoki)
-		router.HandleFunc("POST /insert/jsonline", handleVictoriaLogs)
-		router.HandleFunc("POST /event", unlessLocked(handleEvent))
+		router.HandleFunc("POST /logs", limitBody(handleLogMessage))
+		router.HandleFunc("POST /gelf", limitBody(handleGelf))
+		router.HandleFunc("POST /loki/api/v1/push", limitBody(handleLoki))
+		router.HandleFunc("POST /insert/jsonline", limitBody(handleVictoriaLogs))
+		router.HandleFunc("POST /event", unlessLocked(limitBody(handleEvent)))
 		router.HandleFunc("GET /packages/knot.zip", handlePackageKnotZip)
 		router.HandleFunc("GET /packages/libs.zip", unlessLocked(handlePackageLibsZip))
 		router.HandleFunc("GET /connect", handleConnect)
@@ -50,4 +53,35 @@ func ListenAndServe(agent *agent_client.AgentClient) {
 			log.WithError(err).Fatal("log sink")
 		}
 	}()
+}
+
+// maxRequestBody caps the body of a request to the agent's local log and
+// event endpoints. Any process in the space can post to them; a log batch
+// is rarely more than a few hundred kilobytes, and each record is trimmed
+// to well under the server's limit before it is sent (see
+// msg.TrimLogMessage).
+const maxRequestBody = 8 << 20 // 8 MiB
+
+// limitBody reads the request body, up to maxRequestBody, before the
+// handler runs, and answers 413 for a larger one.
+func limitBody(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.ContentLength > maxRequestBody {
+			http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequestBody))
+		r.Body.Close()
+		if err != nil {
+			var tooLarge *http.MaxBytesError
+			if errors.As(err, &tooLarge) {
+				http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+				return
+			}
+			http.Error(w, "failed to read request body", http.StatusBadRequest)
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		next(w, r)
+	}
 }

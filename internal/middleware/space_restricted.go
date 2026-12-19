@@ -12,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/netrestrictenv"
 	"github.com/paularlott/knot/internal/util/rest"
+	"github.com/paularlott/knot/internal/util/validate"
 )
 
 // A restricted space may use the knot API from inside only for what is
@@ -42,7 +43,15 @@ func restrictedAllows(r *http.Request, space *model.Space, res *egress.Restricti
 	if path.Clean(p) != p {
 		return false
 	}
-	own := func(ref string) bool { return ref != "" && (ref == space.Id || ref == space.Name) }
+	// Handlers resolve a reference that is a UUID (validate.UUID) as an
+	// id, and anything else as a name; match the same way, so a space
+	// named like another's id cannot pass for it.
+	own := func(ref string) bool {
+		if validate.UUID(ref) {
+			return ref == space.Id
+		}
+		return ref != "" && ref == space.Name
+	}
 
 	// Plumbing: the liveness checks, which say nothing about the user.
 	if (p == "/health" || p == "/api/ping") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {

@@ -133,7 +133,8 @@ func validateLocalContainerJob(job string) []Issue {
 				issues = append(issues, Issue{Field: "job", Line: valNode.Line, Message: "image must be set"})
 			}
 		case egress.BlockName:
-			issues = append(issues, validateRestrictions(valNode)...)
+			// Template expressions are checked at start, as on save.
+			issues = append(issues, checkRestrictions(valNode, true)...)
 		case "ports":
 			issues = append(issues, validateStringList(valNode, "ports", validatePortMapping)...)
 		case "volumes":
@@ -274,31 +275,18 @@ func containerRestrictionConflicts(mapping *yaml.Node) []Issue {
 }
 
 // kvmRestrictionConflicts reports the keys of a restricted KVM spec that a
-// restricted virtual machine can't have: it has no network device.
+// restricted virtual machine can't have: it has no network device. Host
+// devices are the template author's to pass through.
 func kvmRestrictionConflicts(mapping *yaml.Node) []Issue {
 	if restrictionsBlock(mapping) == nil {
 		return nil
 	}
-	networkLine, devicesLine := 0, 0
 	for i := 0; i+1 < len(mapping.Content); i += 2 {
-		keyNode, valNode := mapping.Content[i], mapping.Content[i+1]
-		switch keyNode.Value {
-		case "network":
-			networkLine = keyNode.Line
-		case "devices":
-			if notEmpty(valNode) {
-				devicesLine = keyNode.Line
-			}
+		if keyNode := mapping.Content[i]; keyNode.Value == "network" {
+			return []Issue{{Field: "job", Line: keyNode.Line, Message: "network cannot be used in a restricted virtual machine, which has no network device"}}
 		}
 	}
-	var issues []Issue
-	if networkLine > 0 {
-		issues = append(issues, Issue{Field: "job", Line: networkLine, Message: "network cannot be used in a restricted virtual machine, which has no network device"})
-	}
-	if devicesLine > 0 {
-		issues = append(issues, Issue{Field: "job", Line: devicesLine, Message: "devices cannot be used in a restricted virtual machine: a device passed through can be a network card"})
-	}
-	return issues
+	return nil
 }
 
 // notEmpty reports whether a spec value says anything: not null, an empty
@@ -313,18 +301,12 @@ func notEmpty(node *yaml.Node) bool {
 	return true
 }
 
-// validateRestrictions checks a restrictions block: an optional network
-// entry with an allow list of host:port entries, optional user_secrets,
-// ssh_key and events booleans, and an optional update_custom_fields list of
-// field names.
-func validateRestrictions(node *yaml.Node) []Issue {
-	return checkRestrictions(node, false)
-}
-
-// checkRestrictions is validateRestrictions; with allowTemplated set, a
-// value written as a template expression (${{ ... }}) is left to the start
-// of a space, which checks the block after the space's variables and custom
-// fields are resolved into it.
+// checkRestrictions checks a restrictions block: an optional network entry
+// with an allow list of host:port entries, optional user_secrets, ssh_key
+// and events booleans, and an optional update_custom_fields list of field
+// names. With allowTemplated set, a value written as a template expression
+// (${{ ... }}) is left to the start of a space, which checks the block after
+// the space's variables and custom fields are resolved into it.
 func checkRestrictions(node *yaml.Node, allowTemplated bool) []Issue {
 	skip := func(n *yaml.Node) bool {
 		return allowTemplated && n.Kind == yaml.ScalarNode && strings.Contains(n.Value, "${{")
@@ -451,7 +433,8 @@ func validateKvmJob(job string) []Issue {
 			issues = append(issues, validateStringList(valNode, "devices", validateKvmDevice)...)
 		case egress.BlockName:
 			restricted = true
-			issues = append(issues, validateRestrictions(valNode)...)
+			// Template expressions are checked at start, as on save.
+			issues = append(issues, checkRestrictions(valNode, true)...)
 		case "name", "hostname":
 			// accepted, not validated
 		default:

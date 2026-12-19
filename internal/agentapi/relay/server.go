@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/paularlott/knot/internal/dns"
@@ -143,6 +145,20 @@ func localDialAddress(listen string) string {
 	return net.JoinHostPort(host, port)
 }
 
+// dialLiveSocket is how Start checks an existing relay socket; tests
+// replace it.
+var dialLiveSocket = func(path string) (net.Conn, error) {
+	return net.DialTimeout("unix", path, liveSocketDialTimeout)
+}
+
+// staleSocketDialError reports whether a failed dial of an existing relay
+// socket shows that nothing serves it: the connection was refused, or the
+// socket no longer exists.
+func staleSocketDialError(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, errConnRefusedOS) ||
+		errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOENT)
+}
+
 // Start creates the socket directory and socket, and serves connections in
 // the background. The socket is made connectable by any uid, since the
 // agent in a space runs as an arbitrary user; it only ever reaches agent
@@ -166,10 +182,18 @@ func (s *Server) Start() error {
 	// answers on belongs to another knot server configured with the same
 	// socket directory: taking it over would cut that server's restricted
 	// spaces off, so refuse instead.
+	// Only a refused connection, or a socket gone since the Lstat, shows
+	// nothing is serving it; any other dial error, such as EAGAIN from a
+	// live server's full backlog under load, or a timeout, says nothing
+	// either way, so refuse rather than risk taking over a live socket.
 	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 {
-		if c, err := net.DialTimeout("unix", path, liveSocketDialTimeout); err == nil {
+		c, err := dialLiveSocket(path)
+		if err == nil {
 			c.Close()
 			return fmt.Errorf("another knot server is using the relay socket at %s", path)
+		}
+		if !staleSocketDialError(err) {
+			return fmt.Errorf("cannot tell whether another knot server is using the relay socket at %s: %w", path, err)
 		}
 		os.Remove(path)
 	}

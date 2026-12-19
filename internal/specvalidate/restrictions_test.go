@@ -13,6 +13,12 @@ func TestValidateRestrictionsBlock(t *testing.T) {
 		{model.PlatformDocker, "image: x\nrestrictions:\n"},
 		{model.PlatformApple, "image: x\nrestrictions:\n  network:\n    allow: [github.com:443, \"*.npmjs.org:443\", 10.0.0.5:5432]\n  user_secrets: true\n  ssh_key: false\n  events: true\n  update_custom_fields: [status, branch]\n"},
 		{model.PlatformKvm, "image: ubuntu-26.04\nrestrictions: {}\n"},
+		// Host devices and host paths are the template author's choice.
+		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0, usb_002_003]\n"},
+		{model.PlatformDocker, "image: x\nrestrictions: {}\nprivileged: true\ndevices: [\"/dev/fuse:/dev/fuse\"]\ncap_add: [CAP_SYS_ADMIN]\nvolumes: [\"/srv:/srv\"]\n"},
+		// Template expressions in the block are checked at start, as on save.
+		{model.PlatformDocker, "image: x\nrestrictions:\n  network:\n    allow: [\"${{ fields.host }}:443\", github.com:443]\n  ssh_key: ${{ .custom.ssh }}\n"},
+		{model.PlatformKvm, "image: x\nrestrictions:\n  network:\n    allow: ${{ .custom.allow }}\n  update_custom_fields: [\"${{ .custom.f }}\"]\n"},
 		// An ordinary container keeps its network.
 		{model.PlatformDocker, "image: x\nnetwork: bridge\nports: [\"80:80\"]\n"},
 	}
@@ -37,7 +43,6 @@ func TestValidateRestrictionsBlock(t *testing.T) {
 		{model.PlatformDocker, "image: x\nrestrictions: {}\ndns: [1.1.1.1]\n", "dns cannot be used"},
 		{model.PlatformDocker, "image: x\nrestrictions: {}\nadd_host: [\"a:1.2.3.4\"]\n", "add_host cannot be used"},
 		{model.PlatformKvm, "image: x\nrestrictions: {}\nnetwork:\n  mode: nat\n", "network cannot be used in a restricted virtual machine"},
-		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0]\n", "devices cannot be used in a restricted virtual machine"},
 	}
 	for _, c := range invalid {
 		issues := ValidateTemplateSpec(c.platform, c.job, "")
@@ -80,6 +85,8 @@ func TestValidateRestrictions(t *testing.T) {
 		{model.PlatformApple, "image: x\nrestrictions:\n"},
 		{model.PlatformContainer, "image: x\nrestrictions: {}\n"},
 		{model.PlatformKvm, "image: x\nrestrictions: {}\n"},
+		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0]\n"},
+		{model.PlatformDocker, "image: x\nrestrictions: {}\nprivileged: true\ndevices: [\"/dev/fuse:/dev/fuse\"]\nvolumes: [\"/srv:/srv\"]\n"},
 		// Unparsable before variables are resolved: left to the start.
 		{model.PlatformDocker, "image: x\nrestrictions: {}\n${{ if .custom.x }}\n  bad: [\n${{ end }}\n"},
 		// Values written as template expressions are checked once resolved.
@@ -106,7 +113,6 @@ func TestValidateRestrictions(t *testing.T) {
 		{model.PlatformContainer, "image: x\nrestrictions: {}\nadd_host: [\"a:1.2.3.4\"]\n", "add_host cannot be used"},
 		{model.PlatformKvm, "image: x\nrestrictions:\n  ssh: true\n", `unknown restrictions field "ssh"`},
 		{model.PlatformKvm, "image: x\nrestrictions: {}\nnetwork:\n  mode: nat\n", "network cannot be used in a restricted virtual machine"},
-		{model.PlatformKvm, "image: x\nrestrictions: {}\ndevices: [pci_0000_01_00_0]\n", "devices cannot be used in a restricted virtual machine"},
 	}
 	for _, c := range refused {
 		issues := ValidateRestrictions(c.platform, c.job)

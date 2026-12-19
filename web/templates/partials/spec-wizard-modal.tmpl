@@ -104,7 +104,7 @@
 
         <!-- VM Network (KVM only) — part of the job spec's `network:` block,
              written into the YAML on Apply alongside the other fields. -->
-        <fieldset x-show="formData.platform === 'kvm' && !wizardIsRestricted()" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+        <fieldset x-show="formData.platform === 'kvm'" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
           <legend class="text-sm font-medium text-gray-900 dark:text-white px-2">VM Network</legend>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
@@ -156,7 +156,7 @@
         </fieldset>
 
         <!-- Host Devices (KVM only) — PCI/USB passthrough entries -->
-        <fieldset aria-labelledby="sw-legend-host-devices" x-show="formData.platform === 'kvm' && !wizardIsRestricted()" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+        <fieldset aria-labelledby="sw-legend-host-devices" x-show="formData.platform === 'kvm'" x-cloak class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
           <div class="flex items-center gap-2 mb-2">
             <span id="sw-legend-host-devices" class="text-sm font-medium text-gray-900 dark:text-white px-2">Host Devices</span>
             <button type="button" @click="wizardAddHostDevice()" class="text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg text-sm p-1.5">

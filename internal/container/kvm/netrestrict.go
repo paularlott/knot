@@ -38,11 +38,9 @@ func checkRestriction(job string, template *model.Template, spec *jobSpec) error
 		}
 		return nil
 	}
+	// Host devices are passed through as the template asks: they are the
+	// template author's choice.
 	spec.netRestricted = true
-	if len(spec.Devices) > 0 {
-		// A device passed through can be a network card.
-		return fmt.Errorf("a restricted virtual machine cannot have host devices passed through")
-	}
 	if template.KvmNetworkMode != "" && !template.IsKvmNoNetwork() {
 		return fmt.Errorf("a restricted virtual machine cannot have a network block")
 	}
@@ -175,8 +173,8 @@ func DomainForCID(cid uint32) string {
 }
 
 // restrictedDomainNeedsRedefine reports whether an existing domain must be
-// redefined before a restricted space boots in it: it has a NIC or a host
-// device, or no vsock device. The template hash normally catches a change
+// redefined before a restricted space boots in it: it has a NIC, a host
+// device the template doesn't pass through, or no vsock device. The template hash normally catches a change
 // to restriction, but a domain from the space's earlier life may differ;
 // redefining makes it again from the current template, over the same
 // disk. A domain that cannot be read is redefined.
@@ -188,7 +186,8 @@ func (c *KVMClient) restrictedDomainNeedsRedefine(ctx context.Context, domain st
 	if err != nil {
 		return true
 	}
-	if strings.Contains(xml, "<interface") || strings.Contains(xml, "<hostdev") || !strings.Contains(xml, "<vsock") {
+	strayHostdev := len(spec.Devices) == 0 && strings.Contains(xml, "<hostdev")
+	if strings.Contains(xml, "<interface") || strayHostdev || !strings.Contains(xml, "<vsock") {
 		c.logger.Info("existing domain is not restricted, redefining it", "domain", domain)
 		return true
 	}

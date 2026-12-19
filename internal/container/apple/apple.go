@@ -214,6 +214,15 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 			}
 		}()
 
+		// The restricted space's agent must match the architecture the
+		// image runs as, known only once the image is pulled.
+		if iso != nil {
+			if err := iso.writeAgent(ctx, spec.Image); err != nil {
+				c.logger.Error("preparing restricted space, error:", "space_id", space.Id, "error", err)
+				return
+			}
+		}
+
 		args := []string{"run", "-d", "--name", spec.ContainerName}
 
 		// Inject port env vars from template, overwriting any existing values

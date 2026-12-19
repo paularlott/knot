@@ -1,7 +1,10 @@
 package apple
 
 import (
+	"context"
+	"errors"
 	"reflect"
+	goruntime "runtime"
 	"strings"
 	"testing"
 )
@@ -15,11 +18,15 @@ func TestCheckRestrictedSpec(t *testing.T) {
 		t.Error("dns_search kept on a restricted space")
 	}
 	cases := map[string]*jobSpec{
-		"network":        {Network: "default"},
-		"publish":        {Ports: []string{"8080:80"}},
-		"dns":            {DNS: []string{"1.1.1.1"}},
-		"add_host":       {AddHost: []string{"a:1.2.3.4"}},
-		"volume on /tmp": {Volumes: []string{"scratch:/tmp/"}},
+		"network":                         {Network: "default"},
+		"publish":                         {Ports: []string{"8080:80"}},
+		"dns":                             {DNS: []string{"1.1.1.1"}},
+		"add_host":                        {AddHost: []string{"a:1.2.3.4"}},
+		"volume on /tmp":                  {Volumes: []string{"scratch:/tmp/"}},
+		"volume on the agent socket":      {Volumes: []string{"/Users/me/sock:/tmp/.knot-agent.sock"}},
+		"volume on the agent socket, ro":  {Volumes: []string{"scratch:/tmp//.knot-agent.sock:ro"}},
+		"sourceless volume on the socket": {Volumes: []string{"/tmp/.knot-agent.sock"}},
+		"sourceless volume on /tmp":       {Volumes: []string{"/tmp"}},
 	}
 	for name, spec := range cases {
 		if err := checkRestrictedSpec(spec); err == nil {
@@ -55,5 +62,62 @@ func TestArchFromInspect(t *testing.T) {
 	}
 	if got := archFromInspect([]byte("not json"), "arm64"); got != "arm64" {
 		t.Errorf("unparseable: %s", got)
+	}
+}
+
+// An image not yet on the host is pulled before its architecture is read, so
+// the first start of an image with no variant for the host gets the agent
+// for the image's architecture.
+func TestImageArchitecturePullsFirst(t *testing.T) {
+	other := "amd64"
+	if goruntime.GOARCH == "amd64" {
+		other = "arm64"
+	}
+	otherOnly := []byte(`[{"variants":[{"config":{"architecture":"` + other + `"}}]}]`)
+
+	prev := appleImageCommand
+	t.Cleanup(func() { appleImageCommand = prev })
+	fake := func(present, pullFails bool) *[]string {
+		var calls []string
+		appleImageCommand = func(_ context.Context, args ...string) ([]byte, error) {
+			calls = append(calls, args[0])
+			switch args[0] {
+			case "inspect":
+				if !present {
+					return nil, errors.New("image not found")
+				}
+				return otherOnly, nil
+			case "pull":
+				if pullFails {
+					return nil, errors.New("pull failed")
+				}
+				present = true
+				return nil, nil
+			}
+			t.Fatalf("unexpected command %v", args)
+			return nil, nil
+		}
+		return &calls
+	}
+
+	calls := fake(false, false)
+	if got := imageArchitecture(context.Background(), "img"); got != other {
+		t.Errorf("image not yet pulled: arch %s, want %s", got, other)
+	}
+	if want := []string{"inspect", "pull", "inspect"}; !reflect.DeepEqual(*calls, want) {
+		t.Errorf("commands %v, want %v", *calls, want)
+	}
+
+	calls = fake(true, false)
+	if got := imageArchitecture(context.Background(), "img"); got != other {
+		t.Errorf("image present: arch %s, want %s", got, other)
+	}
+	if want := []string{"inspect"}; !reflect.DeepEqual(*calls, want) {
+		t.Errorf("present image: commands %v, want %v", *calls, want)
+	}
+
+	fake(false, true)
+	if got := imageArchitecture(context.Background(), "img"); got != goruntime.GOARCH {
+		t.Errorf("pull failed: arch %s, want the host's", got)
 	}
 }
