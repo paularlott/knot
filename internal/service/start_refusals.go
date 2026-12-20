@@ -10,11 +10,13 @@ import (
 )
 
 // StartRefusals remembers the spaces whose automatic start was refused
-// (IsStartRefused), so a loop that starts spaces (the schedule, Knot Pro's
-// failed-node migration) doesn't try them again every pass: a refusal comes
-// from the template's restrictions block, resolved for the space with the
-// template variables, and holds until the template, the space or the
-// variables change. The zero value is ready to use.
+// (IsStartRefused), so a loop that starts spaces (the schedule, the pool
+// sweep, Knot Pro's failed-node migration) doesn't try them again every
+// pass: a refusal comes from the template's restrictions block, resolved for
+// the space with the template variables and, for a space in a stack, its
+// siblings (.stack.*, BuildStackVariableData), and holds until the template,
+// the space, the variables or a sibling change. The zero value is ready to
+// use.
 type StartRefusals struct {
 	mu      sync.Mutex
 	refused map[string]string // space id to the version refused
@@ -38,30 +40,61 @@ func TemplateVarsVersion() string {
 	return fmt.Sprintf("%d@%v", len(vars), latest)
 }
 
+// stackVersion identifies the space's stack siblings, whose fields a job
+// spec can refer to (${{ .stack.<key>.custom.<field> }} and the like, see
+// BuildStackVariableData): the count and latest update time of the spaces
+// of the same stack and owner, found as the resolver finds them, so a
+// sibling added, removed or changed (a custom field set moves its
+// UpdatedAt) changes it. "" for a space not in a stack.
+func stackVersion(space *model.Space) string {
+	if space.Stack == "" {
+		return ""
+	}
+	spaces, err := database.GetInstance().GetSpacesForUser(space.UserId)
+	if err != nil {
+		return "error"
+	}
+	count := 0
+	var latest hlc.Timestamp
+	for _, s := range spaces {
+		if s == nil || s.IsDeleted || s.Stack != space.Stack {
+			continue
+		}
+		count++
+		if s.UpdatedAt > latest {
+			latest = s.UpdatedAt
+		}
+	}
+	return fmt.Sprintf("%d@%v", count, latest)
+}
+
 // refusalVersion identifies what a refusal was decided on: the template's
-// and the space's update times and the template variables' version.
+// and the space's update times, the template variables' version and, for a
+// space in a stack, its siblings' version (stackVersion). It reads the
+// database for a stacked space, so it is only built for a space refused
+// before (Skip) or being refused (Record), never for every space.
 func refusalVersion(space *model.Space, template *model.Template, varsVersion string) string {
-	return fmt.Sprintf("%v/%v/%s", template.UpdatedAt, space.UpdatedAt, varsVersion)
+	return fmt.Sprintf("%v/%v/%s/%s", template.UpdatedAt, space.UpdatedAt, varsVersion, stackVersion(space))
 }
 
 // Skip reports whether the space's start was refused for this version of
-// its template, the space and the template variables.
+// its template, the space, the template variables and its stack siblings.
 func (r *StartRefusals) Skip(space *model.Space, template *model.Template, varsVersion string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	v, ok := r.refused[space.Id]
+	r.mu.Unlock()
 	return ok && v == refusalVersion(space, template, varsVersion)
 }
 
 // Record remembers the space's start was refused for this version; it
 // reports whether that is new, so the refusal is logged once per version.
 func (r *StartRefusals) Record(space *model.Space, template *model.Template, varsVersion string) bool {
+	v := refusalVersion(space, template, varsVersion)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.refused == nil {
 		r.refused = map[string]string{}
 	}
-	v := refusalVersion(space, template, varsVersion)
 	if r.refused[space.Id] == v {
 		return false
 	}

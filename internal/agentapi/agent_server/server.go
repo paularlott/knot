@@ -358,8 +358,8 @@ func checkSchedules() {
 
 					if !template.IsManual() && template.ScheduleEnabled && template.AutoStart && template.AllowedBySchedule() {
 						// A start refused for this version of the template,
-						// the space and the template variables is not tried
-						// again until one changes.
+						// the space, the template variables and its stack
+						// siblings is not tried again until one changes.
 						if varsVersion == "" {
 							varsVersion = service.TemplateVarsVersion()
 						}
@@ -405,7 +405,7 @@ func checkSchedules() {
 						transport.UnlockResource(space.Id, unlockToken)
 						if service.IsStartRefused(err) {
 							if scheduledStartRefusals.Record(space, template, varsVersion) {
-								logger.WithError(err).Warn("scheduled start refused; not retried until the template, the space or the template variables change", "space_id", space.Id, "space_name", space.Name)
+								logger.WithError(err).Warn("scheduled start refused; not retried until the template, the space, the template variables or a stack sibling change", "space_id", space.Id, "space_name", space.Name)
 							}
 						}
 					}

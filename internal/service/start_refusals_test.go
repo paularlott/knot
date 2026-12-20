@@ -107,3 +107,78 @@ func TestTemplateVarsVersion(t *testing.T) {
 		t.Fatal("removing a variable did not change the version")
 	}
 }
+
+// A job spec can refer to a stack sibling's fields (.stack.<key>.*), so a
+// stacked space's refusal is tried again when a sibling changes, is added
+// or is removed; a space not in a stack is unaffected by those changes.
+func TestStartRefusalsStackSiblings(t *testing.T) {
+	prev := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}})
+	t.Cleanup(func() { config.SetServerConfig(prev) })
+	db := database.GetInstance()
+	user := newTestUser(t)
+
+	save := func(s *model.Space) {
+		t.Helper()
+		if err := db.SaveSpace(s, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tpl := &model.Template{Id: "refusal-stack-tpl", UpdatedAt: hlc.Now()}
+	app := &model.Space{Id: "refusal-stack-app", Name: "rs-app", UserId: user.Id, Stack: "refusal-stack", StackPrefix: "rs", UpdatedAt: hlc.Now()}
+	sib := &model.Space{Id: "refusal-stack-db", Name: "rs-db", UserId: user.Id, Stack: "refusal-stack", StackPrefix: "rs", UpdatedAt: hlc.Now()}
+	lone := &model.Space{Id: "refusal-lone", Name: "lone", UserId: user.Id, UpdatedAt: hlc.Now()}
+	save(app)
+	save(sib)
+	save(lone)
+	vars := "1@1"
+
+	var r StartRefusals
+	r.Record(app, tpl, vars)
+	r.Record(lone, tpl, vars)
+	if !r.Skip(app, tpl, vars) || !r.Skip(lone, tpl, vars) {
+		t.Fatal("refused spaces were not skipped")
+	}
+
+	// A sibling's custom field is set (as SetSpaceCustomField does): the
+	// stacked space is tried again, the unstacked one is still skipped.
+	sib.CustomFields = []model.SpaceCustomField{{Name: "password", Value: "x"}}
+	sib.UpdatedAt = hlc.Now()
+	if err := db.SaveSpace(sib, []string{"CustomFields", "UpdatedAt"}); err != nil {
+		t.Fatal(err)
+	}
+	if r.Skip(app, tpl, vars) {
+		t.Fatal("skipped after a stack sibling's field changed")
+	}
+	if !r.Skip(lone, tpl, vars) {
+		t.Fatal("an unstacked space was tried again after another space changed")
+	}
+	if !r.Record(app, tpl, vars) {
+		t.Fatal("a refusal after the sibling changed was not reported new")
+	}
+	if !r.Skip(app, tpl, vars) {
+		t.Fatal("a refused stacked space was not skipped")
+	}
+
+	// A space of another stack changes: still skipped.
+	other := &model.Space{Id: "refusal-other", Name: "os-db", UserId: user.Id, Stack: "other-stack", UpdatedAt: hlc.Now()}
+	save(other)
+	if !r.Skip(app, tpl, vars) {
+		t.Fatal("skipped no longer after a space of another stack changed")
+	}
+
+	// A sibling is added: tried again.
+	added := &model.Space{Id: "refusal-stack-cache", Name: "rs-cache", UserId: user.Id, Stack: "refusal-stack", StackPrefix: "rs", UpdatedAt: hlc.Now()}
+	save(added)
+	if r.Skip(app, tpl, vars) {
+		t.Fatal("skipped after a stack sibling was added")
+	}
+	r.Record(app, tpl, vars)
+
+	// A sibling is removed: tried again.
+	added.IsDeleted = true
+	save(added)
+	if r.Skip(app, tpl, vars) {
+		t.Fatal("skipped after a stack sibling was removed")
+	}
+}
