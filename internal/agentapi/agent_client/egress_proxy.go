@@ -94,7 +94,7 @@ func (c *AgentClient) openEgressStream(host string, port uint16) (net.Conn, erro
 
 	var errs []error
 	for _, s := range servers {
-		stream, err := s.muxSession.Open()
+		stream, err := s.openStream()
 		if err != nil {
 			errs = append(errs, err)
 			continue

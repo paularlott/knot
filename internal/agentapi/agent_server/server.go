@@ -145,7 +145,7 @@ func queueDisconnectedSpaceReconcileAfter(spaceId string, initialDelay time.Dura
 		time.Sleep(initialDelay)
 
 		for {
-			if GetSession(spaceId) != nil {
+			if hasSession(spaceId) {
 				return
 			}
 
@@ -537,15 +537,7 @@ func updateAgentHealthConfigForTemplate(template *model.Template) {
 		return
 	}
 
-	config := &msg.HealthConfig{
-		HealthCheckType:          template.HealthCheckType,
-		HealthCheckConfig:        template.HealthCheckConfig,
-		HealthCheckSkipSSLVerify: template.HealthCheckSkipSSLVerify,
-		HealthCheckTimeout:       template.HealthCheckTimeout,
-		HealthCheckInterval:      template.HealthCheckInterval,
-		HealthCheckMaxFailures:   template.HealthCheckMaxFailures,
-		HealthCheckAutoRestart:   template.HealthCheckAutoRestart,
-	}
+	config := agentHealthConfig(template)
 
 	logger := log.WithGroup("agent")
 	for _, space := range spaces {
@@ -558,7 +550,7 @@ func updateAgentHealthConfigForTemplate(template *model.Template) {
 			continue
 		}
 
-		if err := session.SendUpdateHealthConfig(config); err != nil {
+		if err := session.SendUpdateHealthConfig(&config); err != nil {
 			logger.WithError(err).Error("failed to update live agent health config", "space_id", space.Id, "space_name", space.Name)
 			continue
 		}
@@ -639,14 +631,14 @@ func ExpireSession(spaceId string, session *Session) {
 	removeSession(spaceId, session, true, false)
 }
 
-// GetSession retrieves the agent session associated with the given spaceId.
-// If an agent session is found for the provided spaceId,
-// it returns the session; otherwise, it returns nil.
+// GetSession returns the session of the space's agent, or nil if the agent
+// isn't connected. One that is still registering isn't: its session has no
+// mux yet to reach it by.
 func GetSession(spaceId string) *Session {
 	sessionMutex.RLock()
 	defer sessionMutex.RUnlock()
 
-	if session, ok := sessions[spaceId]; ok {
+	if session, ok := sessions[spaceId]; ok && session.MuxSession != nil {
 		return session
 	}
 

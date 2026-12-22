@@ -96,6 +96,11 @@ func getPoolSession(spaceID string) *PoolSessionState {
 	return poolSessionProvider(spaceID)
 }
 
+// HasAgent reports whether a space's agent is connected to this server.
+func HasAgent(spaceID string) bool {
+	return getPoolSession(spaceID) != nil
+}
+
 func GetPoolService() *PoolService {
 	if poolService == nil {
 		poolService = &PoolService{

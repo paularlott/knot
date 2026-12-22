@@ -23,6 +23,10 @@ import (
 
 // cloudInitData is the NoCloud seed content for a space's VM.
 type cloudInitData struct {
+	// SeedHash covers everything the VM is given except the password's bcrypt
+	// hash, which differs every time. It stays on the host: it covers the
+	// password itself.
+	SeedHash      string
 	UserData      string
 	NetworkConfig string
 	MetaData      string
@@ -214,9 +218,12 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 		"shell":         "/bin/bash",
 		"lock_passwd":   true,
 	}
+	var passwd string
 	if user.ServicePassword != "" {
 		if hash, err := bcrypt.GenerateFromPassword([]byte(user.ServicePassword), bcrypt.DefaultCost); err == nil {
-			osUserEntry["passwd"] = string(hash)
+			passwd = string(hash)
+			// Not "passwd", which cloud-init ignores for an account the VM has.
+			osUserEntry["hashed_passwd"] = passwd
 			osUserEntry["lock_passwd"] = false
 		}
 	}
@@ -277,8 +284,11 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 		proxyEnv := container.RemoveEnv(container.NetRestrictionEnv(relay.VsockDialSpec(cfg.RestrictedVsockPort), netrestrictenv.EgressProxyPort()),
 			netrestrictenv.DialEnvVar, netrestrictenv.EgressProxyPortEnvVar)
 		var profile, environment strings.Builder
+		var names []string
 		profile.WriteString("# written by knot: this restricted VM reaches the network only through the agent's egress proxy\n")
 		for _, entry := range proxyEnv {
+			name, _, _ := strings.Cut(entry, "=")
+			names = append(names, name)
 			profile.WriteString("export " + quoteEnvEntry(entry) + "\n")
 			// pam_env reads /etc/environment for every session, including
 			// commands run over SSH without a login shell, such as the
@@ -310,16 +320,19 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 				"content":     profile.String(),
 			},
 			map[string]interface{}{
-				"path":    "/etc/environment",
-				"append":  true,
-				"content": environment.String(),
+				"path":        "/etc/knot/environment",
+				"owner":       "root:root",
+				"permissions": "0644",
+				"content":     environment.String(),
 			},
 		)
 		// runcmd runs once per instance, before the agent is enabled; the
 		// resolv.conf replaces systemd-resolved's stub, which has no
-		// upstream to ask.
+		// upstream to ask. A new instance on the same disk replaces the proxy
+		// variables in /etc/environment rather than adding them again.
 		ud.RunCmd = append([]string{
 			"rm -f /etc/resolv.conf && cp /etc/knot/resolv.conf /etc/resolv.conf",
+			"touch /etc/environment; grep -vE '^(" + strings.Join(names, "|") + ")=' /etc/environment | cat - /etc/knot/environment > /run/knot-environment && cat /run/knot-environment > /etc/environment",
 		}, ud.RunCmd...)
 
 	}
@@ -380,20 +393,14 @@ func buildCloudInit(template *model.Template, space *model.Space, user *model.Us
 		networkYAML, _ = yaml.Marshal(nc)
 	}
 
-	// cloud-init applies network configuration and the per-instance user-data
-	// modules exactly once per instance-id. Deriving the id from a hash of
-	// the seed's own content means any change to the space's IP, network or
-	// agent environment yields a new instance on the next boot and
-	// cloud-init re-applies everything — while an unchanged seed keeps the
-	// id stable and boots fast. The user-data and network-config are
-	// idempotent (same user, same files), so a re-run is safe.
-	seedHash := sha256.Sum256(append(append(userDataYAML, networkYAML...), []byte(hostname)...))
-	meta := fmt.Sprintf("instance-id: knot-%s-%s\nlocal-hostname: %s\n", space.Id, hex.EncodeToString(seedHash[:])[:12], hostname)
+	seed := strings.Replace(string(userDataYAML), passwd, "", 1) + string(networkYAML) + hostname
+	seedHash := sha256.Sum256([]byte(seed))
 
 	return &cloudInitData{
 		UserData:      string(userDataYAML),
 		NetworkConfig: string(networkYAML),
-		MetaData:      meta,
+		MetaData:      fmt.Sprintf("local-hostname: %s\n", hostname),
+		SeedHash:      hex.EncodeToString(seedHash[:]),
 	}
 }
 
@@ -511,10 +518,12 @@ touch /run/knot-agent-fetched
 `
 
 // agentUnitNetworkRestricted runs the agent of a restricted VM. There is no network
-// to wait for: the agent reaches the server over vsock.
+// to wait for: the agent reaches the server over vsock. It waits for the VM's
+// sshd, as it can listen on port 22 itself and does when nothing else has;
+// that also puts it after cloud-init has written the files it starts from.
 const agentUnitNetworkRestricted = `[Unit]
 Description=Knot space agent (restricted)
-After=local-fs.target
+After=local-fs.target ssh.service sshd.service
 
 [Service]
 Type=simple
@@ -552,7 +561,9 @@ WantedBy=multi-user.target
 // assignments (quoteEnvEntry already renders shell-safe single-quoted
 // tokens) so sudo's env_reset cannot strip it, and -H gives the agent the
 // owner's $HOME. The cd is best-effort: a broken home degrades to running
-// from / rather than failing the service.
+// from / rather than failing the service. sudo's secure_path has no
+// /usr/local/bin on Enterprise Linux, where the agent is, so it is added for
+// what the agent starts.
 func agentRunScript(osUser string, env []string) string {
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n# Generated by knot — starts the space agent as the space owner.\nset -e\n\nexec sudo -u ")
@@ -563,7 +574,7 @@ func agentRunScript(osUser string, env []string) string {
 		b.WriteString(entry)
 		b.WriteString(" \\\n")
 	}
-	b.WriteString("  /bin/sh -c 'cd \"$HOME\" 2>/dev/null || true; exec /usr/local/bin/knot agent start'\n")
+	b.WriteString("  /bin/sh -c 'cd \"$HOME\" 2>/dev/null || true; case \":$PATH:\" in *:/usr/local/bin:*) ;; *) export PATH=\"$PATH:/usr/local/bin\" ;; esac; exec /usr/local/bin/knot agent start'\n")
 	return b.String()
 }
 
@@ -582,9 +593,13 @@ func (c *KVMClient) writeCloudInitSeed(ctx context.Context, dir string, data *cl
 		return "", err
 	}
 
+	id, err := nextInstanceID(filepath.Dir(dir), data.SeedHash)
+	if err != nil {
+		return "", err
+	}
 	files := map[string]string{
 		"user-data": data.UserData,
-		"meta-data": data.MetaData,
+		"meta-data": "instance-id: " + id + "\n" + data.MetaData,
 	}
 	// The agent archive rides on a restricted VM's seed; a seed rebuilt for
 	// a VM that is no longer restricted drops it.

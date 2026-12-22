@@ -2,6 +2,7 @@ package kvm
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -75,11 +76,25 @@ func TestBuildCloudInitNetworkRestricted(t *testing.T) {
 	if p := files["/etc/profile.d/knot-restricted.sh"]; !strings.Contains(p, "export HTTPS_PROXY='http://127.0.0.1:3128'") || strings.Contains(p, "KNOT_AGENT_DIAL") {
 		t.Errorf("login shells get the proxy variables only: %q", p)
 	}
-	if e := files["/etc/environment"]; !strings.Contains(e, "HTTPS_PROXY=http://127.0.0.1:3128\n") || strings.Contains(e, "KNOT_AGENT_DIAL") || strings.Contains(e, "export") {
+	if e := files["/etc/knot/environment"]; !strings.Contains(e, "HTTPS_PROXY=http://127.0.0.1:3128\n") || strings.Contains(e, "KNOT_AGENT_DIAL") || strings.Contains(e, "export") {
 		t.Errorf("every session, SSH commands included, gets the proxy variables only: %q", e)
 	}
 	if len(doc.RunCmd) == 0 || !strings.Contains(doc.RunCmd[0], "/etc/knot/resolv.conf /etc/resolv.conf") {
 		t.Errorf("resolv.conf must be replaced before the agent starts: %v", doc.RunCmd)
+	}
+	// A new instance on the same disk leaves one copy in /etc/environment.
+	etc := t.TempDir()
+	os.WriteFile(filepath.Join(etc, "own"), []byte(files["/etc/knot/environment"]), 0644)
+	system := filepath.Join(etc, "system")
+	os.WriteFile(system, []byte("PATH=\"/bin\"\nHTTPS_PROXY=http://old\n"+files["/etc/knot/environment"]), 0644)
+	add := strings.NewReplacer("/etc/knot/environment", etc+"/own", "/etc/environment", system, "/run/knot-environment", etc+"/run").Replace(doc.RunCmd[1])
+	for range 2 {
+		if out, err := exec.Command("sh", "-c", add).CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v %s", add, err, out)
+		}
+	}
+	if got, _ := os.ReadFile(system); string(got) != "PATH=\"/bin\"\n"+files["/etc/knot/environment"] {
+		t.Errorf("/etc/environment = %q", got)
 	}
 	// bootcmd and mounts make cloud-init wait for the network first,
 	// which a restricted VM never gets.

@@ -1,11 +1,28 @@
 package agent_server
 
 import (
+	"net"
 	"testing"
 	"time"
 
+	"github.com/hashicorp/yamux"
 	"github.com/paularlott/knot/internal/database/model"
 )
+
+// testMux returns the server's end of a mux, as a connected agent's session has.
+func testMux(t *testing.T) *yamux.Session {
+	t.Helper()
+	c1, c2 := net.Pipe()
+	mux, err := yamux.Server(c1, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		c2.Close()
+		mux.Close()
+	})
+	return mux
+}
 
 func TestShouldRestartOnAgentLoss(t *testing.T) {
 	tests := []struct {
@@ -126,6 +143,7 @@ func TestDisconnectSessionDoesNotRemoveReplacement(t *testing.T) {
 
 	oldSession := NewSession(spaceId, "0.0.0")
 	newSession := NewSession(spaceId, "0.0.0")
+	newSession.MuxSession = testMux(t)
 
 	sessionMutex.Lock()
 	sessions[spaceId] = newSession
@@ -139,10 +157,35 @@ func TestDisconnectSessionDoesNotRemoveReplacement(t *testing.T) {
 	}
 }
 
+// An agent that is registering can't be sent anything, but isn't lost either.
+func TestRegisteringSession(t *testing.T) {
+	const spaceId = "space-registering"
+	session := NewSession(spaceId, "0.0.0")
+	addSession(session)
+	defer RemoveSession(spaceId)
+
+	if GetSession(spaceId) != nil || GetPoolSessionState(spaceId) != nil {
+		t.Error("a registering agent is given as connected")
+	}
+	if !hasSession(spaceId) {
+		t.Error("a registering agent is taken as lost")
+	}
+	if !session.setConnected(testMux(t)) || GetSession(spaceId) != session {
+		t.Error("the agent isn't connected once registered")
+	}
+
+	// One that finished registering is closed when another takes its place
+	addSession(NewSession(spaceId, "0.0.0"))
+	if !session.MuxSession.IsClosed() {
+		t.Error("the replaced session was left open")
+	}
+}
+
 func TestRemoveSessionRemovesExpectedCurrentSession(t *testing.T) {
 	const spaceId = "space-current-remove"
 
 	session := NewSession(spaceId, "0.0.0")
+	session.MuxSession = testMux(t)
 
 	sessionMutex.Lock()
 	sessions[spaceId] = session
@@ -160,6 +203,7 @@ func TestRemoveSessionWithoutExpectedRemovesBySpaceID(t *testing.T) {
 	const spaceId = "space-remove-by-id"
 
 	session := NewSession(spaceId, "0.0.0")
+	session.MuxSession = testMux(t)
 
 	sessionMutex.Lock()
 	sessions[spaceId] = session

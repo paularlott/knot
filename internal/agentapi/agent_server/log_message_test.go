@@ -22,11 +22,14 @@ func TestOversizedLogMessageKeepsSession(t *testing.T) {
 	}
 	session := NewSession("log-test", "")
 	client, server := net.Pipe()
-	defer client.Close()
 	done := make(chan struct{})
 	go func() {
 		handleAgentSession(server, session)
 		close(done)
+	}()
+	defer func() { // before the config is put back, which the session reads
+		client.Close()
+		<-done
 	}()
 
 	client.SetDeadline(time.Now().Add(10 * time.Second))
