@@ -141,11 +141,11 @@ func JSONSizeAtLeast(obj object.Object, limit int) int {
 	return size
 }
 
-// callContext bounds one call by the timeout, in seconds, the script gives
+// CallContext bounds one call by the timeout, in seconds, the script gives
 // as timeout= or as the positional argument at pos, lifting the REST
 // client's own timeout so a longer one is honoured. A call given no timeout
 // keeps the client's: none in the server, six minutes in a space.
-func callContext(ctx context.Context, kwargs object.Kwargs, args []object.Object, pos int) (context.Context, context.CancelFunc, object.Object) {
+func CallContext(ctx context.Context, kwargs object.Kwargs, args []object.Object, pos int) (context.Context, context.CancelFunc, object.Object) {
 	t := kwargs.Get("timeout")
 	if t == nil && len(args) > pos {
 		t = args[pos]
@@ -258,7 +258,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			}
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 2)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 2)
 		if errObj != nil {
 			return errObj
 		}
@@ -300,7 +300,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			}
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 2)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 2)
 		if errObj != nil {
 			return errObj
 		}
@@ -374,7 +374,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			}
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 2)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 2)
 		if errObj != nil {
 			return errObj
 		}
@@ -412,7 +412,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			return errObj
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 2)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 2)
 		if errObj != nil {
 			return errObj
 		}
@@ -469,7 +469,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			return errObj
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 1)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 1)
 		if errObj != nil {
 			return errObj
 		}
@@ -523,7 +523,7 @@ func GetApiClientLibrary(client rest.RESTClient, userId string) *object.Library 
 			return errObj
 		}
 
-		ctx, cancel, errObj := callContext(ctx, kwargs, args, 3)
+		ctx, cancel, errObj := CallContext(ctx, kwargs, args, 3)
 		if errObj != nil {
 			return errObj
 		}

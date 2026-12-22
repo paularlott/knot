@@ -38,7 +38,7 @@ The `knot.stack` library provides stack template (definition) management and sta
 | `remove_component(stack_definition, name)` | Remove a component from a template by name (also dropping it from other components' `depends_on` and port forwards); returns `True` |
 
 `create_def` arguments:
-- `scope` - `"user"` for a personal template, or `"global"` for a system template (needs **Manage Stack Definitions**)
+- `scope` - `"user"` for a personal template, or `"global"` for a system template (needs **Manage Global Stack Definitions**)
 - `active` - Whether the template is offered for creating stacks
 - `groups` - Group **IDs** allowed to create stacks from a global template (empty = everyone)
 - `zones` - Zone restrictions; a `!` prefix excludes a zone

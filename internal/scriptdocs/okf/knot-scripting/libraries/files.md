@@ -188,7 +188,7 @@ print(snap["files"], "files kept")
 
 ---
 
-### stat(bucket, key)
+### stat(bucket, key) {#stat}
 
 Say what a path is, without reading any content.
 

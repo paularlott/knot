@@ -107,6 +107,7 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 - `active` - Whether the template is active
 - `usage` - Current usage count
 - `deployed` - Number of deployed spaces
+- `runtime_available` - Whether any node in the zone currently offers the runtime this template needs (always true for manual and Nomad templates)
 - `custom_fields` - Custom field definitions (as described for `get()` below)
 
 `get()` returns the full template including all of the above plus:
@@ -125,7 +126,6 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 - `allow_node_migration` - Whether stopped spaces created from this local-container template can be reassigned to another node. Combined with `health_check_auto_restart`, automatic failed-node recovery is available in Knot Pro {{< pro-badge >}}
 - `kvm_network_mode` - KVM templates only: `bridged` (static IPs from the template's range) or `nat` (libvirt NAT, DHCP) — see the [VM specification](https://getknot.dev/docs/templates/kvm-templates/vm-spec/)
 - `kvm_network_cidr`, `kvm_ip_range_start`, `kvm_ip_range_end`, `kvm_gateway`, `kvm_bridge` - KVM bridged network configuration derived from the template's `network:` block. The IP range is empty when the template uses the network's whole usable address space (the default when no range is set)
-- `runtime_available` - Whether any node in the zone currently offers the runtime this template needs (always true for manual and Nomad templates)
 - `schedule_enabled` - Schedule enabled
 - `auto_start` - Auto-start enabled
 - `max_uptime` - Maximum uptime value

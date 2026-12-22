@@ -913,7 +913,7 @@ List the agent-owned web tunnels active in a space.
 **Parameters:**
 - `space` (string): Space name or ID
 
-**Returns:** `list` of dicts, or `None` when the space is not running (tunnels are not persisted, so a stopped space has none). Each dict contains:
+**Returns:** `list` of dicts, empty when the space is not running (tunnels are not persisted, so a stopped space has none). Each dict contains:
 - `port` (int): Port within the space
 - `protocol` (string): `"http"` or `"https"`
 - `name` (string): Tunnel name
