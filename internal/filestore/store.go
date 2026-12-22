@@ -3,6 +3,7 @@ package filestore
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"io"
@@ -712,16 +713,13 @@ func (s *Store) storeContent(sha string, size int64, data []byte, path string, f
 			if err := txn.Set(shaKey('c', sha), data); err != nil {
 				return err
 			}
-			if s.isMissing(sha) {
-				return txn.Delete(shaKey('m', sha))
-			}
-			return nil
+			return unmark(txn, sha)
 		})
 		if err != nil {
 			return err
 		}
 		if held {
-			s.contentHeld(sha)
+			s.syncMissing(sha)
 		}
 		return nil
 	}
@@ -735,20 +733,96 @@ func (s *Store) storeContent(sha string, size int64, data []byte, path string, f
 	if err := s.blobs.install(path, sha); err != nil {
 		return err
 	}
-	if s.isMissing(sha) {
-		if err := s.db.Update(func(txn *badger.Txn) error { return txn.Delete(shaKey('m', sha)) }); err != nil {
+	err := s.update(func(txn *badger.Txn) error {
+		// Writing the count, unchanged, has a record that is being applied,
+		// and looked for the file before it was there, look again.
+		n, err := getRef(txn, sha)
+		if err != nil {
 			return err
 		}
+		if n > 0 {
+			err = setRef(txn, sha, n)
+		} else {
+			err = txn.Delete(shaKey('r', sha))
+		}
+		if err != nil {
+			return err
+		}
+		return unmark(txn, sha)
+	})
+	if err != nil {
+		return err
 	}
-	s.contentHeld(sha)
+	s.syncMissing(sha)
 	return nil
 }
 
-// contentHeld records that content is now stored locally.
-func (s *Store) contentHeld(sha string) {
+// unmark removes the mark of content as missing, if it has one. The mark is
+// looked for in the database: a change just made may not be in memory yet.
+func unmark(txn *badger.Txn, sha string) error {
+	marked, err := hasKey(txn, shaKey('m', sha))
+	if err != nil || !marked {
+		return err
+	}
+	return txn.Delete(shaKey('m', sha))
+}
+
+// syncMissing brings the content noted in memory as missing in step with its
+// marks in the database. Every change to a mark is followed by this rather
+// than by the same change to memory: changes can get here in another order
+// than the database took them in, and the last here must not undo a later one.
+func (s *Store) syncMissing(shas ...string) {
+	if len(shas) == 0 {
+		return
+	}
 	s.missingMu.Lock()
-	delete(s.missing, sha)
-	s.missingMu.Unlock()
+	defer s.missingMu.Unlock()
+	err := s.db.View(func(txn *badger.Txn) error {
+		for _, sha := range shas {
+			item, err := txn.Get(shaKey('m', sha))
+			if errors.Is(err, badger.ErrKeyNotFound) {
+				delete(s.missing, sha)
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			var o *Object
+			if err := item.Value(func(v []byte) (err error) { o, err = decodeObject(v); return }); err != nil {
+				return err
+			}
+			s.missing[sha] = o
+		}
+		return nil
+	})
+	if err != nil {
+		s.logger.Error("file storage: reading what content is missing", "error", err)
+	}
+}
+
+// settleMissing forgets that content is missing if it is held, or no record
+// refers to it, reporting whether it still has to be fetched.
+func (s *Store) settleMissing(sha string) bool {
+	wanted := true
+	err := s.update(func(txn *badger.Txn) error {
+		n, err := getRef(txn, sha)
+		if err != nil {
+			return err
+		}
+		inline, err := hasKey(txn, shaKey('c', sha))
+		if err != nil {
+			return err
+		}
+		if wanted = n > 0 && !inline && !s.blobs.has(sha); wanted {
+			return nil
+		}
+		return unmark(txn, sha)
+	})
+	if err != nil {
+		return true // looked at again on the next round
+	}
+	s.syncMissing(sha)
+	return wanted
 }
 
 // ---------------------------------------------------------------------------
@@ -963,6 +1037,10 @@ func (s *Store) applyObjects(ops []objectOp) ([]*Object, error) {
 	return changed, nil
 }
 
+// afterApply, for tests, runs between a change reaching the database and
+// memory following it.
+var afterApply func()
+
 func (s *Store) applyChunk(ops []objectOp) ([]*Object, error) {
 	var results []applied
 	first := s.changes.alloc(len(ops))
@@ -989,6 +1067,21 @@ func (s *Store) applyChunk(ops []objectOp) ([]*Object, error) {
 		}
 		break
 	}
+
+	if afterApply != nil {
+		afterApply()
+	}
+
+	// Before the changes are counted: an upload counts against its owner's
+	// quota twice from then until its reservation goes, so that is kept short.
+	var marks []string // content whose mark as missing may have changed
+	for _, a := range results {
+		if a.missing || a.held {
+			marks = append(marks, a.obj.SHA256)
+		}
+		marks = append(marks, a.released...)
+	}
+	s.syncMissing(marks...)
 
 	s.writeSeq.Add(1)
 	var changed []*Object
@@ -1019,23 +1112,9 @@ func (s *Store) applyChunk(ops []objectOp) ([]*Object, error) {
 		st.mu.Unlock()
 
 		if a.missing {
-			s.missingMu.Lock()
-			_, already := s.missing[a.obj.SHA256]
-			s.missing[a.obj.SHA256] = a.obj
-			s.missingMu.Unlock()
-			if !already {
-				enqueue = append(enqueue, a.obj)
-			}
-		}
-		if a.held {
-			s.contentHeld(a.obj.SHA256)
+			enqueue = append(enqueue, a.obj)
 		}
 		if len(a.released) > 0 {
-			s.missingMu.Lock()
-			for _, sha := range a.released {
-				delete(s.missing, sha)
-			}
-			s.missingMu.Unlock()
 			s.unlinkMu.Lock()
 			s.unlink = append(s.unlink, a.released...)
 			s.unlinkMu.Unlock()
@@ -1113,10 +1192,17 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 		if err := setRef(txn, n.SHA256, refs+1); err != nil {
 			return applied{}, err
 		}
-		wasMissing := s.isMissing(n.SHA256)
 		switch op.content {
 		case contentInline:
-			if refs == 0 || wasMissing {
+			// Another file's content may be the same and not here yet: this
+			// is it.
+			held := false
+			if refs > 0 {
+				if held, err = hasKey(txn, shaKey('c', n.SHA256)); err != nil {
+					return applied{}, err
+				}
+			}
+			if !held {
 				if err := txn.Set(shaKey('c', n.SHA256), op.data); err != nil {
 					return applied{}, err
 				}
@@ -1138,8 +1224,8 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 				}
 			}
 		}
-		if a.held && wasMissing {
-			if err := txn.Delete(shaKey('m', n.SHA256)); err != nil {
+		if a.held {
+			if err := unmark(txn, n.SHA256); err != nil {
 				return applied{}, err
 			}
 		}
@@ -1182,14 +1268,7 @@ func (s *Store) release(txn *badger.Txn, sha string) (bool, error) {
 	// The queue to fetch it goes too, whether or not this server has noted it
 	// yet: a record that came and went in quick succession can leave a mark
 	// no later change would clear.
-	if queued, err := hasKey(txn, shaKey('m', sha)); err != nil {
-		return false, err
-	} else if queued {
-		if err := txn.Delete(shaKey('m', sha)); err != nil {
-			return false, err
-		}
-	}
-	return true, nil
+	return true, unmark(txn, sha)
 }
 
 // ---------------------------------------------------------------------------
@@ -1230,13 +1309,34 @@ func (s *Store) Merge(buckets []*Bucket, objects []*Object) {
 		ops = append(ops, objectOp{obj: o})
 	}
 	s.mu.RLock()
-	changedO, err := s.applyObjects(ops)
+	changedO, err := s.applyReceived(ops)
 	s.mu.RUnlock()
 	if err != nil {
 		s.fail("failed to apply objects", err)
 	}
 	s.noteChanged(nil, changedO)
 	s.flushUnlinks()
+}
+
+// applyReceived is applyObjects for records whose content is not sent with
+// them. A content file already here is used, so, as when one is installed,
+// the lock is held that stops it being removed, as left by its last
+// reference, before the record's own is counted. It is let go between chunks
+// so a removal waiting for it, and the writes behind that, are not held up.
+func (s *Store) applyReceived(ops []objectOp) ([]*Object, error) {
+	var changed []*Object
+	for len(ops) > 0 {
+		n := min(len(ops), writeChunk)
+		s.blobMu.RLock()
+		got, err := s.applyChunk(ops[:n])
+		s.blobMu.RUnlock()
+		if err != nil {
+			return changed, err
+		}
+		changed = append(changed, got...)
+		ops = ops[n:]
+	}
+	return changed, nil
 }
 
 // fail logs a write that did not reach the database. Memory may now differ
@@ -1491,11 +1591,7 @@ func (s *Store) dropRecords(recs []*Object) error {
 		st.mu.Unlock()
 	}
 	if len(released) > 0 {
-		s.missingMu.Lock()
-		for _, sha := range released {
-			delete(s.missing, sha)
-		}
-		s.missingMu.Unlock()
+		s.syncMissing(released...)
 		s.unlinkMu.Lock()
 		s.unlink = append(s.unlink, released...)
 		s.unlinkMu.Unlock()
@@ -1527,6 +1623,12 @@ func (s *Store) dropTxn(recs []*Object, droppedOut *[]*Object, releasedOut *[]st
 					return err
 				}
 			} else {
+				// Held a while, as when a file is deleted: this server may
+				// be behind, the bucket another user's by now, and the only
+				// one with content that they have yet to fetch.
+				if err := s.holdContent(txn, o); err != nil {
+					return err
+				}
 				gone, err := s.release(txn, o.SHA256)
 				if err != nil {
 					return err
@@ -1602,11 +1704,29 @@ func (s *Store) dropExpired() {
 		}
 	}
 
-	// A deleted bucket is forgotten once its records are gone.
+	// A deleted bucket is forgotten once its records are gone. One deleted
+	// with its owner has a stamp that can be from long before (see
+	// DeleteUser), so it is kept while the user database remembers the owner
+	// as deleted, which is as long as a deletion is remembered.
+	owners := make(map[string]bool) // of buckets that may be forgotten, whether to keep them
+	s.mu.RLock()
+	for _, b := range s.buckets {
+		if b.IsDeleted && b.UpdatedAt.Before(expiry) {
+			owners[b.OwnerId] = false
+		}
+	}
+	s.mu.RUnlock()
+	if s.ownerState != nil {
+		for id := range owners {
+			state := s.ownerState(id)
+			owners[id] = state == OwnerDeleted || state == OwnerUnknown
+		}
+	}
+
 	s.mu.Lock()
 	var gone []string
 	for name, b := range s.buckets {
-		if b.IsDeleted && b.UpdatedAt.Before(expiry) {
+		if keep, checked := owners[b.OwnerId]; b.IsDeleted && b.UpdatedAt.Before(expiry) && checked && !keep {
 			if st := s.statsIfAny(name); st == nil || func() bool { st.mu.Lock(); defer st.mu.Unlock(); return st.records == 0 }() {
 				gone = append(gone, name)
 			}
@@ -1778,14 +1898,7 @@ func (s *Store) queueMissing(wait bool) {
 	s.missingMu.Unlock()
 
 	for _, o := range todo {
-		if s.refCount(o.SHA256) == 0 {
-			// Nothing wants it now: the record that did has gone.
-			s.contentHeld(o.SHA256)
-			s.db.Update(func(txn *badger.Txn) error { return txn.Delete(shaKey('m', o.SHA256)) })
-		} else if s.holds(o.SHA256) {
-			s.contentHeld(o.SHA256)
-			s.db.Update(func(txn *badger.Txn) error { return txn.Delete(shaKey('m', o.SHA256)) })
-		} else if s.fetcher != nil {
+		if s.settleMissing(o.SHA256) && s.fetcher != nil {
 			if wait {
 				s.fetcher.enqueueWait(o.SHA256, o.Size, o.SourceNode)
 			} else {

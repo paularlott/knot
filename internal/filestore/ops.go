@@ -92,7 +92,7 @@ func (s *Store) DeleteBucket(p *Principal, name string, force bool) error {
 	}
 	nb := b.clone()
 	nb.IsDeleted = true
-	nb.UpdatedAt = hlc.Now()
+	nb.UpdatedAt = changeStamp(b)
 	if _, _, err := s.applyBucketLocked(nb); err != nil {
 		s.mu.Unlock()
 		return err
@@ -159,6 +159,16 @@ func (s *Store) ListBuckets(p *Principal, all bool) []*BucketInfo {
 	return out
 }
 
+// derivedRoom is how many stamps after a version of a bucket are kept for the
+// changes DeleteUser derives from it: a microsecond's worth.
+const derivedRoom = 1 << hlc.CounterBits
+
+// changeStamp is the stamp of a change someone makes to b: now, or if b was
+// stamped by a clock ahead of this one, after b and all derived from it.
+func changeStamp(b *Bucket) hlc.Timestamp {
+	return max(hlc.Now(), b.UpdatedAt+derivedRoom)
+}
+
 func (s *Store) updateBucket(p *Principal, name string, need int, fn func(b *Bucket) error) (*Bucket, error) {
 	s.mu.Lock()
 	b, err := s.bucketForLocked(p, name, need)
@@ -171,7 +181,7 @@ func (s *Store) updateBucket(p *Principal, name string, need int, fn func(b *Buc
 		s.mu.Unlock()
 		return nil, err
 	}
-	nb.UpdatedAt = hlc.Now()
+	nb.UpdatedAt = changeStamp(b)
 	if _, _, err := s.applyBucketLocked(nb); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -278,7 +288,7 @@ func (s *Store) TransferBucket(p *Principal, name, newOwnerId, newOwnerUsername 
 	nb := b.clone()
 	nb.Name = newName
 	nb.OwnerId = newOwnerId
-	nb.UpdatedAt = hlc.Now()
+	nb.UpdatedAt = changeStamp(b)
 	nb.Grants = withoutGrant(nb.Grants, GrantUser, newOwnerId)
 	if _, _, err := s.applyBucketLocked(nb); err != nil {
 		s.mu.Unlock()
@@ -328,7 +338,7 @@ func (s *Store) RenameOwnerBuckets(userId, username string) ([]BucketRename, err
 		}
 		nb := b.clone()
 		nb.Name = want
-		nb.UpdatedAt = hlc.Now()
+		nb.UpdatedAt = changeStamp(b)
 		stored, _, err := s.applyBucketLocked(nb)
 		if err != nil {
 			if firstErr == nil {
@@ -350,6 +360,13 @@ func (s *Store) RenameOwnerBuckets(userId, username string) ([]BucketRename, err
 // DeleteUser removes a deleted user from file storage: the buckets they own
 // are deleted with their content and their grants on other buckets dropped.
 // It returns the number of buckets deleted.
+//
+// Every server does this as it learns of the deletion, each to the version of
+// a bucket it holds, which may be out of date: the bucket may since have been
+// given to another user, or its grants changed. So the change is stamped just
+// after the version it was made from, not now: it replaces that version and
+// loses to any later one, whose holder makes the change to that in turn.
+// Servers holding the same version make the same record.
 func (s *Store) DeleteUser(userId string) int {
 	var changed []*Bucket
 	deleted := 0
@@ -369,7 +386,7 @@ func (s *Store) DeleteUser(userId string) int {
 				continue
 			}
 		}
-		nb.UpdatedAt = hlc.Now()
+		nb.UpdatedAt = b.UpdatedAt + 1
 		if _, _, err := s.applyBucketLocked(nb); err != nil {
 			s.fail("failed to update bucket", err)
 			continue
@@ -723,6 +740,7 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 		s.unlink = append(s.unlink, sha)
 		s.unlinkMu.Unlock()
 		s.flushUnlinks()
+		s.settleMissing(sha) // or it was waited for, and is kept
 	}
 	if err != nil {
 		return nil, err

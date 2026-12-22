@@ -229,6 +229,37 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 	return sc, err
 }
 
+// contentNow is how some content stands at this moment. The store is in use
+// during a check, so what the scan found of content is looked at again
+// before it is reported.
+type contentNow struct {
+	refs         uint32
+	held, marked bool
+}
+
+// goneSince reports whether the files that used the content at the scan have
+// all gone since.
+func (c contentNow) goneSince(sc *fsckScan, raw string) bool {
+	return c.refs == 0 && sc.have[raw] != 0
+}
+
+// contentNow looks at content under lock, which is blobMu: shared, no content
+// file is removed meanwhile; exclusive, none is part way through arriving
+// either, installed with its mark as missing not yet removed.
+func (s *Store) contentNow(sha string, lock sync.Locker) contentNow {
+	lock.Lock()
+	defer lock.Unlock()
+	var now contentNow
+	s.db.View(func(txn *badger.Txn) error {
+		now.refs, _ = getRef(txn, sha)
+		now.held, _ = hasKey(txn, shaKey('c', sha))
+		now.marked, _ = hasKey(txn, shaKey('m', sha))
+		return nil
+	})
+	now.held = now.held || s.blobs.has(sha)
+	return now
+}
+
 func rawSha(sha string) []byte {
 	raw, _ := hex.DecodeString(sha)
 	return raw
@@ -301,6 +332,9 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 		where := fmt.Sprintf("content %s used by %d files", hexSha[:12], ref.files)
 		switch {
 		case !held:
+			if now := s.contentNow(hexSha, s.blobMu.RLocker()); now.held || now.goneSince(sc, raw) {
+				continue // it came, or its files went, during the check
+			}
 			missing = append(missing, raw)
 			rep.add(FsckMissingContent, name(ref.bucketId), ref.key, where)
 		case size != ref.size:
@@ -344,12 +378,22 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	for _, raw := range missing {
 		missingSet[raw] = true
 		if !sc.markers[raw] {
+			if now := s.contentNow(hex.EncodeToString([]byte(raw)), s.blobMu.RLocker()); now.marked || now.held || now.goneSince(sc, raw) {
+				continue
+			}
 			structural++
 			rep.add(FsckMissingMarker, "", "", "content "+hex.EncodeToString([]byte(raw))[:12]+" is not queued to be fetched")
 		}
 	}
 	for raw := range sc.markers {
 		if !missingSet[raw] {
+			// Content that arrived during the check was queued in the
+			// records read and is held now.
+			now := s.contentNow(hex.EncodeToString([]byte(raw)), &s.blobMu)
+			unwanted := now.refs == 0 || (sc.expect(raw) == 0 && now.refs == sc.have[raw])
+			if !now.marked || !(now.held || unwanted) {
+				continue
+			}
 			structural++
 			rep.add(FsckStaleMarker, "", "", "content "+hex.EncodeToString([]byte(raw))[:12]+" is queued but held or unwanted")
 		}

@@ -564,11 +564,7 @@ func (s *Store) expireHolds() {
 			return
 		}
 		if len(released) > 0 {
-			s.missingMu.Lock()
-			for _, sha := range released {
-				delete(s.missing, sha)
-			}
-			s.missingMu.Unlock()
+			s.syncMissing(released...)
 			s.unlinkMu.Lock()
 			s.unlink = append(s.unlink, released...)
 			s.unlinkMu.Unlock()
