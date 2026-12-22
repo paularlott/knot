@@ -160,7 +160,8 @@ func (s *Store) ListBuckets(p *Principal, all bool) []*BucketInfo {
 }
 
 // derivedRoom is how many stamps after a version of a bucket are kept for the
-// changes DeleteUser derives from it: a microsecond's worth.
+// changes servers derive from it by themselves, in DeleteUser and when names
+// clash: a microsecond's worth.
 const derivedRoom = 1 << hlc.CounterBits
 
 // changeStamp is the stamp of a change someone makes to b: now, or if b was

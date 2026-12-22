@@ -24,7 +24,7 @@ func settle(t *testing.T, a, b *Store) {
 	}
 	for id, d := range da {
 		x, y := d.Bucket, db[id].Bucket
-		if y == nil || x.UpdatedAt != y.UpdatedAt || x.OwnerId != y.OwnerId || x.IsDeleted != y.IsDeleted || !slices.Equal(x.Grants, y.Grants) {
+		if y == nil || x.UpdatedAt != y.UpdatedAt || x.Name != y.Name || x.OwnerId != y.OwnerId || x.IsDeleted != y.IsDeleted || !slices.Equal(x.Grants, y.Grants) {
 			t.Fatalf("the servers differ: %+v, %+v", x, y)
 		}
 	}

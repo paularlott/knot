@@ -2,6 +2,7 @@ package filestore
 
 import (
 	"context"
+	"os"
 	"strings"
 	"testing"
 
@@ -107,6 +108,54 @@ func TestFsckFetchesFromCluster(t *testing.T) {
 		t.Fatalf("size repair %+v", r)
 	}
 	clean(t, b, "after the size repair")
+}
+
+// Corrupt content that a repair can't replace, as no other server can be
+// reached, is not served, and is queued: it is fetched once one can be,
+// without another repair.
+func TestFsckQueuesCorruptContent(t *testing.T) {
+	cl, stores := newCluster(t, 2)
+	a, b := stores[0], stores[1]
+	mustCreate(t, a, alice, "heal")
+	want := map[string]string{"small": "small", "big": strings.Repeat("B", inlineMax+5)}
+	var shas []string
+	for name, content := range want {
+		o := put(t, a, alice, "heal", name, content)
+		waitFor(t, "b has it", func() bool { return b.holds(o.SHA256) })
+		shas = append(shas, o.SHA256)
+		if name == "small" {
+			b.db.Update(func(txn *badger.Txn) error { return txn.Set(shaKey('c', o.SHA256), []byte("smalX")) })
+		} else if err := os.WriteFile(b.blobs.path(o.SHA256), []byte(strings.Repeat("X", inlineMax+5)), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cl.setDown("node0", true)
+	r := fsck(t, b, FsckOptions{Deep: true, Repair: true})
+	if r.Found[FsckCorruptContent] != 2 || r.Repaired[FsckCorruptContent] != 0 {
+		t.Fatalf("repair with nowhere to fetch from: %+v", r)
+	}
+	for _, sha := range shas {
+		if b.holds(sha) {
+			t.Errorf("corrupt content %s is still served", sha[:12])
+		}
+		if !b.isMissing(sha) {
+			t.Errorf("content %s is not queued", sha[:12])
+		}
+	}
+	if r = fsck(t, b, FsckOptions{}); r.Found[FsckMissingContent] != 2 || r.Found[FsckMissingMarker] != 0 {
+		t.Errorf("after the repair: %v", r.Found)
+	}
+
+	// What the store does every few seconds.
+	cl.setDown("node0", false)
+	quiesce(t, b)
+	for name, content := range want {
+		if got := read(t, b, alice, "heal", name); got != content {
+			t.Errorf("%s reads back wrong", name)
+		}
+	}
+	clean(t, b, "once the other server is back")
 }
 
 func TestFsckRepairsCountsAndIndexes(t *testing.T) {

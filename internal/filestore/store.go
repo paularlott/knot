@@ -536,7 +536,12 @@ func bucketNewer(a, b *Bucket) bool {
 	if a.IsDeleted != b.IsDeleted {
 		return a.IsDeleted
 	}
-	return a.OwnerId > b.OwnerId
+	if a.OwnerId != b.OwnerId {
+		return a.OwnerId > b.OwnerId
+	}
+	// Servers renaming the same version (see applyBucketLocked) can choose
+	// different names, as each knows of different names taken.
+	return a.Name > b.Name
 }
 
 // objectNewer reports whether a should replace b: the later update.
@@ -899,14 +904,17 @@ func (s *Store) applyBucketLocked(b *Bucket) (*Bucket, []*Bucket, error) {
 	var renamed []*Bucket // other buckets changed with it
 	var other *Bucket
 	if live(next) {
+		// A rename is stamped just after the version it was made from, as in
+		// DeleteUser: that may be out of date, and the rename must not beat a
+		// change made to the bucket since.
 		if o := s.bucketByNameLocked(next.Name); o != nil && o.Id != next.Id {
 			if bucketLoses(next, o) {
 				next.Name = s.freeNameLocked(next.Name)
-				next.UpdatedAt = hlc.Now()
+				next.UpdatedAt++
 			} else {
 				other = o.clone()
 				other.Name = s.freeNameLocked(o.Name)
-				other.UpdatedAt = hlc.Now()
+				other.UpdatedAt++
 				renamed = append(renamed, other)
 			}
 		}

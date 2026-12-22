@@ -501,7 +501,9 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	// Content comes from the cluster.
 	if len(corrupt) > 0 {
 		for _, raw := range corrupt {
-			s.discardContent(hex.EncodeToString([]byte(raw)))
+			if err := s.discardContent(hex.EncodeToString([]byte(raw)), sc.refs[raw]); err != nil {
+				return rep, err
+			}
 		}
 	}
 	todo := append(append([]string(nil), missing...), corrupt...)
@@ -597,12 +599,27 @@ func (s *Store) fsckFetch(ctx context.Context, sc *fsckScan, todo []string) map[
 }
 
 // discardContent removes held content that is wrong, so it can be fetched
-// again.
-func (s *Store) discardContent(sha string) {
-	s.db.Update(func(txn *badger.Txn) error { return txn.Delete(shaKey('c', sha)) })
+// again: it is marked as missing, so it is fetched later if it can't be now.
+func (s *Store) discardContent(sha string, ref *fsckRef) error {
 	s.blobMu.Lock()
+	defer s.blobMu.Unlock()
+	// The file first: a mark for content that is held is taken for stale.
 	s.blobs.remove(sha)
-	s.blobMu.Unlock()
+	err := s.update(func(txn *badger.Txn) error {
+		if err := txn.Delete(shaKey('c', sha)); err != nil {
+			return err
+		}
+		if n, err := getRef(txn, sha); err != nil || n == 0 {
+			return err // its files went during the check
+		}
+		o := &Object{BucketId: ref.bucketId, Key: ref.key, SHA256: sha, Size: ref.size, SourceNode: ref.source}
+		return txn.Set(shaKey('m', sha), encodeRecord(o))
+	})
+	if err != nil {
+		return err
+	}
+	s.syncMissing(sha)
+	return nil
 }
 
 // contentSumMatches reads stored content and checks its checksum.
