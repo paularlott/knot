@@ -1954,7 +1954,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(definition_name, prefix, stack_name)",
-        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}",
+        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}. If any step fails, the spaces it already created are deleted and the error is raised again, naming any that could not be deleted",
         "returns": "dict<str, dict<str, str>>"
       },
       {
