@@ -1,6 +1,7 @@
 package api_utils
 
 import (
+	"slices"
 	"time"
 
 	"github.com/paularlott/gossip/hlc"
@@ -27,7 +28,6 @@ func (auu *ApiUtilsUsers) DeleteUser(toDelete *model.User) error {
 	var hasError = false
 
 	db := database.GetInstance()
-	cfg := config.GetServerConfig()
 
 	log.Debug("delete user: Deleting user", "delete", toDelete.Id)
 
@@ -37,11 +37,28 @@ func (auu *ApiUtilsUsers) DeleteUser(toDelete *model.User) error {
 		return err
 	}
 
-	for _, space := range spaces {
-		log.Debug("delete user: Deleting space", "space_id", space.Id)
+	// Deleted on another server, which sends the spaces it changed: this one's
+	// copies may be older, of a space since transferred or changed, so they are
+	// left alone. mergeSpaces removes what is hosted here of those it deleted,
+	// except for spaces on no one node that arrived before the user did.
+	if toDelete.IsDeleted {
+		for _, space := range spaces {
+			if space.IsDeleted && space.UserId == toDelete.Id && space.NodeId == "" && service.SpaceHostedHere(space) {
+				service.GetContainerService().DeleteSpace(space)
+			}
+		}
+		spaces = nil
+	}
 
-		// Skip spaces shared with the user but not owned by the user
-		if space.UserId == toDelete.Id && space.Zone == cfg.Zone {
+	for _, space := range spaces {
+		// A space shared with the user isn't theirs: only the share goes
+		if space.UserId != toDelete.Id {
+			auu.removeDeletedUserShare(space, toDelete.Id)
+			continue
+		}
+
+		// Elsewhere, mergeSpaces does this when the deleted space gets there
+		if service.SpaceHostedHere(space) {
 			log.Debug("delete user: Deleting space", "space_id", space.Id)
 			service.GetContainerService().DeleteSpace(space)
 		}
@@ -137,6 +154,26 @@ func (auu *ApiUtilsUsers) DeleteUser(toDelete *model.User) error {
 	return nil
 }
 
+func (auu *ApiUtilsUsers) removeDeletedUserShare(space *model.Space, userId string) {
+	shares := space.SharedUserIds()
+	if space.IsDeleted || !slices.Contains(shares, userId) {
+		return
+	}
+
+	space.Shares = slices.DeleteFunc(slices.Clone(shares), func(id string) bool { return id == userId })
+	space.SharedWithUserId = ""
+	space.NormalizeShares()
+	space.UpdatedAt = hlc.Now()
+	if err := database.GetInstance().SaveSpace(space, []string{"Shares", "SharedWithUserId", "UpdatedAt"}); err != nil {
+		log.WithError(err).Error("delete user: failed to remove share", "space_id", space.Id)
+		return
+	}
+	if transport := service.GetTransport(); transport != nil {
+		transport.GossipSpace(space)
+	}
+	sse.PublishSpaceChangedWithShares(space.Id, space.UserId, space.SharedUserIds(), shares)
+}
+
 // Delete the sessions owned by a user
 func (auu *ApiUtilsUsers) RemoveUsersSessions(user *model.User) {
 	store := database.GetSessionStorage()
@@ -213,6 +250,21 @@ func (auu *ApiUtilsUsers) UpdateSpaceSSHKeys(space *model.Space, user *model.Use
 
 		// If agent accepting SSH keys then update
 		if agentState.SSHPort > 0 {
+			agentState.SSHKeysMux.Lock()
+			defer agentState.SSHKeysMux.Unlock()
+
+			// The space or user may have changed since the caller read them,
+			// and the agent keeps the keys it is sent last.
+			if space, err = db.GetSpace(space.Id); err != nil {
+				log.WithError(err).Debug("Update SSH Keys: Failed to get space")
+				return
+			}
+			sources := agent_server.SSHKeySources(space)
+			if user, err = agent_server.SSHKeyOwner(space); err != nil {
+				log.WithError(err).Debug("Update SSH Keys: Failed to get owning user for space", "space_id", space.Id)
+				return
+			}
+
 			keys := []string{}
 			usernames := []string{}
 			// Add the owning user's keys. The private key is owner-only and is not copied from shared users.
@@ -234,25 +286,20 @@ func (auu *ApiUtilsUsers) UpdateSpaceSSHKeys(space *model.Space, user *model.Use
 			}
 
 			// If space is shared then get the other users keys
-			for _, sharedUserId := range space.SharedUserIds() {
-				if sharedUserId == owner.Id {
-					continue
+			for _, other := range agent_server.SSHKeyShares(space) {
+				if other.SSHPublicKey != "" {
+					keys = append(keys, util.SplitSSHPublicKeys(other.SSHPublicKey)...)
 				}
-
-				other, err := db.GetUser(sharedUserId)
-				if err == nil && other != nil {
-					if other.SSHPublicKey != "" {
-						keys = append(keys, util.SplitSSHPublicKeys(other.SSHPublicKey)...)
-					}
-					if other.GitHubUsername != "" {
-						usernames = append(usernames, other.GitHubUsername)
-					}
+				if other.GitHubUsername != "" {
+					usernames = append(usernames, other.GitHubUsername)
 				}
 			}
 
 			log.Debug("Sending SSH public key to agent", "sending", space.Id)
 			if err := agentState.SendUpdateAuthorizedKeys(keys, sshPrivateKey, usernames); err != nil {
 				log.WithError(err).Debug("Failed to send SSH public key to agent:")
+			} else {
+				agentState.SSHKeySources = sources
 			}
 		}
 	}

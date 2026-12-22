@@ -98,7 +98,8 @@ func (p *ResponseWorkerPool) Stop() {
 	log.Info("Response worker pool stopped")
 }
 
-// Enqueue adds a response to the processing queue. Without a pool, or with one
+// Enqueue adds a response to the processing queue, in the background when that
+// is full, so the request that created it needn't wait. Without a pool, or with one
 // that has stopped, the response stays as stored, for recovery at the next start.
 func (p *ResponseWorkerPool) Enqueue(response *model.Response) {
 	if p == nil {
@@ -108,7 +109,13 @@ func (p *ResponseWorkerPool) Enqueue(response *model.Response) {
 	case p.queue <- response:
 		log.Debug("Response enqueued for processing", "id", response.Id)
 	default:
-		log.Error("Response queue full, dropping response", "id", response.Id)
+		log.Debug("Response queue full, waiting for room", "id", response.Id)
+		go func() {
+			select {
+			case p.queue <- response:
+			case <-p.ctx.Done():
+			}
+		}()
 	}
 }
 

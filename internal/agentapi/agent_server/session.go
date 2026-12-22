@@ -82,6 +82,11 @@ type Session struct {
 	MuxSession            *yamux.Session
 	logger                logger.Logger
 
+	// SSHKeysMux is held while sending the agent its SSH keys, and guards
+	// SSHKeySources, what those it was last sent were made from.
+	SSHKeysMux    sync.Mutex
+	SSHKeySources []string
+
 	// The log history
 	LogHistoryMutex *sync.RWMutex
 	LogHistory      []*msg.LogMessage

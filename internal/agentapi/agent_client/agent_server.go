@@ -317,16 +317,18 @@ func (s *agentServer) ConnectAndServe() {
 			}
 
 			// Store the agent token and server URL at AgentClient level
-			// Note: All servers in the zone generate identical tokens (deterministic HMAC)
-			// so we only need to store once, on first successful registration
+			// Note: All servers in the zone generate identical tokens (deterministic HMAC),
+			// new ones once the space is transferred to another user
 			s.agentClient.locked.Store(response.Locked)
 
 			s.agentClient.credentialsMutex.Lock()
 			if s.agentClient.agentToken == "" {
-				s.agentClient.agentToken = response.AgentToken
-				s.agentClient.agentCliToken = response.AgentCliToken
 				s.agentClient.serverURL = response.ServerURL
+			} else if s.agentClient.agentToken != response.AgentToken {
+				agentpackages.Invalidate("libs.zip") // the old owner's
 			}
+			s.agentClient.agentToken = response.AgentToken
+			s.agentClient.agentCliToken = response.AgentCliToken
 			s.agentClient.credentialsMutex.Unlock()
 
 			// If 1st registration then start the ssh server if required

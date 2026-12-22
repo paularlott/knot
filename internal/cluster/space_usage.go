@@ -8,6 +8,7 @@ import (
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceusage"
 )
 
 func (c *Cluster) handleSpaceUsageFullSync(sender *gossip.Node, packet *gossip.Packet) (interface{}, error) {
@@ -88,31 +89,38 @@ func (c *Cluster) DoSpaceUsageFullSync(node *gossip.Node) error {
 }
 
 func (c *Cluster) mergeSpaceUsageSamples(samples []*model.SpaceUsageSample) error {
-	db := database.GetInstance()
 	for _, sample := range samples {
 		if sample == nil || sample.SpaceId == "" {
 			continue
 		}
-		existing, err := db.GetSpaceUsageSample(sample.Id)
-		if err == nil && existing != nil {
-			if existing.UpdatedAt.After(sample.UpdatedAt) {
-				continue
-			}
-			if !sample.UpdatedAt.After(existing.UpdatedAt) {
-				merged := *existing
-				mergeIncomingSpaceUsageSnapshot(&merged, sample)
-				if reflect.DeepEqual(existing, &merged) {
-					continue
-				}
-				sample = &merged
-			}
-		}
-
-		if err := db.SaveSpaceUsageSample(sample); err != nil {
-			c.logger.WithError(err).Error("Failed to save space usage sample", "space_usage_id", sample.Id)
-		}
+		c.mergeSpaceUsageSample(sample)
 	}
 	return nil
+}
+
+func (c *Cluster) mergeSpaceUsageSample(sample *model.SpaceUsageSample) {
+	spaceusage.StoredMux.Lock()
+	defer spaceusage.StoredMux.Unlock()
+
+	db := database.GetInstance()
+	existing, err := db.GetSpaceUsageSample(sample.Id)
+	if err == nil && existing != nil {
+		if existing.UpdatedAt.After(sample.UpdatedAt) {
+			return
+		}
+		if !sample.UpdatedAt.After(existing.UpdatedAt) {
+			merged := *existing
+			mergeIncomingSpaceUsageSnapshot(&merged, sample)
+			if reflect.DeepEqual(existing, &merged) {
+				return
+			}
+			sample = &merged
+		}
+	}
+
+	if err := db.SaveSpaceUsageSample(sample); err != nil {
+		c.logger.WithError(err).Error("Failed to save space usage sample", "space_usage_id", sample.Id)
+	}
 }
 
 func mergeIncomingSpaceUsageSnapshot(target, incoming *model.SpaceUsageSample) {

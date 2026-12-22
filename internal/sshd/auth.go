@@ -24,7 +24,9 @@ func UpdateAuthorizedKeys(keys []string, githubUsernames []string) error {
 		for _, githubUsername := range githubUsernames {
 			githubKeys, err := util.GetGitHubKeysArray(githubUsername)
 			if err != nil {
-				return err
+				// The rest still apply, so those no longer given are dropped
+				log.WithError(err).Error("downloading keys from GitHub", "username", githubUsername)
+				continue
 			}
 
 			authKeys = append(authKeys, githubKeys...)

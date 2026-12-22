@@ -19,6 +19,10 @@ var (
 	lastRolledMinuteBucket = map[string]int64{}
 )
 
+// StoredMux is held between reading a stored sample and saving it with another
+// merged in, here and when merging those of other servers.
+var StoredMux sync.Mutex
+
 const spaceUsageFlushInterval = 15 * time.Second
 
 func RecordFromAgentState(spaceId, userId string, state *msg.AgentState) {
@@ -115,6 +119,9 @@ func rollupMinuteIntoDay(db database.DbDriver, spaceId, userId string, minuteBuc
 }
 
 func saveMergedSample(db database.DbDriver, sample *model.SpaceUsageSample) (*model.SpaceUsageSample, error) {
+	StoredMux.Lock()
+	defer StoredMux.Unlock()
+
 	existing, err := db.GetSpaceUsageSample(sample.Id)
 	if err == nil && existing != nil {
 		mergeLocalSpaceUsageSample(existing, sample)

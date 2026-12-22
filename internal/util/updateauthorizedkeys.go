@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/paularlott/knot/internal/log"
 )
@@ -29,7 +30,9 @@ func UpdateAuthorizedKeys(keys []string, githubUsernames []string) error {
 	for _, githubUsername := range githubUsernames {
 		githubKeys, err := GetGitHubKeys(githubUsername)
 		if err != nil {
-			return err
+			// The rest still apply, so those no longer given are dropped
+			log.WithError(err).Error("downloading keys from GitHub", "username", githubUsername)
+			continue
 		}
 		combinedKeys += githubKeys + "\n"
 	}
@@ -96,8 +99,26 @@ func UpdateAuthorizedKeys(keys []string, githubUsernames []string) error {
 	return nil
 }
 
-// Download the public keys from GitHub, https://github.com/<username>.keys
+// lastGitHubKeys holds the keys last downloaded, by username.
+var lastGitHubKeys sync.Map
+
+// GetGitHubKeys downloads the public keys from GitHub,
+// https://github.com/<username>.keys, or returns those last downloaded if it
+// can't.
 func GetGitHubKeys(username string) (string, error) {
+	keys, err := downloadGitHubKeys(username)
+	if err != nil {
+		if last, ok := lastGitHubKeys.Load(username); ok {
+			log.WithError(err).Warn("can't download keys from GitHub, using those last downloaded", "username", username)
+			return last.(string), nil
+		}
+		return "", err
+	}
+	lastGitHubKeys.Store(username, keys)
+	return keys, nil
+}
+
+func downloadGitHubKeys(username string) (string, error) {
 	log.Debug("Downloading keys from GitHub for", "username", username)
 
 	// Download the keys from GitHub

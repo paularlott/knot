@@ -60,6 +60,8 @@ func (c *AgentClient) RegisterMethods(reg *methods.Registration) error {
 	if err != nil {
 		return err
 	}
+	c.methodRegMu.Lock()
+	defer c.methodRegMu.Unlock()
 	if err := c.publishMethods(reg); err != nil {
 		server.shutdown()
 		return err
@@ -93,7 +95,7 @@ func (c *AgentClient) RegisterMethods(reg *methods.Registration) error {
 }
 
 // restoreMethods re-publishes the running server's registration, or drops
-// the space's methods when there is none.
+// the space's methods when there is none. The caller must hold methodRegMu.
 func (c *AgentClient) restoreMethods() {
 	c.lastRegMu.RLock()
 	reg := c.lastReg
@@ -112,6 +114,9 @@ func (c *AgentClient) restoreMethods() {
 // reconnect doesn't republish dead methods. Called by `knot methods
 // unregister` and by the Scriptling server.unregister() (no args).
 func (c *AgentClient) UnregisterAllMethods() error {
+	c.methodRegMu.Lock()
+	defer c.methodRegMu.Unlock()
+
 	// Tell the knot server to drop our methods.
 	c.unregisterMethods()
 
@@ -130,15 +135,10 @@ func (c *AgentClient) UnregisterAllMethods() error {
 // methods from the registry. Called when the stdio method server process
 // exits (the methods are no longer callable). Best-effort: if the agent has
 // no live connections the methods will be removed when the session drops.
+// The caller must hold methodRegMu.
 func (c *AgentClient) unregisterMethods() {
-	c.serverListMutex.RLock()
-	defer c.serverListMutex.RUnlock()
-
-	for _, server := range c.serverList {
-		if server.muxSession == nil || server.muxSession.IsClosed() {
-			continue
-		}
-		conn, err := server.muxSession.Open()
+	for _, server := range c.connectedServers() {
+		conn, err := server.session.Open()
 		if err != nil {
 			continue
 		}
@@ -151,6 +151,9 @@ func (c *AgentClient) unregisterMethods() {
 // the zone. Called by agentServer.ConnectAndServe after every successful
 // (re)connection.
 func (c *AgentClient) republishMethods() {
+	c.methodRegMu.Lock()
+	defer c.methodRegMu.Unlock()
+
 	c.lastRegMu.RLock()
 	reg := c.lastReg
 	c.lastRegMu.RUnlock()
@@ -199,11 +202,19 @@ func (c *AgentClient) newMethodServer(reg *methods.Registration) (*methodServerP
 		c.methodMu.Unlock()
 
 		if current {
-			c.unregisterMethods()
+			c.methodRegMu.Lock()
+			// A registration that was under way may have taken over meanwhile.
+			c.methodMu.RLock()
+			replaced := c.methodServer != nil
+			c.methodMu.RUnlock()
+			if !replaced {
+				c.unregisterMethods()
 
-			c.lastRegMu.Lock()
-			c.lastReg = nil
-			c.lastRegMu.Unlock()
+				c.lastRegMu.Lock()
+				c.lastReg = nil
+				c.lastRegMu.Unlock()
+			}
+			c.methodRegMu.Unlock()
 		}
 
 		if waitErr != nil {
@@ -242,22 +253,18 @@ func (c *AgentClient) stopMethodServer() {
 	server.shutdown()
 }
 
+// publishMethods registers reg with each connected server in turn. The caller
+// must hold methodRegMu.
 func (c *AgentClient) publishMethods(reg *methods.Registration) error {
-	c.serverListMutex.RLock()
-	defer c.serverListMutex.RUnlock()
-
-	if len(c.serverList) == 0 {
+	servers := c.connectedServers()
+	if len(servers) == 0 {
 		return errors.New("not connected to any knot server")
 	}
 
 	published := 0
 	var lastErr error
-	for _, server := range c.serverList {
-		if server.muxSession == nil || server.muxSession.IsClosed() {
-			log.Warn("publishMethods: skipping server with no live mux session", "server", server.address)
-			continue
-		}
-		conn, err := server.muxSession.Open()
+	for _, server := range servers {
+		conn, err := server.session.Open()
 		if err != nil {
 			log.WithError(err).Warn("publishMethods: failed to open mux stream", "server", server.address)
 			lastErr = err
@@ -289,9 +296,6 @@ func (c *AgentClient) publishMethods(reg *methods.Registration) error {
 	}
 
 	if published == 0 {
-		if lastErr == nil {
-			lastErr = errors.New("no live knot server connection available")
-		}
 		return fmt.Errorf("method registration not published to any server: %w", lastErr)
 	}
 	return nil

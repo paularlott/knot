@@ -118,8 +118,11 @@ func handleAgentConnection(conn net.Conn) {
 		return
 	}
 
+	// Taken before the keys are read, so a change since is seen as one
+	sshKeySources := SSHKeySources(space)
+
 	// Load the user that owns the space
-	user, err := db.GetUser(space.UserId)
+	user, err := SSHKeyOwner(space)
 	if err != nil {
 		logger.Error("unknown user:", "agent", space.UserId)
 		msg.WriteMessage(conn, &response)
@@ -128,6 +131,7 @@ func handleAgentConnection(conn net.Conn) {
 
 	// Create a new session and start listening
 	session = NewSession(registerMsg.SpaceId, registerMsg.Version)
+	session.SSHKeySources = sshKeySources
 	session.UserId = space.UserId
 	session.Username = user.Username
 	session.SpaceName = space.Name
@@ -164,15 +168,12 @@ func handleAgentConnection(conn net.Conn) {
 	}
 
 	// If space shared then get the keys from shared users
-	for _, sharedUserId := range space.SharedUserIds() {
-		sharedUser, err := db.GetUser(sharedUserId)
-		if err == nil {
-			if sharedUser.SSHPublicKey != "" {
-				response.SSHKeys = append(response.SSHKeys, util.SplitSSHPublicKeys(sharedUser.SSHPublicKey)...)
-			}
-			if sharedUser.GitHubUsername != "" {
-				response.GitHubUsernames = append(response.GitHubUsernames, sharedUser.GitHubUsername)
-			}
+	for _, sharedUser := range SSHKeyShares(space) {
+		if sharedUser.SSHPublicKey != "" {
+			response.SSHKeys = append(response.SSHKeys, util.SplitSSHPublicKeys(sharedUser.SSHPublicKey)...)
+		}
+		if sharedUser.GitHubUsername != "" {
+			response.GitHubUsernames = append(response.GitHubUsernames, sharedUser.GitHubUsername)
 		}
 	}
 
@@ -362,8 +363,16 @@ func handleAgentSession(stream net.Conn, session *Session) {
 
 				db := database.GetInstance()
 				space, err := db.GetSpace(session.Id)
+				if err == nil && space.UserId != session.UserId {
+					// Transferred, here or on another server: the agent
+					// connects again by itself, as the new owner's.
+					session.logger.Info("space has a new owner, closing its agent's session", "space_id", space.Id)
+					DisconnectSession(session.Id, session)
+					return
+				}
 				if err == nil {
 					spaceusage.RecordFromAgentState(space.Id, space.UserId, &state)
+					session.refreshSSHKeys(space)
 				}
 
 				// Update health status if changed
