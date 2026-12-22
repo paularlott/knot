@@ -115,7 +115,7 @@
             <div class="mid-editor">
               <div class="editor-wrap" id="body_template"></div>
             </div>
-            <div class="description">Go template rendered into the webhook body. Use <code>${{ .event.id }}</code>, <code>${{ .event.type }}</code>, etc.</div>
+            <div class="description">Go template rendered into the webhook body. Use <code>${{ "{{ .event.id }}" }}</code>, <code>${{ "{{ .event.type }}" }}</code>, etc.</div>
           </div>
         </div>
 
@@ -158,7 +158,7 @@
             <div class="mid-editor">
               <div class="editor-wrap" id="jsonrpc_body_template"></div>
             </div>
-            <div class="description">Go template for the method payload. Use <code>${{ .event.id }}</code>, <code>${{ .event.type }}</code>, etc. Leave empty for default format.</div>
+            <div class="description">Go template for the method payload. Use <code>${{ "{{ .event.id }}" }}</code>, <code>${{ "{{ .event.type }}" }}</code>, etc. Leave empty for default format.</div>
           </div>
         </div>
       </div>

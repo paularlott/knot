@@ -8,6 +8,7 @@ import (
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database"
@@ -33,6 +34,7 @@ func HandleGetVolumes(w http.ResponseWriter, r *http.Request) {
 		Volumes: []apiclient.VolumeInfo{},
 	}
 
+	localNodeId := api_utils.LocalNodeId()
 	for _, volume := range volumes {
 		if volume.IsDeleted {
 			continue
@@ -47,19 +49,7 @@ func HandleGetVolumes(w http.ResponseWriter, r *http.Request) {
 			Platform: volume.Platform,
 		}
 
-		// Resolve node hostname
-		if volume.NodeId != "" {
-			transport := service.GetTransport()
-			if transport != nil {
-				node := transport.GetNodeByIDString(volume.NodeId)
-				if node != nil {
-					v.NodeHostname = node.Metadata.GetString("hostname")
-				}
-			}
-			if v.NodeHostname == "" {
-				v.NodeHostname = config.GetServerConfig().Hostname
-			}
-		}
+		v.NodeHostname = api_utils.NodeHostname(volume.NodeId, localNodeId)
 
 		volumeData.Volumes = append(volumeData.Volumes, v)
 		volumeData.Count++
@@ -309,17 +299,7 @@ func HandleGetVolume(w http.ResponseWriter, r *http.Request) {
 		Platform:   volume.Platform,
 	}
 
-	if volume.NodeId != "" {
-		transport := service.GetTransport()
-		if transport != nil {
-			if node := transport.GetNodeByIDString(volume.NodeId); node != nil {
-				data.NodeHostname = node.Metadata.GetString("hostname")
-			}
-		}
-		if data.NodeHostname == "" {
-			data.NodeHostname = config.GetServerConfig().Hostname
-		}
-	}
+	data.NodeHostname = api_utils.NodeHostname(volume.NodeId, api_utils.LocalNodeId())
 
 	rest.WriteResponse(http.StatusOK, w, r, &data)
 }

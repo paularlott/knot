@@ -236,8 +236,8 @@ func normalizeRow(index int, row map[string]any, user *model.User, plugin *plugi
 }
 
 // mdParser and mdRenderer render markdown blocks. Like the html block, markdown is
-// trusted plugin-authored content (plugins are admin-installed) and may
-// embed raw HTML; the client styles it with knot's pb-markdown prose.
+// trusted plugin-authored content (plugins are admin-installed), but any raw
+// HTML in it is left out; the client styles it with knot's pb-markdown prose.
 var (
 	mdParser   = parser.New(parser.WithExtensions(extension.NewGFMParser()))
 	mdRenderer = html.New(html.WithExtensions(extension.NewGFMHTMLRenderer()))

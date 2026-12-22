@@ -3,6 +3,7 @@ package api_utils
 import (
 	"testing"
 
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 )
@@ -45,25 +46,24 @@ func TestGetSpaceDetailsValidation(t *testing.T) {
 
 func TestGetNodeHostnameWithoutTransport(t *testing.T) {
 	service.SetTransport(nil)
+	prev := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{Hostname: "local-host"})
+	t.Cleanup(func() { config.SetServerConfig(prev) })
 
 	tests := []struct {
-		name             string
-		nodeId           string
-		isRemote         bool
-		fallbackHostname string
-		want             string
+		name   string
+		nodeId string
+		want   string
 	}{
 		{
-			name:             "local node falls back to server hostname",
-			nodeId:           "local-node",
-			fallbackHostname: "local-host",
-			want:             "local-host",
+			name:   "local node falls back to server hostname",
+			nodeId: "local-node",
+			want:   "local-host",
 		},
 		{
-			name:     "remote node reports offline",
-			nodeId:   "remote-node",
-			isRemote: true,
-			want:     "Offline Remote Node",
+			name:   "other node reports offline",
+			nodeId: "other-node",
+			want:   "Offline Remote Node",
 		},
 		{
 			name: "empty node id stays empty",
@@ -73,9 +73,9 @@ func TestGetNodeHostnameWithoutTransport(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := getNodeHostname(tt.nodeId, tt.isRemote, tt.fallbackHostname)
+			got := NodeHostname(tt.nodeId, "local-node")
 			if got != tt.want {
-				t.Fatalf("getNodeHostname() = %q, want %q", got, tt.want)
+				t.Fatalf("NodeHostname() = %q, want %q", got, tt.want)
 			}
 		})
 	}

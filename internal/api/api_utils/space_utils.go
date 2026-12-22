@@ -78,22 +78,34 @@ func GetAccessibleSpace(spaceId string, user *model.User) (*model.Space, error) 
 	return space, nil
 }
 
-func getNodeHostname(nodeId string, isRemote bool, fallbackHostname string) string {
+// LocalNodeId returns this server's own node_id.
+func LocalNodeId() string {
+	if nodeIdCfg, _ := database.GetInstance().GetCfgValue("node_id"); nodeIdCfg != nil {
+		return nodeIdCfg.Value
+	}
+	return ""
+}
+
+// NodeHostname returns the hostname of the node a space or volume is on, or ""
+// when it is on none. localNodeId is this server's own node_id.
+func NodeHostname(nodeId string, localNodeId string) string {
 	if nodeId == "" {
 		return ""
 	}
 
 	if transport := service.GetTransport(); transport != nil {
-		node := transport.GetNodeByIDString(nodeId)
-		if node != nil {
-			return node.Metadata.GetString("hostname")
+		if node := transport.GetNodeByIDString(nodeId); node != nil {
+			if hostname := node.Metadata.GetString("hostname"); hostname != "" {
+				return hostname
+			}
 		}
 	}
 
-	if isRemote {
-		return "Offline Remote Node"
+	// Without a cluster there are no nodes to look up, not even this one
+	if nodeId == localNodeId {
+		return config.GetServerConfig().Hostname
 	}
-	return fallbackHostname
+	return "Offline Remote Node"
 }
 
 // GetSpaceDetails returns detailed space information with permission checks
@@ -191,7 +203,7 @@ func GetSpaceDetails(spaceId string, user *model.User) (*apiclient.SpaceDefiniti
 		healthy = hs.Healthy
 	}
 
-	nodeHostname := getNodeHostname(space.NodeId, isRemote, cfg.Hostname)
+	nodeHostname := NodeHostname(space.NodeId, LocalNodeId())
 
 	// Agent registration credentials: only for the space owner or users with
 	// manage permission — the key lets its holder run the space's agent.
