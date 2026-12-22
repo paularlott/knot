@@ -86,7 +86,7 @@ func handleSignInHost(w http.ResponseWriter, r *http.Request) {
 
 	// API tokens authenticate as they always have.
 	if r.Header.Get("Authorization") != "" {
-		middleware.ApiAuth(HandleSpacesWebPortProxy)(w, r)
+		middleware.ApiAuth(signInHostProxy)(w, r)
 		return
 	}
 
@@ -103,7 +103,7 @@ func handleSignInHost(w http.ResponseWriter, r *http.Request) {
 			// its user. The proxy strips knot's cookies before the space.
 			util.StripKnotCookies(r.Header)
 			r.AddCookie(&http.Cookie{Name: middleware.CookieName(model.WebSessionCookie), Value: g.SessionId})
-			middleware.ApiAuth(HandleSpacesWebPortProxy)(w, r)
+			middleware.ApiAuth(signInHostProxy)(w, r)
 			return
 		}
 	}
@@ -119,6 +119,19 @@ func handleSignInHost(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusUnauthorized)
+}
+
+// signInHostProxy proxies an authenticated request to a sign-in host. ApiAuth
+// limits scoped tokens and a space's own credential by path, but the paths
+// here are the space's, so those are refused.
+func signInHostProxy(w http.ResponseWriter, r *http.Request) {
+	token, _ := r.Context().Value("access_token").(*model.Token)
+	spaceId, _ := r.Context().Value("space_id").(string)
+	if spaceId != "" || (token != nil && len(token.Scopes) > 0) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	HandleSpacesWebPortProxy(w, r)
 }
 
 // HandleVNCLogin, on knot's own host behind WebAuth, sends the browser

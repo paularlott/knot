@@ -2,12 +2,14 @@ package proxy
 
 import (
 	"bufio"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A space's web server is the user's own code, so it must never receive
@@ -80,5 +82,49 @@ func TestAgentReverseProxyStripsKnotCookies(t *testing.T) {
 				t.Errorf("Authorization = %q, want the proxy's token", s.auth)
 			}
 		})
+	}
+}
+
+// A response is passed on as the space sends it, however long it is.
+func TestAgentReverseProxyStreams(t *testing.T) {
+	const size = 8 << 20
+	read := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Add("Set-Cookie", "__KNOT_WEBUI_SESSION=x; Domain=example.com")
+		w.Write([]byte("first"))
+		w.(http.Flusher).Flush()
+		select {
+		case <-read:
+		case <-time.After(5 * time.Second):
+			return
+		}
+		w.Write(make([]byte, size))
+	}))
+	defer backend.Close()
+	stream, err := net.Dial("tcp", strings.TrimPrefix(backend.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	target, _ := url.Parse("http://127.0.0.1/")
+	front := httptest.NewServer(CreateAgentReverseProxy(target, stream, nil, "alice--web--80.knot.example.com"))
+	defer front.Close()
+
+	resp, err := http.Get(front.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	first := make([]byte, 5)
+	if _, err := io.ReadFull(resp.Body, first); err != nil || string(first) != "first" {
+		t.Fatalf("first = %q, %v", first, err)
+	}
+	close(read)
+	if n, err := io.Copy(io.Discard, resp.Body); err != nil || n != size {
+		t.Errorf("the rest = %d bytes, %v", n, err)
+	}
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 0 {
+		t.Errorf("Set-Cookie = %q", got)
 	}
 }

@@ -35,6 +35,11 @@ func CreateAgentReverseProxy(targetURL *url.URL, stream net.Conn, accessToken *s
 		}
 	}
 
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		util.StripKnotSetCookies(resp.Header)
+		return nil
+	}
+
 	proxy.Transport = &http.Transport{
 		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true},
 		MaxConnsPerHost:     32 * 2,

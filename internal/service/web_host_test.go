@@ -1,9 +1,15 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -97,6 +103,9 @@ func TestHostLabelScript(t *testing.T) {
 		{"bob", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "code"},
 		{strings.Repeat("u", 30), "A-name-of-sixty-four-characters-which-is-the-most-a-name-may-be", "65535"},
 		{"carol", strings.Repeat("x", 39) + "-" + strings.Repeat("y", 24), "80"},
+		{"John.Smith", "Web-App", "8080"},
+		{"john.-smith", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "code"},
+		{strings.Repeat("a", 23) + "." + strings.Repeat("b", 40), "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "vnc"},
 	}
 	for _, c := range cases {
 		if _, err := env.Eval(fmt.Sprintf("import knot.server as server\nresult = server.host_label(%q, %q, %q)", c[0], c[1], c[2])); err != nil {
@@ -105,6 +114,130 @@ func TestHostLabelScript(t *testing.T) {
 		v, _ := env.GetVar("result")
 		if want := hostlabel.Label(c[0], c[1], c[2]); fmt.Sprint(v) != want {
 			t.Errorf("host_label(%v) = %v, want %s", c, v, want)
+		}
+	}
+
+	// The web interface's, where there is a node to run it.
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node to check popup.js with")
+	}
+	source, err := os.ReadFile("../../web/src/js/popup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in, _ := json.Marshal(cases)
+	cmd := exec.Command(node, "--input-type=module", "-")
+	cmd.Stdin = strings.NewReader(string(source) + "\nconsole.log(JSON.stringify(" + string(in) + ".map(([u, n, p]) => [hostLabel(u, n, p), defaultHostLabel(u, n)])));\n")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("popup.js: %v", err)
+	}
+	var got [][2]string
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(cases) {
+		t.Fatalf("popup.js printed %s", out)
+	}
+	for i, c := range cases {
+		if want := [2]string{hostlabel.Label(c[0], c[1], c[2]), hostlabel.DefaultLabel(c[0], c[1])}; got[i] != want {
+			t.Errorf("popup.js: %v = %v, want %v", c, got[i], want)
+		}
+	}
+}
+
+// An owner is found by the form their username takes in a host, and only
+// they are.
+func TestResolveWebHostUser(t *testing.T) {
+	newForwardFixture(t, "webhostuser")
+	db := database.GetInstance()
+	forget := func() {
+		dottedUsers.mu.Lock()
+		dottedUsers.read = time.Time{}
+		dottedUsers.mu.Unlock()
+	}
+	forget()
+	base := "john" + uuid.NewString()[:8]
+	add := func(username string) *model.User {
+		user := newPoolTestUser(uuid.NewString())
+		user.Username, user.Email = username, user.Id+"@test.local"
+		if err := db.SaveUser(user, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DeleteUser(user) })
+		return user
+	}
+	dotted, hyphen := add(base+".Smith"), add(base+"-smith")
+	part := hostlabel.UserPart(dotted.Username)
+	named := add(strings.TrimPrefix(part, "0-"))
+
+	for in, want := range map[string]*model.User{
+		part:                            dotted,
+		strings.ToUpper(part):           dotted,
+		base + "-smith":                 hyphen,
+		named.Username:                  named,
+		"0-" + base + "-smith-00000000": nil,
+		"0-nobody":                      nil,
+		"nobody" + base:                 nil,
+	} {
+		got := ResolveWebHostUser(in)
+		if (got == nil) != (want == nil) || (got != nil && got.Id != want.Id) {
+			t.Errorf("%s = %v, want %v", in, got, want)
+		}
+	}
+
+	// A renamed user's old host stops at once.
+	dotted.Username = base + ".jones"
+	if err := db.SaveUser(dotted, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := ResolveWebHostUser(part); got != nil {
+		t.Errorf("the old name still found %s", got.Username)
+	}
+
+	// Unknown users cause no more than one read of all the users.
+	forget()
+	ResolveWebHostUser("0-nobody-00000000")
+	dottedUsers.mu.Lock()
+	read := dottedUsers.read
+	dottedUsers.mu.Unlock()
+	ResolveWebHostUser("0-nobody-00000001")
+	if !dottedUsers.read.Equal(read) {
+		t.Error("the users were read again")
+	}
+}
+
+// A space reports its VS Code tunnel's name, which must not lead its visitor
+// to another page of vscode.dev.
+func TestPopupOpensOnlyATunnelName(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node to check popup.js with")
+	}
+	source, err := os.ReadFile("../../web/src/js/popup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "--input-type=module", "-")
+	cmd.Stdin = strings.NewReader(string(source) + `
+const got = [];
+globalThis.window = { innerWidth: 1, innerHeight: 1, open: (url) => got.push(url), knotToast: () => got.push("refused") };
+for (const name of ["my-Space_1", "../github/a/b", "..", ".", "a/b", "a?b", "a#b", "%2e%2e", "a\n", "a b", ""]) popup.openVSCodeDev(name);
+console.log(JSON.stringify(got));
+`)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("popup.js: %v", err)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != 11 {
+		t.Fatalf("popup.js printed %s", out)
+	}
+	for i, url := range got {
+		want := "refused"
+		if i == 0 {
+			want = "https://vscode.dev/tunnel/my-Space_1"
+		}
+		if url != want {
+			t.Errorf("name %d opened %s, want %s", i, url, want)
 		}
 	}
 }

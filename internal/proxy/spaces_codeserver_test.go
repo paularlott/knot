@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 	_ "unsafe" // for go:linkname
 
 	"github.com/google/uuid"
@@ -50,7 +51,7 @@ type codeServerFixture struct {
 
 // newCodeServerFixture is a server with a wildcard domain and a space whose
 // agent has a stand-in code-server, which checks Origin as the real one does.
-func newCodeServerFixture(t *testing.T) *codeServerFixture {
+func newCodeServerFixture(t *testing.T, change ...func(owner *model.User)) *codeServerFixture {
 	t.Helper()
 	cfg := withVNCConfig(t)
 	cfg.URL, cfg.Zone = "http://knot.example.com", "zone"
@@ -78,6 +79,12 @@ func newCodeServerFixture(t *testing.T) *codeServerFixture {
 		return user
 	}
 	f.owner, f.shared, f.stranger, f.noPermission = newUser(role.Id), newUser(role.Id), newUser(role.Id), newUser()
+	for _, fn := range change {
+		fn(f.owner)
+		if err := db.SaveUser(f.owner, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	// Long enough that its host must be shortened.
 	f.space = model.NewSpace("Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "", f.owner.Id, "", "/bin/sh", &[]model.AltNameEntry{}, "", "", nil)
@@ -114,6 +121,7 @@ func newCodeServerFixture(t *testing.T) *codeServerFixture {
 	session := agent_server.NewSession(f.space.Id, "")
 	session.HasCodeServer = true
 	session.VNCHttpPort = 1
+	session.HttpPorts = map[string]string{"8080": "8080"}
 	session.MuxSession, _ = yamux.Server(serverEnd, nil)
 	agent, _ := yamux.Client(agentEnd, nil)
 	go func() {
@@ -124,7 +132,11 @@ func newCodeServerFixture(t *testing.T) *codeServerFixture {
 			}
 			go func() {
 				defer stream.Close()
-				if cmd, err := msg.ReadCommand(stream); err == nil && cmd == byte(msg.CmdCodeServer) {
+				cmd, err := msg.ReadCommand(stream)
+				if err == nil && cmd == byte(msg.CmdProxyHTTP) {
+					err = msg.ReadMessage(stream, &msg.HttpPort{})
+				}
+				if err == nil {
 					agentproxy.ProxyTcp(stream, port, nil)
 				}
 			}()
@@ -350,9 +362,9 @@ func TestCodeServerHostNamesTheOwner(t *testing.T) {
 	}
 }
 
-// An unscoped token works, as on a web VNC host, but never reaches the space.
+// An unscoped token works on the sign-in hosts, but never reaches the space.
 // Credentials that ApiAuth limits by path are refused, whatever the path.
-func TestCodeServerHostTokens(t *testing.T) {
+func TestSignInHostTokens(t *testing.T) {
 	f := newCodeServerFixture(t)
 	db := database.GetInstance()
 	cfg := config.GetServerConfig()
@@ -383,20 +395,22 @@ func TestCodeServerHostTokens(t *testing.T) {
 		"scoped token":             {token(model.ScopeFiles), http.StatusForbidden},
 		"restricted space's agent": {agentToken, http.StatusForbidden},
 	} {
-		before := f.served.Load()
-		r, _ := http.NewRequest("GET", "http://"+f.host("code")+"/api/files/x", nil)
-		r.Header.Set("Authorization", "Bearer "+tc.token)
-		resp, err := (&http.Client{Transport: &http.Transport{Dial: f.dial}}).Do(r)
-		if err != nil {
-			t.Fatal(err)
+		for _, kind := range []string{"code", "vnc"} {
+			before := f.served.Load()
+			r, _ := http.NewRequest("GET", "http://"+f.host(kind)+"/api/files/x", nil)
+			r.Header.Set("Authorization", "Bearer "+tc.token)
+			resp, err := (&http.Client{Transport: &http.Transport{Dial: f.dial}}).Do(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.want || (f.served.Load() != before) != (tc.want == http.StatusOK) {
+				t.Errorf("%s on the %s host = %d, want %d", name, kind, resp.StatusCode, tc.want)
+			}
+			if tc.want == http.StatusOK && strings.Contains(f.seen.Load().Header.Get("Authorization"), tc.token) {
+				t.Errorf("the space got the token on the %s host", kind)
+			}
 		}
-		resp.Body.Close()
-		if resp.StatusCode != tc.want || (f.served.Load() != before) != (tc.want == http.StatusOK) {
-			t.Errorf("%s = %d, want %d", name, resp.StatusCode, tc.want)
-		}
-	}
-	if got := f.seen.Load().Header.Get("Authorization"); got != "" {
-		t.Errorf("the space got the token: %q", got)
 	}
 }
 
@@ -413,9 +427,42 @@ func TestCodeServerHostPort(t *testing.T) {
 			t.Errorf("%s, %s: %s, want %s", tc.url, tc.wildcard, got, tc.want)
 		}
 	}
-	// A dot in the username would add a label.
-	cfg := withVNCConfig(t)
-	if isSignInHost(cfg, codeServerHost(cfg, "alice.b", "box")) {
-		t.Error("a username with a dot was given a host")
+}
+
+// The hosts of an owner whose username has a dot work, for them and those
+// they share with, and no kind of host can set a cookie knot reads.
+func TestDottedUsernameHosts(t *testing.T) {
+	f := newCodeServerFixture(t, func(owner *model.User) { owner.Username = owner.Username[:9] + ".Smith" })
+
+	// The owner may have been added just after the users were last read.
+	for i := 0; service.ResolveWebHostUser(hostlabel.UserPart(f.owner.Username)) == nil; i++ {
+		if i > 100 {
+			t.Fatal("the owner is never found")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+
+	owner, _ := f.browser(f.owner)
+	shared, _ := f.browser(f.shared)
+	for name, browser := range map[string]*http.Client{"owner": owner, "shared with": shared} {
+		for _, u := range []string{
+			"http://" + f.host("8080") + "/",
+			"http://" + f.host("vnc") + "/",
+			"http://" + f.host("code") + "/",
+			"http://" + hostlabel.DefaultLabel(f.owner.Username, f.space.Name) + ".knot.example.com/",
+			f.oldURL(),
+		} {
+			code, body, resp := f.get(browser, u)
+			if code != http.StatusOK || body != "code-server /" {
+				t.Errorf("%s: %s = %d %q", name, u, code, body)
+			}
+			if got := resp.Header.Values("Set-Cookie"); len(got) != 1 || got[0] != "vscode=1; Path=/" {
+				t.Errorf("%s: Set-Cookie = %q", u, got)
+			}
+		}
+	}
+	stranger, _ := f.browser(f.stranger)
+	if code, _, _ := f.get(stranger, "http://"+f.host("code")+"/"); code != http.StatusNotFound {
+		t.Errorf("stranger = %d, want 404", code)
 	}
 }

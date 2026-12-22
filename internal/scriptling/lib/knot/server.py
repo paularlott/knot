@@ -154,13 +154,28 @@ def _name_hash(name):
     return "%08x" % h
 
 
+def _user_part(user):
+    """A username as a label holds it: one with a dot, which would add a
+    label, becomes "0-", up to 24 characters of it with hyphens for the
+    dots, a hyphen and its hash."""
+    user = str(user).lower()
+    if "." not in user:
+        return user
+    parts = []
+    for part in user.replace(".", "-").split("-"):
+        if part:
+            parts.append(part)
+    return "0-" + "-".join(parts)[:24].rstrip("-") + "-" + _name_hash(user)
+
+
 def host_label(user, name, port):
     """The first label of the host a space's web port is reached at, before
     the wildcard domain: "<user>--<name>--<port>", lowercased.
 
     A label longer than the 63 characters DNS allows keeps as much of the
     name as fits, then a hyphen and a hash of the whole name, which the
-    server routes by.
+    server routes by. A username with a dot becomes one without, ending in
+    a hash of it: john.smith is 0-john-smith-f10b01a9.
 
     Args:
         user: The username of the space's owner
@@ -171,7 +186,7 @@ def host_label(user, name, port):
         The label, e.g. "alice--web-app--8080"; with the wildcard domain,
         https://alice--web-app--8080.knot.example.com
     """
-    user, name, port = str(user).lower(), str(name).lower(), str(port).lower()
+    user, name, port = _user_part(user), str(name).lower(), str(port).lower()
     full = user + "--" + name + "--" + port
     if len(full) <= _MAX_LABEL:
         return full
@@ -205,7 +220,7 @@ def default_host_label(user, name):
         The label, e.g. "alice--web-app"; with the wildcard domain,
         https://alice--web-app.knot.example.com
     """
-    user, name = str(user).lower(), str(name).lower()
+    user, name = _user_part(user), str(name).lower()
     full = user + "--" + name
     if len(full) <= _MAX_LABEL:
         return full

@@ -3,6 +3,8 @@ package hostlabel
 import (
 	"strings"
 	"testing"
+
+	"github.com/paularlott/knot/internal/util/validate"
 )
 
 func TestLabel(t *testing.T) {
@@ -145,5 +147,52 @@ func TestUserSubdomain(t *testing.T) {
 		if got := UserSubdomain(user); got != want {
 			t.Errorf("UserSubdomain(%q) = %v, want %v", user, got, want)
 		}
+	}
+}
+
+// A username with a dot is written without one, in a form no username has.
+func TestUserPart(t *testing.T) {
+	// Pinned: the web interface and the MCP tools make the same.
+	for in, want := range map[string]string{
+		"john-smith":          "john-smith",
+		"John.Smith":          "0-john-smith-f10b01a9",
+		"0-john-smith-000000": "0-john-smith-000000",
+	} {
+		if got := UserPart(in); got != want {
+			t.Errorf("UserPart(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	long := "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan"
+	seen := map[string]string{}
+	for _, user := range []string{"john.smith", "john-.smith", "john.-smith", "john.smith.", "j.o.h.n", "a.b", strings.Repeat("a", 23) + "." + strings.Repeat("b", 40), strings.Repeat("a", 64)[:62] + ".c"} {
+		part := UserPart(user)
+		if other, ok := seen[part]; ok {
+			t.Errorf("%s and %s are both %s", user, other, part)
+		}
+		seen[part] = user
+		if strings.ContainsAny(part, ".") || !DottedUser(part) {
+			t.Errorf("%s is %s", user, part)
+		}
+		for _, port := range []string{"65535", "vnc", "code"} {
+			got := Label(user, long, port)
+			parts := strings.Split(got, "--")
+			if len(got) > MaxLen || len(parts) != 3 || parts[0] != part || !Matches(parts[1], long) || parts[2] != port {
+				t.Errorf("%s, %s: label %s", user, port, got)
+			}
+		}
+		if got := DefaultLabel(user, long); len(got) > MaxLen || len(strings.Split(got, "--")) != 2 {
+			t.Errorf("%s: default label %s", user, got)
+		}
+	}
+
+	// What a username can be never has the form of one written this way.
+	for _, user := range []string{"john-smith", "john-smith-f10b01a9", "o-john-smith-f10b01a9"} {
+		if DottedUser(user) || UserPart(user) != user {
+			t.Errorf("%s was taken for a username with a dot", user)
+		}
+	}
+	if validate.Username("0-john-smith-f10b01a9") {
+		t.Error("a username can start with 0-, so one could be taken for another's")
 	}
 }

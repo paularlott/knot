@@ -93,8 +93,8 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 
-	user, err := db.GetUserByUsername(host.User)
-	if err != nil || user == nil {
+	user := service.ResolveWebHostUser(host.User)
+	if user == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

@@ -55,7 +55,7 @@ print(info['wildcard_domain'])
 
 ## host_label(user, name, port)
 
-The first label of the host a space's web port is reached at, before the wildcard domain: `<user>--<name>--<port>`, lowercased. DNS allows at most 63 characters there, so when the label would be longer, the name is cut short and ends with a hyphen and an 8-character hash of the full name, which knot routes by. The web interface and events build the same host.
+The first label of the host a space's web port is reached at, before the wildcard domain: `<user>--<name>--<port>`, lowercased. DNS allows at most 63 characters there, so when the label would be longer, the name is cut short and ends with a hyphen and an 8-character hash of the full name, which knot routes by. A username with a dot becomes one without, ending in a hash of it: `john.smith` is `0-john-smith-f10b01a9`. The web interface and events build the same host.
 
 **Parameters:**
 - `user` (string): The username of the space's owner

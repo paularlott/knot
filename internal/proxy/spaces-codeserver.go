@@ -27,15 +27,14 @@ func handleCodeServerProxy(w http.ResponseWriter, r *http.Request, host webHost)
 		w.WriteHeader(http.StatusUnauthorized)
 		return
 	}
-	if !user.HasPermission(model.PermissionUseCodeServer) || limitedCredential(r) {
+	if !user.HasPermission(model.PermissionUseCodeServer) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
 
 	// Load the space, by its owner's name for it
-	db := database.GetInstance()
-	owner, err := db.GetUserByUsername(host.User)
-	if err != nil || owner == nil {
+	owner := service.ResolveWebHostUser(host.User)
+	if owner == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -90,22 +89,7 @@ func handleCodeServerProxy(w http.ResponseWriter, r *http.Request, host webHost)
 	r.Header.Del("X-Forwarded-Host")
 
 	proxy := CreateAgentReverseProxy(targetURL, stream, nil, r.Host)
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		util.StripKnotSetCookies(resp.Header)
-		return nil
-	}
 	proxy.ServeHTTP(w, r)
-}
-
-// limitedCredential reports whether the request is made with a scoped token
-// or a space's own credential. ApiAuth limits those by path, but the paths
-// here are code-server's own, so they are refused.
-func limitedCredential(r *http.Request) bool {
-	if token, _ := r.Context().Value("access_token").(*model.Token); token != nil && len(token.Scopes) > 0 {
-		return true
-	}
-	spaceId, _ := r.Context().Value("space_id").(string)
-	return spaceId != ""
 }
 
 // HandleSpacesCodeServerRedirect sends the address code-server had on knot's
@@ -143,7 +127,7 @@ func HandleSpacesCodeServerRedirect(w http.ResponseWriter, r *http.Request) {
 	}
 	host := codeServerHost(cfg, owner.Username, space.Name)
 	if !isSignInHost(cfg, host) {
-		http.Error(w, "Code-server isn't available for this space: its owner's username can't be used in a web address.", http.StatusNotFound)
+		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 

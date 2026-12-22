@@ -7,7 +7,7 @@ import (
 
 // webHost is what a host under the wildcard domain names.
 type webHost struct {
-	User    string // the space's owner, by username
+	User    string // the space's owner, by username or its form without a dot
 	Name    string // the space, alt name or pool, possibly shortened
 	Port    string // a port number, "vnc", "code", or empty for the default web port
 	PerUser bool   // the per-user form, <name>[--<port>].<user>.<domain>

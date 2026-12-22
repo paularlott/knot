@@ -21,8 +21,20 @@ function shortName(name, max) {
   return `${name.slice(0, keep).replace(/-+$/, "")}-${nameHash(name)}`;
 }
 
-export function hostLabel(user, name, port) {
+// userPart is a username as the label holds it: one with a dot, which would
+// add a label, becomes "0-", up to 24 characters of it with hyphens for the
+// dots, a hyphen and its hash.
+function userPart(user) {
   user = String(user).toLowerCase();
+  if (!user.includes(".")) {
+    return user;
+  }
+  const name = user.split(/[.-]+/).filter(Boolean).join("-").slice(0, 24).replace(/-+$/, "");
+  return `0-${name}-${nameHash(user)}`;
+}
+
+export function hostLabel(user, name, port) {
+  user = userPart(user);
   name = String(name).toLowerCase();
   port = String(port).toLowerCase();
   const full = `${user}--${name}--${port}`;
@@ -34,7 +46,7 @@ export function hostLabel(user, name, port) {
 
 // The label of the host for a space's default web port: <user>--<name>.
 export function defaultHostLabel(user, name) {
-  user = String(user).toLowerCase();
+  user = userPart(user);
   name = String(name).toLowerCase();
   const full = `${user}--${name}`;
   if (full.length <= maxLabel) {
@@ -109,7 +121,12 @@ export const popup = {
     return false;
   },
 
+  // The space reports its tunnel's name, so only a name goes in the address.
   openVSCodeDev(tunnelName) {
+    if (!/^[\w-]+$/.test(tunnelName)) {
+      window.knotToast("The space reported a VS Code tunnel name that isn't valid.", 'error');
+      return false;
+    }
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
     window.open(`https://vscode.dev/tunnel/${tunnelName}`, 'vscodedev', `width=${maxWidth},height=${maxHeight}`);
