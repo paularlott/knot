@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
+
+	"github.com/hashicorp/yamux"
 )
 
 // AskServers opens a stream to each connected server in turn and passes it
@@ -12,18 +14,28 @@ import (
 // ask couldn't get an answer from is skipped, and if none answers, the
 // errors are returned together.
 func (c *AgentClient) AskServers(ask func(stream net.Conn) (done bool, err error)) error {
-	c.serverListMutex.RLock()
-	defer c.serverListMutex.RUnlock()
+	type target struct {
+		address string
+		session *yamux.Session
+	}
 
-	var errs []error
+	// ask may wait over a minute for its reply, so the lock is only held to
+	// list the servers: a writer waiting for it would block every reader.
+	var targets []target
+	c.serverListMutex.RLock()
 	for _, server := range c.serverList {
 		if server.muxSession == nil || server.muxSession.IsClosed() {
 			continue
 		}
+		targets = append(targets, target{server.address, server.muxSession})
+	}
+	c.serverListMutex.RUnlock()
 
-		stream, err := server.muxSession.Open()
+	var errs []error
+	for _, server := range targets {
+		stream, err := server.session.Open()
 		if err != nil {
-			errs = append(errs, fmt.Errorf("open stream to %v: %w", server, err))
+			errs = append(errs, fmt.Errorf("open stream to %s: %w", server.address, err))
 			continue
 		}
 		done, err := ask(stream)
@@ -32,7 +44,7 @@ func (c *AgentClient) AskServers(ask func(stream net.Conn) (done bool, err error
 			return err
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("request to %v: %w", server, err))
+			errs = append(errs, fmt.Errorf("request to %s: %w", server.address, err))
 		}
 	}
 
