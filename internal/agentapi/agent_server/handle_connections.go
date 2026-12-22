@@ -137,18 +137,8 @@ func handleAgentConnection(conn net.Conn) {
 	session.Username = user.Username
 	session.SpaceName = space.Name
 	clearAgentLossFailures(registerMsg.SpaceId)
-	sessionMutex.Lock()
-	sessions[registerMsg.SpaceId] = session
-	sessionMutex.Unlock()
+	addSession(session)
 	defer DisconnectSession(registerMsg.SpaceId, session)
-
-	if shouldMarkHealthyOnRegistration(template) {
-		prev := health.Get(registerMsg.SpaceId)
-		service.SetSpaceHealth(registerMsg.SpaceId, true, 0)
-		if prev == nil || !prev.Healthy {
-			sse.PublishSpaceChanged(space.Id, space.UserId)
-		}
-	}
 
 	// Return the SSH key and GitHub username
 	response.Success = true
@@ -227,7 +217,7 @@ func handleAgentConnection(conn net.Conn) {
 	}
 
 	// Open the mux session
-	session.MuxSession, err = yamux.Server(conn, &yamux.Config{
+	mux, err := yamux.Server(conn, &yamux.Config{
 		AcceptBacklog:          256,
 		EnableKeepAlive:        true,
 		KeepAliveInterval:      30 * time.Second,
@@ -241,6 +231,20 @@ func handleAgentConnection(conn net.Conn) {
 	if err != nil {
 		logger.WithError(err).Error("creating mux session:")
 		return
+	}
+	if !session.setConnected(mux) {
+		logger.Info("session removed or replaced while its agent registered", "space_id", space.Id)
+		mux.Close()
+		return
+	}
+
+	// Not before, as whoever is told may use the session
+	if shouldMarkHealthyOnRegistration(template) {
+		prev := health.Get(registerMsg.SpaceId)
+		service.SetSpaceHealth(registerMsg.SpaceId, true, 0)
+		if prev == nil || !prev.Healthy {
+			sse.PublishSpaceChanged(space.Id, space.UserId)
+		}
 	}
 
 	// If manual template then record spaces start time
@@ -262,6 +266,7 @@ func handleAgentConnection(conn net.Conn) {
 	}
 
 	// Loop forever waiting for connections on the mux session
+	sentMissed := false
 	for {
 		// Accept a new connection
 		stream, err := session.MuxSession.Accept()
@@ -275,6 +280,13 @@ func handleAgentConnection(conn net.Conn) {
 
 			logger.WithError(err).Error("accepting connection:")
 			return
+		}
+
+		// The agent has set itself up from the register response, which may
+		// take longer than a stream to it may take to open
+		if !sentMissed {
+			sentMissed = true
+			go session.sendMissedUpdates(&response, space.TemplateId)
 		}
 
 		// Handle the connection

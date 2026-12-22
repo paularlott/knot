@@ -79,7 +79,8 @@ type Session struct {
 	lastStateAtMu         sync.Mutex
 	LastPingAt            time.Time
 	lastPingAtMu          sync.Mutex
-	MuxSession            *yamux.Session
+	MuxSession            *yamux.Session // nil until the agent has its register response: see setConnected
+	libsChanged           bool           // script libraries changed before MuxSession was set; guarded by sessionMutex
 	logger                logger.Logger
 
 	// SSHKeysMux is held while sending the agent its SSH keys, and guards

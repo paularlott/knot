@@ -121,6 +121,19 @@ func (s *agentServer) setMux(mux *yamux.Session) {
 	agentpackages.Invalidate("knot.zip")
 }
 
+// openStream opens a stream to the server, failing if it isn't connected. The
+// caller must not hold serverListMutex, which isn't held while it opens.
+func (s *agentServer) openStream() (net.Conn, error) {
+	s.agentClient.serverListMutex.RLock()
+	mux := s.muxSession
+	s.agentClient.serverListMutex.RUnlock()
+
+	if mux == nil {
+		return nil, fmt.Errorf("not connected to the server")
+	}
+	return mux.Open()
+}
+
 // teardownConnectionsLocked closes and clears all per-connection state. The
 // caller must hold serverListMutex.
 func (s *agentServer) teardownConnectionsLocked() {
@@ -461,7 +474,7 @@ func (s *agentServer) ConnectAndServe() {
 					return
 				default:
 					// Accept a new connection
-					stream, err := s.muxSession.Accept()
+					stream, err := mux.Accept()
 					if err != nil {
 						log.WithError(err).Error("accepting connection:")
 

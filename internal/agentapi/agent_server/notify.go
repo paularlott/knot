@@ -9,14 +9,19 @@ import (
 // (a user library change) targets that user's space agents; an empty userId
 // (a global library change) broadcasts to every connected agent.
 func NotifyScriptLibsChanged(userId string) {
-	sessionMutex.RLock()
+	sessionMutex.Lock()
 	targets := make([]*Session, 0, len(sessions))
 	for _, session := range sessions {
-		if userId == "" || session.UserId == userId {
-			targets = append(targets, session)
+		if userId != "" && session.UserId != userId {
+			continue
 		}
+		if session.MuxSession == nil {
+			session.libsChanged = true // sent by sendMissedUpdates
+			continue
+		}
+		targets = append(targets, session)
 	}
-	sessionMutex.RUnlock()
+	sessionMutex.Unlock()
 
 	for _, session := range targets {
 		if err := session.SendScriptLibsChanged(); err != nil {

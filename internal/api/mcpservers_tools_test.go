@@ -1,11 +1,15 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/paularlott/knot/internal/database"
@@ -33,12 +37,21 @@ func TestDisabledRemoteToolIsOff(t *testing.T) {
 	remote.RegisterTool(mcp.NewTool("echo", "echoes"), func(context.Context, *mcp.ToolRequest) (*mcp.ToolResponse, error) {
 		return mcp.NewToolResponseAuto("ok"), nil
 	})
-	ctx, cancel := context.WithCancel(context.Background())
+	// Refused for good, or the client, which is kept, would go on connecting
+	// its event stream after the test
+	refused := make(chan struct{})
+	refuse := sync.OnceFunc(func() { close(refused) })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		remote.HandleRequest(w, r.WithContext(ctx))
+		body, _ := io.ReadAll(r.Body)
+		if r.Method == http.MethodGet || bytes.Contains(body, []byte(`"subscriptions/listen"`)) {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			refuse()
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		remote.HandleRequest(w, r)
 	}))
 	defer srv.Close()
-	defer cancel() // ends the client's event stream, which Close waits for
 
 	db := database.GetInstance()
 	server := model.NewMCPServer("gh", user.Id, user.Id)
@@ -107,4 +120,10 @@ func TestDisabledRemoteToolIsOff(t *testing.T) {
 	check("switched off with the namespace", false)
 	toggle("true")
 	check("switched on again", true)
+
+	select {
+	case <-refused:
+	case <-time.After(5 * time.Second):
+		t.Error("the client did not ask for an event stream")
+	}
 }

@@ -61,7 +61,7 @@ func (s *agentServer) agentPortListenAndServe(stream net.Conn, port uint16) {
 		case clientConn := <-connectionChan:
 			s.agentClient.tcpConnectionsTotal.Add(1)
 			// For each connection, open a new stream to the server
-			tunnelStream, err := s.muxSession.OpenStream()
+			tunnelStream, err := s.openStream()
 			if err != nil {
 				log.WithError(err).Error("failed to open mux stream for tunnel")
 				clientConn.Close()
