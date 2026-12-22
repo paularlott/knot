@@ -32,6 +32,10 @@ type fakeAPI struct {
 	calls     []apiCall
 	responses map[string]string
 	status    map[string]int
+	// answer, when set, gives the status and body for the nth request (from
+	// 1) to key; status 0 leaves it to responses.
+	answer func(key string, n int) (int, string)
+	seen   map[string]int
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -41,6 +45,15 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	key := r.Method + " " + r.URL.EscapedPath()
 	resp, ok := f.responses[key]
 	status := f.status[key]
+	if f.answer != nil {
+		if f.seen == nil {
+			f.seen = map[string]int{}
+		}
+		f.seen[key]++
+		if s, body := f.answer(key, f.seen[key]); s != 0 {
+			resp, ok, status = body, true, s
+		}
+	}
 	f.mu.Unlock()
 	if !ok {
 		w.Header().Set("Content-Type", "application/json")

@@ -2,7 +2,9 @@ package scriptling
 
 import (
 	"context"
+	"fmt"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -80,6 +82,92 @@ space.create("alone", "t1")
 	}
 	if b := jsonBody(t, posts[1]); b["stack"] != "" || b["stack_prefix"] != "" {
 		t.Fatalf("plain space body = %v", b)
+	}
+}
+
+// TestKnotStackCreateCleansUp pins that a failure in any step of
+// stack.create deletes the spaces that call created, by ID and last first,
+// and raises the original error, naming any space it could not delete.
+func TestKnotStackCreateCleansUp(t *testing.T) {
+	const refused = `{"error":"refused"}`
+	tests := []struct {
+		name    string
+		fail    map[string]int // request -> which one of them to refuse
+		deleted []string
+		want    []string // also in the raised error
+	}{
+		{"first create", map[string]int{"POST /api/spaces": 1}, nil, nil},
+		{"second create", map[string]int{"POST /api/spaces": 2}, []string{"s1"}, nil},
+		{"dependencies", map[string]int{"PUT /api/spaces/s2": 1}, []string{"s3", "s2", "s1"}, nil},
+		{"port forwards", map[string]int{"POST /space-io/s3/port/apply": 1}, []string{"s3", "s2", "s1"}, nil},
+		{
+			"cleanup delete", map[string]int{"POST /space-io/s3/port/apply": 1, "DELETE /api/spaces/s2": 1},
+			[]string{"s3", "s2", "s1"},
+			[]string{"could not delete the spaces already created: prod-web (s2): ", "in use"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fake, run := libEnv(t, map[string]string{
+				"GET /api/stack-definitions/app": `{"stack_definition_id":"d1","name":"app","spaces":[
+					{"name":"db","template_id":"t1"},
+					{"name":"web","template_id":"t1","depends_on":["db"]},
+					{"name":"proxy","template_id":"t1","port_forwards":[{"to_space":"web","local_port":80,"remote_port":8080}]}]}`,
+				"GET /api/templates/t1":        `{"template_id":"t1","name":"t"}`,
+				"GET /api/spaces/s2":           `{"space_id":"s2","name":"prod-web","template_id":"t1","stack":"shop"}`,
+				"PUT /api/spaces/s2":           ``,
+				"POST /space-io/s3/port/apply": `{"applied":[],"stopped":[]}`,
+				"DELETE /api/spaces/s1":        ``,
+				"DELETE /api/spaces/s2":        ``,
+				"DELETE /api/spaces/s3":        ``,
+			}, nil)
+			fake.answer = func(key string, n int) (int, string) {
+				if tt.fail[key] == n {
+					if strings.HasPrefix(key, "DELETE") {
+						return 423, `{"error":"in use"}`
+					}
+					return 400, refused
+				}
+				if key == "POST /api/spaces" {
+					return 201, fmt.Sprintf(`{"status":true,"space_id":"s%d"}`, n)
+				}
+				return 0, ""
+			}
+
+			r := mustRun(t, run, `
+import knot.stack as stack
+result = {"error": ""}
+try:
+    stack.create("app", "prod", stack_name="shop")
+except Exception as e:
+    result = {"error": str(e)}
+`)
+			msg := r["error"].(string)
+			if !strings.Contains(msg, "refused") {
+				t.Errorf("error = %q, want the original one", msg)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(msg, w) {
+					t.Errorf("error = %q, want %q in it", msg, w)
+				}
+			}
+			if len(tt.want) == 0 && strings.Contains(msg, "could not delete") {
+				t.Errorf("error = %q, but every space was deleted", msg)
+			}
+			var deleted []string
+			for _, c := range fake.find("DELETE ") {
+				deleted = append(deleted, strings.TrimPrefix(c.URI, "/api/spaces/"))
+			}
+			if !slices.Equal(deleted, tt.deleted) {
+				t.Errorf("deleted %v, want %v", deleted, tt.deleted)
+			}
+
+			// Uncaught, it ends the script with the same error.
+			fake.seen = nil
+			if _, err := run("import knot.stack as stack\nstack.create(\"app\", \"prod\", stack_name=\"shop\")\nresult = {}"); err == nil || !strings.Contains(err.Error(), "refused") {
+				t.Errorf("uncaught error = %v", err)
+			}
+		})
 	}
 }
 

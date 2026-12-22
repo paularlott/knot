@@ -39,7 +39,7 @@ func (p *responseProcessor) Process(ctx context.Context, response *model.Respons
 		if err != nil {
 			return nil, fmt.Errorf("failed to load previous response: %w", err)
 		}
-		if prevResponse == nil || prevResponse.IsDeleted {
+		if prevResponse == nil || prevResponse.IsDeleted || prevResponse.UserId != response.UserId {
 			return nil, fmt.Errorf("previous response not found")
 		}
 		if prevResponse.Status != model.StatusCompleted {

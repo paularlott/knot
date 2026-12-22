@@ -208,6 +208,13 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 	rest.WriteResponse(http.StatusOK, w, r, responseObj)
 }
 
+// ownResponse reports whether response belongs to the caller: a stored
+// response is only ever its creator's, until it is deleted.
+func ownResponse(r *http.Request, response *model.Response) bool {
+	user, _ := r.Context().Value("user").(*model.User)
+	return response != nil && !response.IsDeleted && user != nil && response.UserId == user.Id
+}
+
 // Handles GET /v1/responses/{response_id}
 func (s *Service) HandleGetResponse(w http.ResponseWriter, r *http.Request) {
 	responseId := r.PathValue("response_id")
@@ -220,7 +227,7 @@ func (s *Service) HandleGetResponse(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 	response, err := db.GetResponse(responseId)
-	if err != nil {
+	if err != nil || !ownResponse(r, response) {
 		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
 			"error": "Response not found",
 		})
@@ -244,7 +251,7 @@ func (s *Service) HandleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 	response, err := db.GetResponse(responseId)
-	if err != nil {
+	if err != nil || !ownResponse(r, response) {
 		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
 			"error": "Response not found",
 		})
@@ -288,7 +295,7 @@ func (s *Service) HandleCancelResponse(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 	response, err := db.GetResponse(responseId)
-	if err != nil {
+	if err != nil || !ownResponse(r, response) {
 		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
 			"error": "Response not found",
 		})
