@@ -178,7 +178,7 @@ export const knotLibraries = [
       {
         "name": "space_urls",
         "signature": "space_urls()",
-        "description": "Get the URL of each port the source space's template declares, by port name; empty without a wildcard domain (sink scripts only)",
+        "description": "Get the URL of each web (http or https) port the source space's template declares, by port name; empty without a wildcard domain (sink scripts only)",
         "returns": "dict<str, str>"
       },
       {

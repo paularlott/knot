@@ -7,6 +7,7 @@ import (
 	"github.com/paularlott/knot/internal/cluster/leafmsg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/openai"
 )
 
 func (c *Cluster) handleResponseFullSync(sender *gossip.Node, packet *gossip.Packet) (interface{}, error) {
@@ -100,6 +101,10 @@ func (c *Cluster) DoResponseFullSync(node *gossip.Node) error {
 func (c *Cluster) mergeResponses(responses []*model.Response) error {
 	c.logger.Trace("Merging responses", "number_responses", len(responses))
 
+	// Nothing here may change between comparing the copies and saving
+	unlock := openai.LockStored()
+	defer unlock()
+
 	// Get the list of responses in the system
 	db := database.GetInstance()
 	localResponses, err := db.GetResponses()
@@ -114,12 +119,15 @@ func (c *Cluster) mergeResponses(responses []*model.Response) error {
 	}
 
 	// Merge the responses
+	var ended []string
 	for _, response := range responses {
 		if localResponse, ok := localResponsesMap[response.Id]; ok {
-			// If the remote response is newer than the local response then use it's data
-			if response.UpdatedAt.After(localResponse.UpdatedAt) {
+			// If the remote response supersedes the local response then use it's data
+			if response.Supersedes(localResponse) {
 				if err := db.SaveResponse(response); err != nil {
 					c.logger.Error("Failed to update response", "error", err, "id", response.Id)
+				} else if response.IsDeleted || response.Status == model.StatusCancelled {
+					ended = append(ended, response.Id)
 				}
 
 				if response.IsDeleted {
@@ -138,6 +146,13 @@ func (c *Cluster) mergeResponses(responses []*model.Response) error {
 				// Could publish SSE event here if needed
 			}
 		}
+	}
+
+	unlock()
+
+	// Stop any work here on what another node deleted or cancelled
+	for _, id := range ended {
+		openai.StopResponse(id)
 	}
 
 	return nil

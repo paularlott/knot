@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"testing"
 
@@ -155,6 +156,36 @@ func TestWebLinks(t *testing.T) {
 	config.SetServerConfig(&config.ServerConfig{})
 	if got := NewWebLinks(alice).URL("web", "80"); got != "" {
 		t.Errorf("URL without a wildcard domain: %s", got)
+	}
+}
+
+// Only the http and https ports a template declares have URLs: the proxy
+// answers no others.
+func TestSpaceTemplateURLsWebPortsOnly(t *testing.T) {
+	f := newForwardFixture(t, "urls")
+	cfg := config.GetServerConfig()
+	cfg.WildcardDomain = "*.knot.example.com"
+	f.template.Ports = []model.TemplatePort{
+		{Name: "db", Port: 5432, Protocol: "tcp"},
+		{Name: "cache", Port: 6379, Protocol: "shared"},
+		{Name: "web", Port: 3000, Protocol: "http"},
+		{Name: "admin", Port: 8443, Protocol: "https"},
+	}
+	if err := database.GetInstance().SaveTemplate(f.template, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	urls, defaultURL := SpaceTemplateURLs(f.space(t, f.owner, "app"))
+	host := "https://" + f.owner.Username + "--app"
+	want := map[string]string{
+		"web":   host + "--3000.knot.example.com",
+		"admin": host + "--8443.knot.example.com",
+	}
+	if !maps.Equal(urls, want) {
+		t.Errorf("urls = %v, want %v", urls, want)
+	}
+	if want := host + ".knot.example.com"; defaultURL != want {
+		t.Errorf("default URL = %s, want %s", defaultURL, want)
 	}
 }
 

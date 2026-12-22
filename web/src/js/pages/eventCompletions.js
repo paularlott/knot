@@ -48,7 +48,7 @@ export const eventBodyCompletions = [
     value: "${{ json .space.urls }}",
     meta: "space",
     score: 900,
-    docHTML: docs("Space Port URLs", "All port URLs as JSON, keyed by port name (e.g. web, web2)"),
+    docHTML: docs("Space Port URLs", "The http and https port URLs as JSON, keyed by port name (e.g. web, web2)"),
   },
   {
     caption: "${{ .actor.id }}",

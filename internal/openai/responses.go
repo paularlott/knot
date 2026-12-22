@@ -40,11 +40,19 @@ func InitResponseWorker(client AIClient, poolSize int, gossipFunc GossipCallback
 	}
 	globalGossipFunc = gossipFunc
 	pool := NewResponseWorkerPool(client, poolSize, gossipFunc)
+	// Found now, before any request, as those that requests create meanwhile
+	// are not for recovery.
+	pool.incomplete = incompleteResponses()
 	globalResponseWorkerPool.Store(pool)
 	pool.Start()
+}
 
-	// Recover incomplete responses on startup
-	go recoverIncompleteResponses(client)
+// RecoverResponses processes the responses this node left incomplete when it
+// last stopped. Call it once the cluster has started, as it gossips them.
+func RecoverResponses() {
+	if pool := globalResponseWorkerPool.Load(); pool != nil {
+		go pool.recoverIncomplete()
+	}
 }
 
 // ShutdownResponseWorker gracefully shuts down the response worker pool
@@ -54,39 +62,54 @@ func ShutdownResponseWorker() {
 	}
 }
 
-// recoverIncompleteResponses finds and re-queues incomplete responses on startup
-func recoverIncompleteResponses(client AIClient) {
+// StopResponse stops any work here on a response that another node has deleted
+// or cancelled. Call it after storing that, without the lock of LockStored.
+func StopResponse(responseId string) {
+	globalResponseWorkerPool.Load().Cancel(responseId)
+}
+
+// localNodeId returns this node's id, or empty if it can't be read.
+func localNodeId() string {
+	nodeId, err := database.GetInstance().GetCfgValue("node_id")
+	if err != nil || nodeId == nil {
+		log.Error("Failed to get the node id for responses", "error", err)
+		return ""
+	}
+	return nodeId.Value
+}
+
+// incomplete reports whether a response is still to be processed to its end.
+func incomplete(response *model.Response) bool {
+	return response.Status == model.StatusPending || response.Status == model.StatusInProgress
+}
+
+// incompleteResponses finds the responses to recover: the database also holds
+// other nodes', which those nodes process. One without a node was stored by an
+// older version, and may be this node's.
+func incompleteResponses() []*model.Response {
 	db := database.GetInstance()
 
 	// Get in_progress and pending responses
 	inProgressResponses, err := db.GetResponsesByStatus(model.StatusInProgress)
 	if err != nil {
 		log.WithError(err).Error("Failed to get in_progress responses for recovery")
-		return
+		return nil
 	}
 
 	pendingResponses, err := db.GetResponsesByStatus(model.StatusPending)
 	if err != nil {
 		log.WithError(err).Error("Failed to get pending responses for recovery")
-		return
+		return nil
 	}
 
-	// Combine and reprocess
+	nodeId := localNodeId()
+	now := time.Now().UTC()
 	all := append(inProgressResponses, pendingResponses...)
-	all = slices.DeleteFunc(all, func(r *model.Response) bool { return r.IsDeleted })
-	for _, resp := range all {
-		// Check TTL - only reprocess if not expired
-		if resp.ExpiresAt == nil || resp.ExpiresAt.After(time.Now().UTC()) {
-			log.Info("Recovering incomplete response", "id", resp.Id, "status", resp.Status)
-			globalResponseWorkerPool.Load().Enqueue(resp)
-		} else {
-			log.Info("Skipping expired response during recovery", "id", resp.Id)
-		}
-	}
-
-	if len(all) > 0 {
-		log.Info("Recovered incomplete responses", "count", len(all))
-	}
+	return slices.DeleteFunc(all, func(r *model.Response) bool {
+		return r.IsDeleted ||
+			(r.NodeId() != "" && r.NodeId() != nodeId) ||
+			(r.ExpiresAt != nil && !r.ExpiresAt.After(now))
+	})
 }
 
 // Handles POST /v1/responses
@@ -129,6 +152,7 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
+	response.SetNodeId(localNodeId())
 
 	// Save to database
 	db := database.GetInstance()
@@ -273,7 +297,7 @@ func (s *Service) HandleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	db := database.GetInstance()
-	unlock := lockStored()
+	unlock := LockStored()
 	defer unlock()
 	response, err := db.GetResponse(responseId)
 	if err != nil || !ownResponse(r, response) {
@@ -324,7 +348,7 @@ func (s *Service) HandleCancelResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	db := database.GetInstance()
-	unlock := lockStored()
+	unlock := LockStored()
 	defer unlock()
 	response, err := db.GetResponse(responseId)
 	if err != nil || !ownResponse(r, response) {
@@ -402,18 +426,27 @@ func (s *Service) convertToResponseObject(response *model.Response) ResponseObje
 
 	// Add response data if completed
 	if response.Status == model.StatusCompleted {
-		var respData map[string]interface{}
+		var respData struct {
+			Output []interface{} `json:"output" msgpack:"output"`
+			Usage  *Usage        `json:"usage" msgpack:"usage"`
+		}
 		if err := response.GetResponse(&respData); err == nil {
 			// Extract output, usage, etc.
-			if output, ok := respData["output"].([]interface{}); ok {
-				obj.Output = output
+			if respData.Output != nil {
+				obj.Output = respData.Output
 			}
-			if usage, ok := respData["usage"].(*Usage); ok {
+			if usage := respData.Usage; usage != nil {
 				// Convert Usage to ResponseUsage
 				obj.Usage = &ResponseUsage{
 					InputTokens:  usage.PromptTokens,
 					OutputTokens: usage.CompletionTokens,
 					TotalTokens:  usage.TotalTokens,
+				}
+				if d := usage.PromptTokensDetails; d != nil {
+					obj.Usage.InputTokensDetails = &mcpopenai.ResponseInputTokensDetails{CachedTokens: d.CachedTokens}
+				}
+				if d := usage.CompletionTokensDetails; d != nil {
+					obj.Usage.OutputTokensDetails = &mcpopenai.ResponseOutputTokensDetails{ReasoningTokens: d.ReasoningTokens}
 				}
 			}
 		}

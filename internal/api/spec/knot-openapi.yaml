@@ -204,6 +204,9 @@ paths:
         A response deleted or cancelled before it finishes is stopped and its result dropped. A
         request waiting for it then gets 404 if it was deleted, or the cancelled response, with
         no output, if it was cancelled.
+
+        A background response unfinished when its server stops is started again when that server
+        next starts.
       operationId: createResponse
       requestBody:
         required: true
@@ -9681,6 +9684,30 @@ components:
           items:
             $ref: "#/components/schemas/Tool"
           description: The tools given in the request
+        usage:
+          type: object
+          description: The tokens used, once completed, when the model reports them
+          properties:
+            input_tokens:
+              type: integer
+            output_tokens:
+              type: integer
+            total_tokens:
+              type: integer
+            input_tokens_details:
+              type: object
+              description: Present when the model reports it
+              properties:
+                cached_tokens:
+                  type: integer
+                  description: Input tokens read from the model's cache
+            output_tokens_details:
+              type: object
+              description: Present when the model reports it
+              properties:
+                reasoning_tokens:
+                  type: integer
+                  description: Output tokens used for reasoning
         metadata:
           type: object
 

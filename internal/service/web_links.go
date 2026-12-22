@@ -144,8 +144,8 @@ func SpaceRoutingName(space *model.Space) string {
 	return space.Name
 }
 
-// SpaceTemplateURLs is the URLs of the web ports a space's template
-// declares, by port name, and the URL of its default web port, in the form
+// SpaceTemplateURLs is the URLs of the http and https ports a space's
+// template declares, by port name, and the URL of its default web port, in the form
 // that applies to its owner. Both are empty without a wildcard domain.
 func SpaceTemplateURLs(space *model.Space) (map[string]string, string) {
 	urls := map[string]string{}
@@ -164,7 +164,9 @@ func SpaceTemplateURLs(space *model.Space) (map[string]string, string) {
 	}
 	name := SpaceRoutingName(space)
 	for _, port := range tmpl.Ports {
-		urls[port.Name] = links.URL(name, strconv.Itoa(int(port.Port)))
+		if port.IsWeb() {
+			urls[port.Name] = links.URL(name, strconv.Itoa(int(port.Port)))
+		}
 	}
 	defaultURL := ""
 	if _, ok := tmpl.DefaultWebPort(); ok {

@@ -1600,6 +1600,9 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		log.Fatal("Failed to start cluster", "error", err)
 	}
 
+	// Recovered responses are gossiped, so not before the cluster has started
+	openai.RecoverResponses()
+
 	// Kick off a one-shot background fetch of the base image manifest from
 	// the update URL (no periodic loop; the catalog only changes on startup
 	// or via an explicit admin refresh). Does nothing unless both

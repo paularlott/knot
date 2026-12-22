@@ -233,7 +233,7 @@ func GetEventLibrary() *object.Library {
 			return object.NewStringDict(map[string]object.Object{})
 		}
 		return val
-	}, "space_urls() - Get the source space URLs dict")
+	}, "space_urls() - Get the URLs of the http and https ports the source space's template declares, a dict by port name")
 
 	builder.FunctionWithHelp("actor", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 		val := getEventMeta(ctx, "actor")
