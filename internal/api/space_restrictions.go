@@ -114,8 +114,8 @@ func HandleGetSpaceRestrictions(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleRestrictSpace adds restrictions to a space. They only ever tighten
-// what the space may do, so a space may restrict itself, and are cleared
-// when the space next starts.
+// what the space may do, so a space may restrict itself, and hold across
+// restarts until lifted from outside it.
 func HandleRestrictSpace(w http.ResponseWriter, r *http.Request) {
 	space, user, ok := restrictionsSpace(w, r)
 	if !ok {

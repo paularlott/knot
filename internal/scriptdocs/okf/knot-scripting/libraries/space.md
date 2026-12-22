@@ -862,19 +862,21 @@ Stop a port forward.
 
 ### port_throttle(name, local_port, latency_ms=0, jitter_ms=0, bandwidth_kb=0, timeout_ms=0, down=False, reset=False)
 
-Apply network simulation to an existing port forward in a space. All values are optional; pass `reset=True` to clear all limits.
+Apply network simulation to an existing port forward in a space. All values are optional and replace the forward's current ones; pass `reset=True` to clear all limits.
+
+Only connections opened while the forward has a throttle are throttled; they follow later changes and a reset. One opened while it had none is never throttled, not even by `down`.
 
 **Parameters:**
 - `name` (string): Space name or ID
 - `local_port` (int): Local port of the forward to throttle
 - `latency_ms` (int): Latency in milliseconds (default: 0)
-- `jitter_ms` (int): Jitter in milliseconds (default: 0)
+- `jitter_ms` (int): Random variation of the latency, up to this many milliseconds either way; does nothing without `latency_ms` (default: 0)
 - `bandwidth_kb` (int): Bandwidth limit in KB/s (default: 0, unlimited)
-- `timeout_ms` (int): Connection timeout in milliseconds — kills the connection after this duration (default: 0, none)
-- `down` (bool): Block all traffic on this forward; the port definition stays (default: False)
+- `timeout_ms` (int): Close a connection the first time it carries data more than this many milliseconds after it opened; an idle one stays open (default: 0, none)
+- `down` (bool): Block all traffic on this forward, closing a connection when it next carries data; the port definition stays (default: False)
 - `reset` (bool): Clear all throttle settings (default: False)
 
-**Returns:** `bool` - True on success
+**Returns:** `bool` - True on success. Raises with the reason when the throttle isn't applied, such as `Port forward not found` for a port with no forward
 
 ```python
 import knot.space as space

@@ -69,13 +69,13 @@ func servePackage(w http.ResponseWriter, r *http.Request, name string, fetch fun
 	w.Write(data)
 }
 
-// handleConnect hands in-space processes the server URL and token via the
-// local agent API — the HTTP equivalent of the agentlink socket connect. The
+// handleConnect hands in-space processes the server URL and token, and the ID
+// of the space, via the local agent API — the HTTP equivalent of the agentlink socket connect. The
 // token, the one for processes, acts as the space owner; the port only
 // listens inside the space.
 func handleConnect(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-	fmt.Fprintf(w, `{"server":%q,"token":%q}`, agentClient.GetServerURL(), agentClient.GetAgentCliToken())
+	fmt.Fprintf(w, `{"server":%q,"token":%q,"space_id":%q}`, agentClient.GetServerURL(), agentClient.GetAgentCliToken(), agentClient.GetSpaceId())
 }
 
 // unlessLocked refuses a request from a process in a space that has locked

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/paularlott/gossip/hlc"
@@ -25,18 +27,21 @@ const (
 )
 
 var (
-	globalResponseWorkerPool *ResponseWorkerPool
+	// globalResponseWorkerPool holds nil before start-up and once shut down;
+	// the pool's Enqueue, Cancel and track work on a nil pool.
+	globalResponseWorkerPool atomic.Pointer[ResponseWorkerPool]
 	globalGossipFunc         GossipCallback
 )
 
 // InitResponseWorker initializes the global response worker pool
 func InitResponseWorker(client AIClient, poolSize int, gossipFunc GossipCallback) {
-	if globalResponseWorkerPool != nil {
+	if globalResponseWorkerPool.Load() != nil {
 		return
 	}
 	globalGossipFunc = gossipFunc
-	globalResponseWorkerPool = NewResponseWorkerPool(client, poolSize, gossipFunc)
-	globalResponseWorkerPool.Start()
+	pool := NewResponseWorkerPool(client, poolSize, gossipFunc)
+	globalResponseWorkerPool.Store(pool)
+	pool.Start()
 
 	// Recover incomplete responses on startup
 	go recoverIncompleteResponses(client)
@@ -44,9 +49,8 @@ func InitResponseWorker(client AIClient, poolSize int, gossipFunc GossipCallback
 
 // ShutdownResponseWorker gracefully shuts down the response worker pool
 func ShutdownResponseWorker() {
-	if globalResponseWorkerPool != nil {
-		globalResponseWorkerPool.Stop()
-		globalResponseWorkerPool = nil
+	if pool := globalResponseWorkerPool.Swap(nil); pool != nil {
+		pool.Stop()
 	}
 }
 
@@ -69,11 +73,12 @@ func recoverIncompleteResponses(client AIClient) {
 
 	// Combine and reprocess
 	all := append(inProgressResponses, pendingResponses...)
+	all = slices.DeleteFunc(all, func(r *model.Response) bool { return r.IsDeleted })
 	for _, resp := range all {
 		// Check TTL - only reprocess if not expired
 		if resp.ExpiresAt == nil || resp.ExpiresAt.After(time.Now().UTC()) {
 			log.Info("Recovering incomplete response", "id", resp.Id, "status", resp.Status)
-			globalResponseWorkerPool.Enqueue(resp)
+			globalResponseWorkerPool.Load().Enqueue(resp)
 		} else {
 			log.Info("Skipping expired response during recovery", "id", resp.Id)
 		}
@@ -143,7 +148,7 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 		if globalGossipFunc != nil {
 			globalGossipFunc(response)
 		}
-		globalResponseWorkerPool.Enqueue(response)
+		globalResponseWorkerPool.Load().Enqueue(response)
 
 		rest.WriteResponse(http.StatusAccepted, w, r, ResponseObject{
 			ID:        response.Id,
@@ -162,13 +167,17 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 	// Note: Response processing uses whatever tools are in the context from middleware
 
 	// Update status to in_progress
+	ctx, done := globalResponseWorkerPool.Load().track(ctx, response.Id)
+	defer done()
 	response.Status = model.StatusInProgress
-	response.UpdatedAt = hlc.Now()
-	if err := db.SaveResponse(response); err != nil {
+	if ended, err := saveUnlessEnded(response); err != nil {
 		log.WithError(err).Error("Failed to update response status to in_progress", "id", response.Id)
 		rest.WriteResponse(http.StatusInternalServerError, w, r, map[string]string{
 			"error": "Failed to update response status",
 		})
+		return
+	} else if ended {
+		s.writeEndedResponse(w, r, response.Id)
 		return
 	}
 
@@ -182,7 +191,6 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 	result, err := processor.Process(ctx, response)
 
 	// Update response with result
-	response.UpdatedAt = hlc.Now()
 	if err != nil {
 		response.Status = model.StatusFailed
 		response.Error = err.Error()
@@ -194,18 +202,33 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if saveErr := db.SaveResponse(response); saveErr != nil {
+	if ended, saveErr := saveUnlessEnded(response); saveErr != nil {
 		log.WithError(saveErr).Error("Failed to save final response status", "id", response.Id)
-	}
-
-	// Gossip the final result
-	if globalGossipFunc != nil {
+	} else if ended {
+		s.writeEndedResponse(w, r, response.Id)
+		return
+	} else if globalGossipFunc != nil {
+		// Gossip the final result
 		globalGossipFunc(response)
 	}
 
 	// Return the completed response
 	responseObj := s.convertToResponseObject(response)
 	rest.WriteResponse(http.StatusOK, w, r, responseObj)
+}
+
+// writeEndedResponse answers a synchronous create whose response was deleted
+// or cancelled meanwhile as a get of it now would be: not found once deleted,
+// else the cancelled response, without a result.
+func (s *Service) writeEndedResponse(w http.ResponseWriter, r *http.Request, responseId string) {
+	response, err := database.GetInstance().GetResponse(responseId)
+	if err != nil || !ownResponse(r, response) {
+		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
+			"error": "Response not found",
+		})
+		return
+	}
+	rest.WriteResponse(http.StatusOK, w, r, s.convertToResponseObject(response))
 }
 
 // ownResponse reports whether response belongs to the caller: a stored
@@ -250,6 +273,8 @@ func (s *Service) HandleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	db := database.GetInstance()
+	unlock := lockStored()
+	defer unlock()
 	response, err := db.GetResponse(responseId)
 	if err != nil || !ownResponse(r, response) {
 		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
@@ -274,6 +299,11 @@ func (s *Service) HandleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	unlock()
+
+	// Stop the work on it
+	globalResponseWorkerPool.Load().Cancel(responseId)
+
 	// Gossip the deletion
 	if globalGossipFunc != nil {
 		globalGossipFunc(response)
@@ -294,6 +324,8 @@ func (s *Service) HandleCancelResponse(w http.ResponseWriter, r *http.Request) {
 	}
 
 	db := database.GetInstance()
+	unlock := lockStored()
+	defer unlock()
 	response, err := db.GetResponse(responseId)
 	if err != nil || !ownResponse(r, response) {
 		rest.WriteResponse(http.StatusNotFound, w, r, map[string]string{
@@ -321,8 +353,10 @@ func (s *Service) HandleCancelResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Cancel the context in the worker pool
-	globalResponseWorkerPool.Cancel(responseId)
+	unlock()
+
+	// Stop the work on it
+	globalResponseWorkerPool.Load().Cancel(responseId)
 
 	// Gossip the cancellation
 	if globalGossipFunc != nil {

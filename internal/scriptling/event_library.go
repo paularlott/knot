@@ -217,7 +217,7 @@ func GetEventLibrary() *object.Library {
 			return object.NewString("")
 		}
 		return val
-	}, "ts() - Get the event HLC timestamp string")
+	}, "ts() - Get the event time, an RFC 3339 UTC string")
 
 	builder.FunctionWithHelp("space", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 		val := getEventMeta(ctx, "space")

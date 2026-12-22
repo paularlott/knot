@@ -166,7 +166,7 @@ export const knotLibraries = [
       {
         "name": "ts",
         "signature": "ts()",
-        "description": "Get the event HLC timestamp string (sink scripts only)",
+        "description": "Get when the event was raised, an RFC 3339 string in UTC (sink scripts only)",
         "returns": "string"
       },
       {
@@ -1852,7 +1852,7 @@ export const knotLibraries = [
       {
         "name": "port_throttle",
         "signature": "port_throttle(name, local_port, latency_ms, jitter_ms, bandwidth_kb, timeout_ms, down, reset)",
-        "description": "Apply latency, jitter, bandwidth limits, connection timeout, and/or traffic blocking (down) to a port forward. Pass reset=True to clear.",
+        "description": "Apply latency, jitter, bandwidth limits, connection timeout, and/or traffic blocking (down) to a port forward, replacing its current settings. Pass reset=True to clear. Only connections opened while the forward has a throttle are throttled, and they follow later changes. jitter_ms varies the latency either way and does nothing without latency_ms; timeout_ms closes a connection the first time it carries data more than that long after it opened. Raises with the reason if the throttle is not applied, for example the port has no forward.",
         "returns": "bool"
       },
       {

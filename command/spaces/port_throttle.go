@@ -43,7 +43,7 @@ var PortThrottleCmd = &cli.Command{
 		},
 		&cli.StringFlag{
 			Name:  "timeout",
-			Usage: "Connection timeout in milliseconds (e.g. 5000) — kills the connection after this duration",
+			Usage: "Connection timeout in milliseconds (e.g. 5000) — closes the connection when it next carries data after this time",
 		},
 		&cli.BoolFlag{
 			Name:  "down",

@@ -374,6 +374,10 @@ func HandlePortThrottle(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, r, http.StatusInternalServerError, "Failed to send command to agent")
 		return
 	}
+	if !response.Success {
+		writeJSONError(w, r, http.StatusInternalServerError, response.Error)
+		return
+	}
 
 	sse.PublishPortForwardChanged(spaceId, space.UserId)
 	rest.WriteResponse(http.StatusOK, w, r, response)
