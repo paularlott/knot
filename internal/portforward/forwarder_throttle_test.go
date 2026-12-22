@@ -2,7 +2,6 @@ package portforward
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"testing"
 	"time"
@@ -245,27 +244,6 @@ func TestForwardInfo_SetThrottle(t *testing.T) {
 	fwd.SetThrottle(0, 0, 0, 0, false)
 	if fwd.HasThrottle() {
 		t.Fatal("HasThrottle should be false after reset")
-	}
-}
-
-// TestFindForwardBySpace verifies lookup by space name.
-func TestFindForwardBySpace(t *testing.T) {
-	_, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	StartForward(19999, 8080, "test-target", cancel)
-	defer StopForward(19999)
-
-	found := FindForwardBySpace("test-target")
-	if found == nil {
-		t.Fatal("FindForwardBySpace returned nil")
-	}
-	if found.LocalPort != 19999 {
-		t.Fatalf("LocalPort=%d, expected 19999", found.LocalPort)
-	}
-
-	if FindForwardBySpace("no-such-space") != nil {
-		t.Fatal("Should return nil for non-existent space")
 	}
 }
 

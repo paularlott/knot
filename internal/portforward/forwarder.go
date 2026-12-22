@@ -19,11 +19,12 @@ import (
 	"github.com/paularlott/knot/internal/log"
 )
 
-// DirectDialFunc attempts to forward a connection directly to a peer agent.
+// DirectDialFunc attempts to forward a connection accepted by fwd directly to
+// a peer agent.
 // Returns nil if the connection was fully handled (caller should close the
 // local conn). Returns non-nil error if direct failed and the caller should
 // fall back to relay.
-type DirectDialFunc func(ctx context.Context, conn net.Conn, space string, remotePort uint16) error
+type DirectDialFunc func(ctx context.Context, conn net.Conn, fwd *ForwardInfo) error
 
 var (
 	directDialer   DirectDialFunc
@@ -246,18 +247,6 @@ func NewThrottledWriter(dest io.Writer, fwd *ForwardInfo) io.Writer {
 	return newThrottledWriter(dest, fwd)
 }
 
-// FindForwardBySpace returns the first forward targeting the given space.
-func FindForwardBySpace(space string) *ForwardInfo {
-	forwardsMux.RLock()
-	defer forwardsMux.RUnlock()
-	for _, fwd := range forwards {
-		if fwd.Space == space {
-			return fwd
-		}
-	}
-	return nil
-}
-
 func (w *throttledWriter) Write(p []byte) (int, error) {
 	w.fwd.throttleMu.RLock()
 	down := w.fwd.down
@@ -440,7 +429,7 @@ func forwardTCPWithContext(ctx context.Context, dialURL, token, listen string, s
 			if directDialer := getDirectDialer(); directDialer != nil {
 				if fwd, ok := GetForward(localPort); ok && fwd.GetMode() != "relay" {
 					go func(fwd *ForwardInfo, tcpConn net.Conn) {
-						if err := directDialer(ctx, tcpConn, fwd.Space, fwd.RemotePort); err == nil {
+						if err := directDialer(ctx, tcpConn, fwd); err == nil {
 							// The dialer marked the forward direct when it
 							// established the session and has owned the
 							// connection for its lifetime — clean up.

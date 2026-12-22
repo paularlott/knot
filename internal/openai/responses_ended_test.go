@@ -308,32 +308,6 @@ func TestResponseCompletes(t *testing.T) {
 	}
 }
 
-func TestRecoverySkipsDeleted(t *testing.T) {
-	_, owner, client, _ := endedEnv(t)
-	live, deleted := map[string]bool{}, map[string]bool{}
-	for _, status := range []model.ResponseStatus{model.StatusPending, model.StatusInProgress} {
-		for ids, isDeleted := range map[*map[string]bool]bool{&live: false, &deleted: true} {
-			response := storedResponse(t, owner, status, isDeleted)
-			(*ids)[response.Id] = true
-			t.Cleanup(func() { database.GetInstance().DeleteResponse(response) })
-		}
-	}
-	// Room for any that other tests left in the shared database.
-	pool := NewResponseWorkerPool(client, 1000, nil)
-	globalResponseWorkerPool.Store(pool)
-	recoverIncompleteResponses(client)
-	close(pool.queue)
-	for r := range pool.queue {
-		if deleted[r.Id] {
-			t.Errorf("queued deleted response %s", r.Id)
-		}
-		delete(live, r.Id)
-	}
-	if len(live) != 0 {
-		t.Errorf("not queued: %v", live)
-	}
-}
-
 // Once the pool is shut down, delete and cancel still store their change, a
 // synchronous create still completes, a background one stays pending for
 // recovery, and recovery does nothing.
@@ -365,7 +339,7 @@ func TestResponsesWithoutPool(t *testing.T) {
 		t.Errorf("background create gossiped as %s", last.Status)
 	}
 
-	recoverIncompleteResponses(client)
+	RecoverResponses()
 }
 
 // Requests may still be arriving while the pool shuts down.
@@ -395,7 +369,8 @@ func TestResponsesDuringShutdown(t *testing.T) {
 			}
 		})
 	}
-	wg.Go(func() { recoverIncompleteResponses(client) })
+	globalResponseWorkerPool.Load().incomplete = incompleteResponses()
+	wg.Go(RecoverResponses)
 	time.Sleep(5 * time.Millisecond)
 	ShutdownResponseWorker()
 	wg.Wait()

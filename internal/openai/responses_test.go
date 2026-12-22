@@ -13,6 +13,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	mcpopenai "github.com/paularlott/mcp/ai/openai"
 )
 
 // responsesEnv sets up a database, a worker pool that runs nothing, and two
@@ -140,4 +141,54 @@ func TestPreviousResponseOwner(t *testing.T) {
 
 func withUser(r *http.Request, user *model.User) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), "user", user))
+}
+
+func getResponse(t *testing.T, s *Service, user *model.User, id string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodGet, "/v1/responses/"+id, nil)
+	req.SetPathValue("response_id", id)
+	rec := httptest.NewRecorder()
+	s.HandleGetResponse(rec, withUser(req, user))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get gave %d %s", rec.Code, rec.Body)
+	}
+	return rec
+}
+
+// The usage the model reports is shown with the response; without one there
+// is none, rather than zeros.
+func TestResponseUsage(t *testing.T) {
+	s, owner, _ := responsesEnv(t)
+	for name, test := range map[string]struct {
+		usage *Usage
+		want  string
+	}{
+		"none":   {nil, ""},
+		"totals": {&Usage{PromptTokens: 3, CompletionTokens: 4, TotalTokens: 7}, `{"input_tokens":3,"output_tokens":4,"total_tokens":7}`},
+		"details": {&Usage{
+			PromptTokens: 30, CompletionTokens: 40, TotalTokens: 70,
+			PromptTokensDetails:     &mcpopenai.PromptTokensDetails{CachedTokens: 20},
+			CompletionTokensDetails: &mcpopenai.CompletionTokensDetails{ReasoningTokens: 10},
+		}, `{"input_tokens":30,"output_tokens":40,"total_tokens":70,"input_tokens_details":{"cached_tokens":20},"output_tokens_details":{"reasoning_tokens":10}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			response := storedResponse(t, owner, model.StatusCompleted, false)
+			result := (&responseProcessor{}).convertChatCompletionToResponse(&ChatCompletionResponse{Usage: test.usage}, CreateResponseRequest{})
+			if err := response.SetResponse(result); err != nil {
+				t.Fatal(err)
+			}
+			if err := database.GetInstance().SaveResponse(response); err != nil {
+				t.Fatal(err)
+			}
+			var got struct {
+				Usage json.RawMessage `json:"usage"`
+			}
+			if err := json.Unmarshal(getResponse(t, s, owner, response.Id).Body.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if string(got.Usage) != test.want {
+				t.Errorf("usage %s, want %s", got.Usage, test.want)
+			}
+		})
+	}
 }

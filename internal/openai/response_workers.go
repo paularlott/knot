@@ -2,6 +2,7 @@ package openai
 
 import (
 	"context"
+	"errors"
 	"sync"
 
 	"github.com/paularlott/gossip/hlc"
@@ -17,6 +18,8 @@ type GossipCallback func(response *model.Response)
 type ResponseWorkerPool struct {
 	client     AIClient
 	queue      chan *model.Response
+	recovered  chan *model.Response // unbuffered: recovery waits for a free worker, and leaves the queue to requests
+	incomplete []*model.Response    // what recovery is to process, as found at start-up
 	ctx        context.Context
 	cancel     context.CancelFunc
 	cancelReqs map[string]context.CancelFunc
@@ -27,12 +30,13 @@ type ResponseWorkerPool struct {
 
 // storedMux makes a change to a stored response that depends on what is
 // stored atomic within this process: saveUnlessEnded's by whatever processes
-// the response, and those of the delete and cancel handlers.
+// the response, those of the delete and cancel handlers, and the merge of what
+// other nodes send.
 var storedMux sync.Mutex
 
-// lockStored takes storedMux and returns its release, which may be called
-// more than once.
-func lockStored() (unlock func()) {
+// LockStored takes storedMux and returns its release, which may be called
+// more than once. Don't hold it over a model call or a network send.
+func LockStored() (unlock func()) {
 	storedMux.Lock()
 	return sync.OnceFunc(storedMux.Unlock)
 }
@@ -42,7 +46,7 @@ func lockStored() (unlock func()) {
 // nothing and reports ended. A stored response that can't be read, or is gone,
 // is an error, and nothing is saved.
 func saveUnlessEnded(response *model.Response) (ended bool, err error) {
-	defer lockStored()()
+	defer LockStored()()
 
 	db := database.GetInstance()
 	current, err := db.GetResponse(response.Id)
@@ -67,6 +71,7 @@ func NewResponseWorkerPool(client AIClient, size int, gossipFunc GossipCallback)
 	return &ResponseWorkerPool{
 		client:     client,
 		queue:      make(chan *model.Response, size*2), // Buffer for queued responses
+		recovered:  make(chan *model.Response),
 		ctx:        ctx,
 		cancel:     cancel,
 		cancelReqs: make(map[string]context.CancelFunc),
@@ -104,6 +109,19 @@ func (p *ResponseWorkerPool) Enqueue(response *model.Response) {
 		log.Debug("Response enqueued for processing", "id", response.Id)
 	default:
 		log.Error("Response queue full, dropping response", "id", response.Id)
+	}
+}
+
+// recoverIncomplete hands the incomplete responses found at start-up to the workers, as
+// they become free, until the pool stops.
+func (p *ResponseWorkerPool) recoverIncomplete() {
+	for _, response := range p.incomplete {
+		log.Info("Recovering incomplete response", "id", response.Id, "status", response.Status)
+		select {
+		case p.recovered <- response:
+		case <-p.ctx.Done():
+			return
+		}
 	}
 }
 
@@ -147,27 +165,29 @@ func (p *ResponseWorkerPool) worker(id int) {
 	defer p.wg.Done()
 
 	for {
+		var response *model.Response
 		select {
 		case <-p.ctx.Done():
 			return
-		case response := <-p.queue:
-			if p.ctx.Err() != nil {
-				return // stopped: what is queued stays pending for recovery
-			}
-
-			log.Debug("Worker processing response", "worker", id, "id", response.Id)
-
-			// Check if already deleted or cancelled
-			db := database.GetInstance()
-			current, err := db.GetResponse(response.Id)
-			if err != nil || current.IsDeleted || current.Status == model.StatusCancelled {
-				continue
-			}
-
-			// Process the stored response, not the queued one, which its
-			// creator may still be reading
-			p.processResponse(current)
+		case response = <-p.queue:
+		case response = <-p.recovered:
 		}
+		if p.ctx.Err() != nil {
+			return // stopped: what is queued stays pending for recovery
+		}
+
+		log.Debug("Worker processing response", "worker", id, "id", response.Id)
+
+		// Check if already deleted, cancelled, or finished by another node
+		db := database.GetInstance()
+		current, err := db.GetResponse(response.Id)
+		if err != nil || current.IsDeleted || !incomplete(current) {
+			continue
+		}
+
+		// Process the stored response, not the queued one, which its
+		// creator may still be reading
+		p.processResponse(current)
 	}
 }
 
@@ -177,8 +197,11 @@ func (p *ResponseWorkerPool) processResponse(response *model.Response) {
 	reqCtx, done := p.track(p.ctx, response.Id)
 	defer done()
 
-	// Update status to in_progress
+	// Update status to in_progress, and make it this node's to recover
 	response.Status = model.StatusInProgress
+	if nodeId := localNodeId(); nodeId != "" {
+		response.SetNodeId(nodeId)
+	}
 	if ended, err := saveUnlessEnded(response); err != nil {
 		log.WithError(err).Error("Failed to update response status to in_progress", "id", response.Id)
 		return
@@ -194,6 +217,13 @@ func (p *ResponseWorkerPool) processResponse(response *model.Response) {
 	// Process the response
 	processor := &responseProcessor{client: p.client}
 	result, err := processor.Process(reqCtx, response)
+
+	// Interrupted by the pool stopping: it stays in progress for recovery at
+	// the next start
+	if p.ctx.Err() != nil && errors.Is(err, context.Canceled) {
+		log.Info("Response interrupted by shutdown", "id", response.Id)
+		return
+	}
 
 	// Update response with result
 	if err != nil {

@@ -65,6 +65,39 @@ func NewResponse(userId string, spaceId string, ttl time.Duration) *Response {
 	return response
 }
 
+// requestNodeKey is where the stored request holds the id of the node that
+// processes the response. It is no field of the API's, so none ever shows it.
+const requestNodeKey = "_knot_node_id"
+
+// SetNodeId records the node that processes the response. SetRequest keeps
+// what it doesn't set, but a request may bring this key: call this after it.
+func (r *Response) SetNodeId(nodeId string) {
+	if r.Request == nil {
+		r.Request = make(map[string]interface{})
+	}
+	r.Request[requestNodeKey] = nodeId
+}
+
+// NodeId returns the node that processes the response, empty for a response
+// stored by a version that didn't record it.
+func (r *Response) NodeId() string {
+	nodeId, _ := r.Request[requestNodeKey].(string)
+	return nodeId
+}
+
+// Supersedes reports whether r replaces other, another node's copy of the same
+// response. Deleted and cancelled are final, so they win over a result that a
+// node saved later, not having heard; otherwise the newer copy wins.
+func (r *Response) Supersedes(other *Response) bool {
+	if r.IsDeleted != other.IsDeleted {
+		return r.IsDeleted
+	}
+	if cancelled := r.Status == StatusCancelled; cancelled != (other.Status == StatusCancelled) {
+		return cancelled
+	}
+	return r.UpdatedAt.After(other.UpdatedAt)
+}
+
 // SetRequest sets the request data from a JSON-serializable structure
 func (r *Response) SetRequest(data interface{}) error {
 	if r.Request == nil {
