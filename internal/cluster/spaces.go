@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 )
 
@@ -192,6 +193,9 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					spaceId:      space.Id,
 					restrictions: (space.Restrictions.Active && space.Restrictions.Locked) != (localSpace.Restrictions.Active && localSpace.Restrictions.Locked),
 					sshKeys:      space.UserId != localSpace.UserId || !slices.Equal(space.SharedUserIds(), localSpace.SharedUserIds()),
+				}
+				if update.sshKeys {
+					spaceconn.SpaceChanged(space.Id)
 				}
 				if update.restrictions || update.sshKeys {
 					agentUpdates = append(agentUpdates, update)

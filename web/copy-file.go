@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"github.com/paularlott/knot/internal/config"
@@ -12,6 +13,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/validate"
 
@@ -37,10 +39,16 @@ func HandleCopyFileStream(w http.ResponseWriter, r *http.Request) {
 	// Load the space
 	db := database.GetInstance()
 	space, err := db.GetSpace(spaceId)
-	if err != nil || space == nil || (space.UserId != user.Id && !space.IsSharedWith(user.Id)) {
+	if err != nil || space == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	r, release, ok := spaceconn.Open(r, user, space, spaceconn.OwnerOrShared)
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	defer release()
 
 	// Check if the template allows run commands (reusing same permission)
 	template, err := db.GetTemplate(space.TemplateId)
@@ -60,6 +68,7 @@ func HandleCopyFileStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	defer context.AfterFunc(r.Context(), func() { ws.Close() })()
 
 	// Get the agent session
 	agentSession := agent_server.GetSession(spaceId)

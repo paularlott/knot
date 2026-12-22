@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/validate"
 )
@@ -60,10 +62,12 @@ func HandleSpacesConsoleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check user access to the space
-	if space.UserId != user.Id && !space.IsSharedWith(user.Id) {
+	r, release, ok := spaceconn.Open(r, user, space, spaceconn.OwnerOrShared)
+	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	defer release()
 
 	// Upgrade before the console preconditions: from here on, every failure
 	// is reported as a readable line in the terminal instead of a closed
@@ -74,6 +78,7 @@ func HandleSpacesConsoleProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	defer context.AfterFunc(r.Context(), func() { conn.Close() })()
 
 	fail := func(format string, args ...interface{}) {
 		writeConsoleError(conn, format, args...)

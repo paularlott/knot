@@ -17,6 +17,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/spaceutil"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util/audit"
@@ -1487,6 +1488,7 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 
 		service.GetTransport().GossipSpace(space)
+		spaceconn.SpaceChanged(space.Id)
 
 		// Publish SSE event with both old and new user IDs
 		sse.PublishSpaceChangedWithShares(space.Id, space.UserId, nil, []string{user.Id})

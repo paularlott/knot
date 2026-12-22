@@ -12,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/hostlabel"
 	"github.com/paularlott/knot/internal/util/validate"
@@ -45,10 +46,12 @@ func handleCodeServerProxy(w http.ResponseWriter, r *http.Request, host webHost)
 	}
 
 	// Check user access to the space
-	if space.UserId != user.Id && !space.IsSharedWith(user.Id) {
+	r, release, ok := spaceconn.Open(r, user, space, spaceconn.OwnerOrShared)
+	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	defer release()
 
 	// Get the space session
 	agentSession := agent_server.GetSession(space.Id)

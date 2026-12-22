@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -11,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/validate"
 
@@ -42,10 +44,12 @@ func HandleSpacesTerminalProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check user access to the space
-	if space.UserId != user.Id && !space.IsSharedWith(user.Id) {
+	r, release, ok := spaceconn.Open(r, user, space, spaceconn.OwnerOrShared)
+	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	defer release()
 
 	// Get the agent session, fail if no session or terminal is not enabled
 	agentSession := agent_server.GetSession(space.Id)
@@ -104,6 +108,7 @@ func HandleSpacesTerminalProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
+	defer context.AfterFunc(r.Context(), func() { conn.Close() })()
 
 	// stream to websocket
 	go func() {

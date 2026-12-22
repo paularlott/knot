@@ -16,6 +16,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/spaceusage"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/syncproject"
@@ -360,6 +361,9 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				session.ActiveMethodCalls = state.ActiveMethodCalls
 				session.SetLastStateAt(now)
 				clearAgentLossFailures(session.Id)
+
+				// Catches a change this server wasn't sent
+				spaceconn.SpaceChanged(session.Id)
 
 				db := database.GetInstance()
 				space, err := db.GetSpace(session.Id)

@@ -12,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util/validate"
 
 	"github.com/paularlott/knot/internal/log"
@@ -46,6 +47,15 @@ func HandleSpacesPortProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, ferr.Message, ferr.Status)
 		return
 	}
+
+	r, release, ok := spaceconn.Open(r, user, target.Space, func(user *model.User, space *model.Space) bool {
+		return service.MayForwardPort(user, space, uint16(portUInt))
+	})
+	if !ok {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	defer release()
 
 	agentSession := agent_server.GetSession(target.Space.Id)
 	if agentSession == nil {
@@ -187,10 +197,12 @@ func handleVNCProxy(w http.ResponseWriter, r *http.Request, name string) {
 	}
 
 	// Explicit access check, matching the terminal proxy.
-	if space.UserId != viewer.Id && !space.IsSharedWith(viewer.Id) {
+	r, release, ok := spaceconn.Open(r, viewer, space, spaceconn.OwnerOrShared)
+	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	defer release()
 
 	agentSession := agent_server.GetSession(space.Id)
 	if agentSession == nil || agentSession.VNCHttpPort == 0 {

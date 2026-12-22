@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/filestore"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util"
 
@@ -146,6 +147,7 @@ func (auu *ApiUtilsUsers) DeleteUser(toDelete *model.User) error {
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipUser(toDelete)
 		}
+		spaceconn.UserChanged(toDelete.Id)
 		sse.PublishUsersDeleted(toDelete.Id)
 		auu.RemoveUsersSessions(toDelete)
 		auu.RemoveUsersTokens(toDelete)
@@ -227,6 +229,9 @@ func (auu *ApiUtilsUsers) UpdateSpacesSSHKey(user *model.User) {
 }
 
 func (auu *ApiUtilsUsers) UpdateSpaceSSHKeys(space *model.Space, user *model.User) {
+	// First, as the agent may be slow to answer
+	spaceconn.SpaceChanged(space.Id)
+
 	db := database.GetInstance()
 	cfg := config.GetServerConfig()
 
@@ -311,6 +316,8 @@ func (auu *ApiUtilsUsers) UpdateUserSpaces(user *model.User) {
 
 	// If the user is disabled then stop all spaces
 	if !user.Active {
+		spaceconn.UserChanged(user.Id)
+
 		spaces, err := database.GetInstance().GetSpacesForUser(user.Id)
 		if err != nil {
 			return
