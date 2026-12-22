@@ -1442,13 +1442,19 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// Move the space
+		// Move the space, with the volumes it has
 		oldUserId := space.UserId
-		space.Name = name
-		space.UserId = targetUserId
+		moved := *space
+		moved.Name = name
+		moved.UserId = targetUserId
+		if moved.VolumeData, err = service.RenamedVolumeData(space, &moved); err != nil {
+			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+			return
+		}
+		space = &moved
 		space.DependsOn = []string{}
 		space.UpdatedAt = hlc.Now()
-		err = db.SaveSpace(space, []string{"Name", "UserId", "DependsOn", "UpdatedAt"})
+		err = db.SaveSpace(space, []string{"Name", "UserId", "DependsOn", "VolumeData", "UpdatedAt"})
 		if err != nil {
 			log.WithError(err).Error("HandleSpaceTransfer:")
 			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})

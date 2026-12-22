@@ -108,6 +108,7 @@ resources → events → ports → logs → clustering.
 |---|---|
 | `TestSpaceLifecycle` | create/start, update description and custom fields, stop, start, restart — with `echo` proving liveness after each step |
 | `TestSpaceUserIsolation` | user1 cannot read, list, or run commands in another user's space |
+| `TestSpaceRenameKeepsVolumes` | a renamed space keeps the volume and folder named after it, a new space with its old name gets its own, and deleting both leaves nothing behind |
 | `TestSpaceStacks` | two spaces in one stack start, stop together, and `DeleteStack` removes both |
 | `TestSpaceFiles` | write/read, ranged read, grep, find, sed, search/replace edit, symlink (checked via `readlink`), delete |
 | `TestSpaceRunCommandBehaviour` | commands run through a shell (pipes work), stdout+stderr are combined, they run as the space user in its home, failures report errors |

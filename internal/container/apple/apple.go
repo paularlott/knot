@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -146,7 +145,7 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		spec.ContainerName = fmt.Sprintf("%s-%s", user.Username, space.Name)
 	}
 	if err := container.ValidateManagedVolumeBinds(spec.Volumes, space.VolumeData); err != nil {
-		return err
+		return &service.StartRefusedError{Reason: err.Error()}
 	}
 	spec.Volumes = container.ResolveManagedPathBinds(spec.Volumes, space.VolumeData)
 
@@ -485,8 +484,6 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 
 	c.logger.Debug("checking for required volumes")
 
-	db := database.GetInstance()
-
 	// Store initial volume data to detect changes
 	initialVolumeData := make(map[string]model.SpaceVolume)
 	for k, v := range space.VolumeData {
@@ -508,8 +505,9 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 		}
 
 		if volumesChanged {
-			space.UpdatedAt = hlc.Now()
-			db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"})
+			if err := service.SaveSpaceVolumes(space); err != nil {
+				c.logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
+			}
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
 			}
@@ -517,20 +515,28 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 		}
 	}()
 
+	if err := service.RecoverSpaceVolumes(space, template, user, variables); err != nil {
+		return err
+	}
+
 	for volName, spec := range volInfo.Volumes {
 		c.logger.Debug("checking volume", "volname", volName)
 
-		if _, ok := space.VolumeData[volName]; !ok {
+		if _, ok := space.VolumeData[volName]; !ok && !container.AdoptVolume(space, volName, model.SpaceVolume{Id: volName, Namespace: "_apple"}, volInfo.Volumes) {
 			c.logger.Debug("creating volume", "volname", volName)
 			if spec.HasDriver() {
 				return fmt.Errorf("volume %q: driver and driver_opts are only supported on Docker and Podman", volName)
 			}
 
+			realName, err := container.NewVolumeName(space, volName, volName)
+			if err != nil {
+				return err
+			}
 			args := []string{"volume", "create"}
 			if spec.Size != "" {
 				args = append(args, "-s", spec.Size)
 			}
-			args = append(args, volName)
+			args = append(args, realName)
 			cmd := exec.Command("container", args...)
 			output, err := cmd.CombinedOutput()
 			if err != nil {
@@ -539,7 +545,7 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 			}
 
 			space.VolumeData[volName] = model.SpaceVolume{
-				Id:        volName,
+				Id:        realName,
 				Namespace: "_apple",
 			}
 		}
@@ -547,42 +553,41 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 
 	requiredPaths := make(map[string]bool)
 	for _, path := range volInfo.Paths {
-		c.logger.Debug("checking path", "path", path)
 		requiredPaths[path] = true
-		data, ok := space.VolumeData[path]
-		if !ok || data.Type != container.ManagedPathType {
-			c.logger.Debug("creating path", "path", path)
-			resolved, err := container.CreateManagedPath(path)
-			if err != nil {
-				return err
-			}
-			space.VolumeData[path] = model.SpaceVolume{
-				Id:        resolved,
-				Namespace: "_path",
-				Type:      container.ManagedPathType,
-			}
-		} else {
-			resolved, err := container.ResolveManagedPath(path)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Stat(resolved); os.IsNotExist(err) {
-				c.logger.Debug("recreating missing path", "path", path)
-				if err := os.MkdirAll(resolved, 0755); err != nil {
-					return err
-				}
-			}
+	}
+	for _, path := range volInfo.Paths {
+		c.logger.Debug("checking path", "path", path)
+		if err := container.EnsureManagedPath(space, path, requiredPaths); err != nil {
+			return err
 		}
 	}
 
 	var cleanupErr error
+	stays := func(key string) bool {
+		if space.VolumeData[key].Type == container.ManagedPathType {
+			return requiredPaths[key] || model.IsKept(key)
+		}
+		_, ok := volInfo.Volumes[key]
+		return ok || model.IsKept(key)
+	}
 	for volName, data := range space.VolumeData {
-		if data.Type == container.ManagedPathType {
-			if requiredPaths[volName] {
-				continue
+		if stays(volName) {
+			continue
+		}
+		mine, inside, err := service.ClaimVolume(space, volName, stays)
+		if err != nil {
+			c.logger.WithError(err).Error("checking for other users of volume", "name", volName)
+			if cleanupErr == nil {
+				cleanupErr = err
 			}
+			continue
+		}
+		if !mine {
+			continue
+		}
+		if data.Type == container.ManagedPathType {
 			c.logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
 				c.logger.WithError(err).Error("deleting managed path", "path", volName)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -594,7 +599,7 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 		}
 
 		if _, ok := volInfo.Volumes[volName]; !ok {
-			if !c.appleVolumeExists(volName) {
+			if !c.appleVolumeExists(data.RealName(volName)) {
 				c.logger.Debug("volume already deleted", "volname", volName)
 				delete(space.VolumeData, volName)
 				continue
@@ -602,7 +607,7 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 
 			c.logger.Debug("deleting volume", "volname", volName)
 
-			cmd := exec.Command("container", "volume", "rm", volName)
+			cmd := exec.Command("container", "volume", "rm", data.RealName(volName))
 			output, err := cmd.CombinedOutput()
 			if err != nil && !strings.Contains(string(output), "not found") {
 				c.logger.WithError(err).Error("deleting volume error", "volname", volName, "output", string(output))
@@ -622,8 +627,6 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 }
 
 func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
-	db := database.GetInstance()
-
 	c.logger.Debug("deleting volumes")
 
 	if len(space.VolumeData) == 0 {
@@ -632,8 +635,9 @@ func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
 	}
 
 	defer func() {
-		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"})
+		if err := service.SaveSpaceVolumes(space); err != nil {
+			c.logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
+		}
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -642,9 +646,20 @@ func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
 
 	var firstErr error
 	for volName, data := range space.VolumeData {
+		mine, inside, err := service.ClaimVolume(space, volName, nil)
+		if err != nil {
+			c.logger.WithError(err).Error("checking for other users of volume", "name", volName)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !mine {
+			continue
+		}
 		if data.Type == container.ManagedPathType {
 			c.logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
 				c.logger.WithError(err).Error("deleting managed path", "path", volName)
 				if firstErr == nil {
 					firstErr = err
@@ -655,7 +670,7 @@ func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
 			continue
 		}
 
-		if !c.appleVolumeExists(volName) {
+		if !c.appleVolumeExists(data.RealName(volName)) {
 			c.logger.Debug("volume already deleted", "volname", volName)
 			delete(space.VolumeData, volName)
 			continue
@@ -663,7 +678,7 @@ func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
 
 		c.logger.Debug("deleting volume", "volname", volName)
 
-		cmd := exec.Command("container", "volume", "rm", volName)
+		cmd := exec.Command("container", "volume", "rm", data.RealName(volName))
 		output, err := cmd.CombinedOutput()
 		if err != nil && !strings.Contains(string(output), "not found") {
 			c.logger.WithError(err).Error("deleting volume error", "volname", volName, "output", string(output))
@@ -775,7 +790,7 @@ func (c *AppleClient) CleanupSpaceArtifacts(space *model.Space) error {
 		}
 
 		c.logger.Debug("cleaning migrated space volume", "space_id", space.Id, "volname", volName)
-		cmd := exec.CommandContext(ctx, "container", "volume", "rm", volName)
+		cmd := exec.CommandContext(ctx, "container", "volume", "rm", data.RealName(volName))
 		output, err := cmd.CombinedOutput()
 		if err != nil && !isIgnorableAppleCleanupOutput(string(output)) {
 			return appleCleanupError("remove migrated space volume", volName, err, output)

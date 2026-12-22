@@ -725,6 +725,7 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userId = user.Id // Use the resolved ID for subsequent operations
+	oldUser := *user
 
 	user.Email = request.Email
 	user.SSHPublicKey = request.SSHPublicKey
@@ -849,9 +850,9 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 
-	// Save
+	// Save, the user's spaces keeping their volumes
 	user.UpdatedAt = hlc.Now()
-	err = db.SaveUser(user, saveFields)
+	err = service.SaveRenamedUser(&oldUser, user, func() error { return db.SaveUser(user, saveFields) })
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return

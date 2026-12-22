@@ -8,18 +8,17 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
-	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 )
 
-type startTransport struct{ nopTransport }
+type refusedStartTransport struct{ nopTransport }
 
-func (startTransport) LockResource(string) string            { return "lock" }
-func (startTransport) UnlockResource(string, string)         {}
-func (startTransport) IsLeader() bool                        { return false }
-func (startTransport) BroadcastEvent(*service.EventEnvelope) {}
+func (refusedStartTransport) LockResource(string) string            { return "lock" }
+func (refusedStartTransport) UnlockResource(string, string)         {}
+func (refusedStartTransport) IsLeader() bool                        { return false }
+func (refusedStartTransport) BroadcastEvent(*service.EventEnvelope) {}
 
 type startFailer struct {
 	service.Container
@@ -33,7 +32,7 @@ func (c startFailer) StartSpace(*model.Space, *model.Template, *model.User) erro
 // with the volume's name, and a platform failure still 500.
 func TestStartUndeclaredVolumeIsBadRequest(t *testing.T) {
 	setupDataAccessAudit(t)
-	service.SetTransport(startTransport{}) // put back by setupDataAccessAudit
+	service.SetTransport(refusedStartTransport{}) // put back by setupDataAccessAudit
 	model.SetRoleCache(nil)
 	prev := service.GetContainerService()
 	t.Cleanup(func() { service.SetContainerService(prev) })
@@ -56,7 +55,7 @@ func TestStartUndeclaredVolumeIsBadRequest(t *testing.T) {
 		code int
 		want string
 	}{
-		{container.ValidateManagedVolumeBinds([]string{"data:/data"}, nil), http.StatusBadRequest, `undeclared named volume \"data\"`},
+		{&service.StartRefusedError{Reason: `undeclared named volume "data"`}, http.StatusBadRequest, `undeclared named volume \"data\"`},
 		{errors.New("no such image"), http.StatusInternalServerError, "no such image"},
 	} {
 		service.SetContainerService(startFailer{err: tt.err})

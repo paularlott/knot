@@ -3,7 +3,6 @@ package nomad
 import (
 	"context"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -24,8 +23,6 @@ const jobMonitorTimeout = 30 * time.Minute
 const volumeDeleteJobWaitTimeout = 5 * time.Minute
 
 func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.Template, space *model.Space, variables map[string]interface{}) error {
-	db := database.GetInstance()
-
 	volumes, err := template.GetVolumes(space, user, variables)
 	if err != nil {
 		return err
@@ -61,9 +58,8 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 		}
 
 		if volumesChanged {
-			space.UpdatedAt = hlc.Now()
-			if err := db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"}); err != nil {
-				client.logger.Error("saving space  error", "space_id", space.Id)
+			if err := service.SaveSpaceVolumes(space); err != nil {
+				client.logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
 			}
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
@@ -72,21 +68,42 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 		}
 	}()
 
+	if err := service.RecoverSpaceVolumes(space, template, user, variables); err != nil {
+		return err
+	}
+
 	client.logger.Debug("checking for required volumes")
 
 	// Find the volumes that are defined but not yet created in the space and create them
-	var volById = make(map[string]*model.CSIVolume)
-	for _, volume := range volumes.Volumes {
-		if volume.Id == "" {
-			volume.Id = volume.Name
+	wanted := make(map[string]bool)
+	for i := range volumes.Volumes {
+		if volumes.Volumes[i].Id == "" {
+			volumes.Volumes[i].Id = volumes.Volumes[i].Name
 		}
-
-		volById[volume.Id] = &volume
+		wanted[volumes.Volumes[i].Id] = true
+	}
+	for _, volume := range volumes.Volumes {
+		// Nomad finds a CSI volume by its ID, a host volume by its name
+		realName := volume.Id
+		if volume.Type == "host" {
+			realName = volume.Name
+		}
+		if _, ok := space.VolumeData[volume.Id]; !ok {
+			container.AdoptVolume(space, volume.Id, model.SpaceVolume{Id: realName, Namespace: volume.Namespace, Type: volume.Type}, wanted)
+		}
 
 		// Check if the volume is already created for the space
 		if data, ok := space.VolumeData[volume.Id]; !ok || data.Namespace != volume.Namespace {
-			// Existing volume then destroy it as in wrong namespace
+			// Existing volume then destroy it as in wrong namespace, unless
+			// another space has it too
+			mine := false
 			if ok {
+				if mine, _, err = service.ClaimVolume(space, volume.Id, nil); err != nil {
+					return err
+				}
+			}
+			if mine {
+				data.Id = data.RealName(volume.Id)
 				client.logger.Debug("deleting volume  due to wrong namespace", "volume_id", volume.Id)
 				if volume.Type == "host" {
 					id, lookupErr := client.GetIdHostVolume(data.Id, data.Namespace)
@@ -103,7 +120,21 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 				delete(space.VolumeData, volume.Id)
 			}
 
-			// Create the volume
+			// Create the volume, called something else if a renamed space has
+			// kept the one of that name
+			key := volume.Id
+			name, err := container.NewVolumeName(space, key, realName)
+			if err != nil {
+				return err
+			}
+			if name != realName {
+				if volume.Type == "host" || volume.Name == realName {
+					volume.Name = name
+				} else {
+					volume.Name += "-" + space.Id
+				}
+				volume.Id = name
+			}
 			switch volume.Type {
 			case "csi":
 				err = client.CreateCSIVolume(&volume)
@@ -117,8 +148,8 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 			}
 
 			// Remember the volume
-			space.VolumeData[volume.Id] = model.SpaceVolume{
-				Id:        volume.Id,
+			space.VolumeData[key] = model.SpaceVolume{
+				Id:        name,
 				Namespace: volume.Namespace,
 				Type:      volume.Type,
 			}
@@ -127,43 +158,43 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 
 	requiredPaths := make(map[string]bool)
 	for _, path := range storage.Paths {
-		client.logger.Debug("checking path", "path", path)
 		requiredPaths[path] = true
-		data, ok := space.VolumeData[path]
-		if !ok || data.Type != container.ManagedPathType {
-			client.logger.Debug("creating path", "path", path)
-			resolved, err := container.CreateManagedPath(path)
-			if err != nil {
-				return err
-			}
-			space.VolumeData[path] = model.SpaceVolume{
-				Id:        resolved,
-				Namespace: "_path",
-				Type:      container.ManagedPathType,
-			}
-		} else {
-			resolved, err := container.ResolveManagedPath(path)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Stat(resolved); os.IsNotExist(err) {
-				client.logger.Debug("recreating missing path", "path", path)
-				if err := os.MkdirAll(resolved, 0755); err != nil {
-					return err
-				}
-			}
+	}
+	for _, path := range storage.Paths {
+		client.logger.Debug("checking path", "path", path)
+		if err := container.EnsureManagedPath(space, path, requiredPaths); err != nil {
+			return err
 		}
 	}
 
 	// Find the volumes deployed in the space but no longer in the template definition and remove them
 	var cleanupErr error
+	stays := func(key string) bool {
+		if space.VolumeData[key].Type == container.ManagedPathType {
+			return requiredPaths[key] || model.IsKept(key)
+		}
+		_, ok := wanted[key]
+		return ok || model.IsKept(key)
+	}
 	for key, volume := range space.VolumeData {
-		if volume.Type == container.ManagedPathType {
-			if requiredPaths[key] {
-				continue
+		if stays(key) {
+			continue
+		}
+		mine, inside, err := service.ClaimVolume(space, key, stays)
+		if err != nil {
+			client.logger.WithError(err).Error("checking for other users of volume", "name", key)
+			if cleanupErr == nil {
+				cleanupErr = err
 			}
+			continue
+		}
+		if !mine {
+			continue
+		}
+		volume.Id = volume.RealName(key)
+		if volume.Type == container.ManagedPathType {
 			client.logger.Debug("deleting path", "path", key)
-			if err := container.DeleteManagedPath(volume.Id); err != nil {
+			if err := container.DeleteManagedPath(volume.Id, inside...); err != nil {
 				client.logger.WithError(err).Error("deleting managed path", "path", key)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -175,7 +206,7 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 		}
 
 		// Check if the volume is defined in the template
-		if _, ok := volById[volume.Id]; !ok {
+		if !wanted[key] {
 			var delErr error
 			if volume.Type == "host" {
 				id, lookupErr := client.GetIdHostVolume(volume.Id, volume.Namespace)
@@ -242,8 +273,6 @@ func (client *NomadClient) waitForJobStopped(jobId, namespace string) {
 }
 
 func (client *NomadClient) DeleteSpaceVolumes(space *model.Space) error {
-	db := database.GetInstance()
-
 	client.logger.Debug("deleting volumes")
 
 	if len(space.VolumeData) == 0 {
@@ -259,8 +288,9 @@ func (client *NomadClient) DeleteSpaceVolumes(space *model.Space) error {
 	}
 
 	defer func() {
-		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"})
+		if err := service.SaveSpaceVolumes(space); err != nil {
+			client.logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
+		}
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -273,9 +303,21 @@ func (client *NomadClient) DeleteSpaceVolumes(space *model.Space) error {
 	// that failed deletions can be retried later.
 	var firstErr error
 	for key, volume := range space.VolumeData {
+		mine, inside, err := service.ClaimVolume(space, key, nil)
+		if err != nil {
+			client.logger.WithError(err).Error("checking for other users of volume", "name", key)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !mine {
+			continue
+		}
+		volume.Id = volume.RealName(key)
 		if volume.Type == container.ManagedPathType {
 			client.logger.Debug("deleting path", "path", key)
-			if err := container.DeleteManagedPath(volume.Id); err != nil {
+			if err := container.DeleteManagedPath(volume.Id, inside...); err != nil {
 				client.logger.WithError(err).Error("deleting managed path", "path", key)
 				if firstErr == nil {
 					firstErr = err
@@ -286,7 +328,6 @@ func (client *NomadClient) DeleteSpaceVolumes(space *model.Space) error {
 			continue
 		}
 
-		var err error
 		if volume.Type == "host" {
 			var id string
 			id, err = client.GetIdHostVolume(volume.Id, volume.Namespace)
@@ -336,6 +377,11 @@ func (client *NomadClient) CreateSpaceJob(user *model.User, template *model.Temp
 	jobJSON, err := client.ParseJobHCL(jobHCL)
 	if err != nil {
 		client.logger.Error("creating space job , parse error:", "space_id", space.Id)
+		return err
+	}
+
+	// Mount the volumes a renamed space has kept
+	if err := resolveNomadVolumes(jobJSON, template, space, user, variables); err != nil {
 		return err
 	}
 
@@ -553,6 +599,74 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 			onDone()
 		}
 	}()
+}
+
+// resolveNomadVolumes gives the job's volumes and binds their real sources, for
+// those of the space's volumes and managed paths not called what its template
+// names them.
+func resolveNomadVolumes(jobJSON map[string]interface{}, template *model.Template, space *model.Space, user *model.User, variables map[string]interface{}) error {
+	if len(space.VolumeData) == 0 {
+		return nil
+	}
+	volumes, err := template.GetVolumes(space, user, variables)
+	if err != nil {
+		return err
+	}
+	sources := map[string]string{}
+	for _, volume := range volumes.Volumes {
+		key, source := volume.Id, volume.Id
+		if key == "" {
+			key, source = volume.Name, volume.Name
+		}
+		if volume.Type == "host" {
+			source = volume.Name
+		}
+		// A host volume's Id was once the spec's ID, which isn't its name.
+		if data, ok := space.VolumeData[key]; ok && data.Id != "" && data.Id != key {
+			sources[source] = data.Id
+		}
+	}
+	paths := model.VolumeDataMap{}
+	for key, data := range space.VolumeData {
+		if data.Type == container.ManagedPathType {
+			paths[key] = data
+		}
+	}
+
+	taskGroups, _ := jobJSON["TaskGroups"].([]interface{})
+	for _, tg := range taskGroups {
+		group, _ := tg.(map[string]interface{})
+		groupVolumes, _ := group["Volumes"].(map[string]interface{})
+		for _, v := range groupVolumes {
+			volume, _ := v.(map[string]interface{})
+			if source, _ := volume["Source"].(string); sources[source] != "" {
+				volume["Source"] = sources[source]
+			}
+		}
+
+		tasks, _ := group["Tasks"].([]interface{})
+		for _, t := range tasks {
+			task, _ := t.(map[string]interface{})
+			config, _ := task["Config"].(map[string]interface{})
+			binds, _ := config["volumes"].([]interface{})
+			for i := range binds {
+				if bind, ok := binds[i].(string); ok {
+					binds[i] = container.ResolveManagedPathBinds([]string{bind}, paths)[0]
+				}
+			}
+			for _, name := range []string{"mount", "mounts"} {
+				mounts, _ := config[name].([]interface{})
+				for _, m := range mounts {
+					mount, _ := m.(map[string]interface{})
+					source, _ := mount["source"].(string)
+					if path, ok := container.ResolveManagedPathSource(source, paths); ok {
+						mount["source"] = path
+					}
+				}
+			}
+		}
+	}
+	return nil
 }
 
 func injectNomadEnvVars(jobJSON map[string]interface{}, envVars []string) {

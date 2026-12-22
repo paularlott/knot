@@ -1,10 +1,14 @@
 package container
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 )
 
 const ManagedPathType = "path"
@@ -46,7 +50,9 @@ func CreateManagedPath(path string) (string, error) {
 	return resolved, nil
 }
 
-func DeleteManagedPath(path string) error {
+// DeleteManagedPath deletes the folder path, except for those inside it that
+// keep lists and the folders they are in.
+func DeleteManagedPath(path string, keep ...string) error {
 	resolved, err := ResolveManagedPath(path)
 	if err != nil {
 		return err
@@ -55,7 +61,60 @@ func DeleteManagedPath(path string) error {
 		return err
 	}
 
-	return os.RemoveAll(resolved)
+	keep = slices.DeleteFunc(slices.Clone(keep), func(kept string) bool {
+		_, err := os.Stat(kept)
+		return isMissing(err) || !PathInside(resolved, kept)
+	})
+	return removeAllExcept(resolved, keep)
+}
+
+func removeAllExcept(dir string, keep []string) error {
+	if !slices.ContainsFunc(keep, func(kept string) bool { return PathInside(dir, kept) }) {
+		return os.RemoveAll(dir)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var firstErr error
+	for _, entry := range entries {
+		path := filepath.Join(dir, entry.Name())
+		if slices.ContainsFunc(keep, func(kept string) bool { return SamePath(path, kept) }) {
+			continue
+		}
+		if err := removeAllExcept(path, keep); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+// isMissing reports whether err, from os.Stat, says there is no such file. Any
+// other error leaves open that there is.
+func isMissing(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// SamePath reports whether two clean paths are the same, which with different
+// case depends on the file system. They are taken to be when that can't be read.
+func SamePath(a, b string) bool {
+	if a == b {
+		return true
+	}
+	if !strings.EqualFold(a, b) {
+		return false
+	}
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	if errA != nil || errB != nil {
+		return !isMissing(errA) && !isMissing(errB)
+	}
+	return os.SameFile(infoA, infoB)
+}
+
+// PathInside reports whether path is inside dir, and not dir itself.
+func PathInside(dir, path string) bool {
+	return len(path) > len(dir) && pathCovers(dir, path) && SamePath(dir, path[:len(dir)])
 }
 
 func validateManagedPathDelete(path string) error {
