@@ -3,7 +3,7 @@ package model
 import (
 	"github.com/paularlott/knot/internal/util"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 //

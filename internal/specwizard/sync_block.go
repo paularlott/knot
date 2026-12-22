@@ -3,7 +3,7 @@ package specwizard
 import (
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // withSyncBlock carries the sync block of the original volumes (the sync

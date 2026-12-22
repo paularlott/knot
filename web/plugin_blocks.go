@@ -1,12 +1,14 @@
 package web
 
 import (
+	"bytes"
 	"fmt"
 	"sync"
 	"time"
 
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	"github.com/yuin/goldmark/v2/renderer/html"
 
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/plugins"
@@ -233,10 +235,23 @@ func normalizeRow(index int, row map[string]any, user *model.User, plugin *plugi
 	return out
 }
 
-// mdRenderer renders markdown blocks. Like the html block, markdown is
+// mdParser and mdRenderer render markdown blocks. Like the html block, markdown is
 // trusted plugin-authored content (plugins are admin-installed) and may
 // embed raw HTML; the client styles it with knot's pb-markdown prose.
-var mdRenderer = goldmark.New(goldmark.WithExtensions(extension.GFM))
+var (
+	mdParser   = parser.New(parser.WithExtensions(extension.NewGFMParser()))
+	mdRenderer = html.New(html.WithExtensions(extension.NewGFMHTMLRenderer()))
+)
+
+// renderMarkdown renders markdown as HTML.
+func renderMarkdown(md string) (string, error) {
+	source := []byte(md)
+	var buf bytes.Buffer
+	if err := mdRenderer.Render(&buf, source, mdParser.Parse(source)); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
 
 func clampInt(v, min, max int) int {
 	if v < min {

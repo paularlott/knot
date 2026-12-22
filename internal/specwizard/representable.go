@@ -4,7 +4,7 @@ import (
 	"strings"
 
 	"github.com/paularlott/knot/apiclient"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // CheckFullyRepresentable inspects a successfully-parsed spec and its raw

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/paularlott/knot/internal/database/model"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestTemplateExportRoundTrip(t *testing.T) {
