@@ -45,7 +45,7 @@ def list(owner=None, all_zones=False):
     """
     params = []
     if owner:
-        params.append(f"user_id={owner}")
+        params.append(f"user_id={_enc(owner)}")
     if all_zones:
         params.append("all_zones=true")
     qs = "&".join(params)
@@ -54,16 +54,16 @@ def list(owner=None, all_zones=False):
     response = api.get(url)
 
     result = []
-    for cmd in response.get("commands", []):
+    for cmd in response.get("commands") or []:
         result.append({
             "id": cmd.get("command_id"),
             "name": cmd.get("name"),
             "description": cmd.get("description", ""),
             "argument_hint": cmd.get("argument_hint", ""),
-            "allowed_tools": cmd.get("allowed_tools", []),
+            "allowed_tools": cmd.get("allowed_tools") or [],
             "user_id": cmd.get("user_id", ""),
-            "groups": cmd.get("groups", []),
-            "zones": cmd.get("zones", []),
+            "groups": cmd.get("groups") or [],
+            "zones": cmd.get("zones") or [],
             "active": cmd.get("active", True),
             "is_managed": cmd.get("is_managed", False),
         })
@@ -101,11 +101,11 @@ def get(name_or_id):
         "name": response.get("name"),
         "description": response.get("description", ""),
         "argument_hint": response.get("argument_hint", ""),
-        "allowed_tools": response.get("allowed_tools", []),
+        "allowed_tools": response.get("allowed_tools") or [],
         "body": response.get("body", ""),
         "user_id": response.get("user_id", ""),
-        "groups": response.get("groups", []),
-        "zones": response.get("zones", []),
+        "groups": response.get("groups") or [],
+        "zones": response.get("zones") or [],
         "active": response.get("active", True),
         "is_managed": response.get("is_managed", False),
     }
@@ -176,8 +176,8 @@ def update(name_or_id, content=None, groups=None, zones=None, active=None):
 
     body = {
         "content": content if content is not None else _reconstruct_content(current),
-        "groups": groups if groups is not None else current.get("groups", []),
-        "zones": zones if zones is not None else current.get("zones", []),
+        "groups": groups if groups is not None else current.get("groups") or [],
+        "zones": zones if zones is not None else current.get("zones") or [],
         "active": active if active is not None else current.get("active", True),
     }
 
@@ -210,7 +210,7 @@ def _reconstruct_content(cmd):
     ]
     if cmd.get("argument_hint"):
         fm.append(f'argument-hint: "{cmd["argument_hint"]}"')
-    tools = cmd.get("allowed_tools", [])
+    tools = cmd.get("allowed_tools") or []
     if tools:
         fm.append(f'allowed-tools: "{", ".join(tools)}"')
     fm.append("---")

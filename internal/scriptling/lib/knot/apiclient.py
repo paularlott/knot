@@ -156,6 +156,7 @@ CONTENT_TIMEOUT = 600
 def get(path, params=None, timeout=DEFAULT_TIMEOUT):
     """Make a GET request to the Knot API, waiting up to timeout seconds."""
     import requests as req
+    import urllib.parse
 
     client = _get_client()
     if not client:
@@ -167,7 +168,7 @@ def get(path, params=None, timeout=DEFAULT_TIMEOUT):
         query_parts = []
         for key, value in params.items():
             if value is not None:
-                query_parts.append(f"{key}={value}")
+                query_parts.append(urllib.parse.quote(str(key), safe='') + "=" + urllib.parse.quote(str(value), safe=''))
         if query_parts:
             url += "?" + "&".join(query_parts)
 

@@ -92,7 +92,7 @@ def list(user_id=None):
     """
     params = {"user_id": user_id} if user_id else None
     response = api.get("/api/mcp-servers", params)
-    return [_parse_server(s) for s in response.get("servers", [])]
+    return [_parse_server(s) for s in response.get("servers") or []]
 
 
 def get(namespace_or_id):
@@ -263,7 +263,7 @@ def tools(namespace_or_id):
         "description": t.get("description", ""),
         "enabled": t.get("enabled", True),
         "is_app": t.get("is_app", False),
-    } for t in response.get("tools", [])]
+    } for t in response.get("tools") or []]
 
 
 def set_tool_enabled(namespace_or_id, tool_name, enabled):

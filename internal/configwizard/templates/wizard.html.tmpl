@@ -288,7 +288,7 @@
         <option value="on">All users</option>
         <option value="group">Members of a group</option>
       </select>
-      <input type="text" id="user_subdomain_group" value="{{ .Form.UserSubdomainGroup }}" placeholder="Group name" style="margin-top:0.4rem">
+      <input type="text" id="user_subdomains_group" value="{{ .Form.UserSubdomainsGroupName }}" placeholder="Group name" style="margin-top:0.4rem">
       <div class="explain">Also serve each space at <code>&lt;space&gt;.&lt;user&gt;.wildcard_domain</code>, and its ports at <code>&lt;space&gt;--&lt;port&gt;.&lt;user&gt;.wildcard_domain</code>, for all users or the members of the named group. TLS for these hosts needs a certificate for <code>*.&lt;user&gt;.wildcard_domain</code> per user.</div>
     </div>
 
@@ -621,7 +621,11 @@ var current = FIRST_STEP;
 var editor, lastSet = "";
 var deployType = "";
 
-function esc(s) { return String(s).replace(/\\/g,"\\\\").replace(/"/g,'\\"'); }
+// esc makes s safe inside a TOML basic string.
+function esc(s) {
+  return String(s).replace(/\\/g,"\\\\").replace(/"/g,'\\"')
+    .replace(/[\u0000-\u001f\u007f]/g, function(c) { return "\\u" + ("000" + c.charCodeAt(0).toString(16)).slice(-4); });
+}
 function $(id) { return document.getElementById(id); }
 
 /* ---- Step navigation ---- */
@@ -703,6 +707,10 @@ function validateStep(n) {
     if (db !== "redis" && $("session_redis_enabled").checked) req("redis_hosts", "Redis hosts (session storage)");
   } else if (n === 3) {
     req("url", "Server URL");
+    if ($("user_subdomains").value === "group") {
+      req("user_subdomains_group", "Per-user subdomains group name");
+      if (/^(on|off|true|false)$/i.test($("user_subdomains_group").value.trim())) errs.push("Per-user subdomains group can't be named on, off, true or false: the setting reads those as all users or nobody");
+    }
     req("agent_endpoint", "Agent endpoint");
     req("listen", "Web listen address");
     req("listen_agent", "Agent listen address");
@@ -743,7 +751,7 @@ document.addEventListener("keydown", function(e) {
   var t = e.target;
   if (t.tagName !== "INPUT" || t.type === "checkbox" || t.type === "radio") return;
   var btn = document.querySelector(".step.active .btn-primary.next");
-  if (btn && !btn.disabled) { e.preventDefault(); clearStepError(); showStep(current + 1); }
+  if (btn && !btn.disabled) { e.preventDefault(); btn.click(); }
 });
 document.addEventListener("change", function() { clearStepError(); });
 
@@ -881,11 +889,11 @@ function generateTOML() {
   L.push('agent_endpoint = "' + E($("agent_endpoint").value) + '"');
   L.push('url = "' + E($("url").value) + '"');
   var wd = $("wildcard_domain").value.trim(); if (wd) L.push('wildcard_domain = "' + E(wd) + '"');
+  // Written when off too: a merge keeps keys left out, so an existing on
+  // or group would stay.
   var us = $("user_subdomains").value;
-  if (wd && us && us !== "off") {
-    L.push('user_subdomains = "' + E(us) + '"');
-    var usg = $("user_subdomain_group").value.trim(); if (us === "group" && usg) L.push('user_subdomain_group = "' + E(usg) + '"');
-  }
+  if (us === "group") us = $("user_subdomains_group").value.trim();
+  L.push('user_subdomains = "' + E(us) + '"');
   var tz = $("timezone").value.trim(); if (tz) L.push('timezone = "' + E(tz) + '"');
   L.push('encrypt = "' + E($("encryption_key").value) + '"');
   L.push('auth_ip_rate_limiting = ' + $("auth_ip_rate_limiting").checked);
@@ -1019,7 +1027,7 @@ window.addEventListener("DOMContentLoaded", function() {
   editor.$blockScrolling = Infinity;
   editor.setReadOnly({{ if .EditorWritable }}false{{ else }}true{{ end }});
   $("chat_type").value = "{{ .Form.ChatType }}";
-  $("user_subdomains").value = "{{ if .Form.UserSubdomains }}{{ .Form.UserSubdomains }}{{ else }}off{{ end }}";
+  $("user_subdomains").value = "{{ .Form.UserSubdomainsChoice }}";
   $("log_output_format").value = "{{ .Form.LogOutputFormat }}";
   $("audit_routing").value = "{{ .Form.AuditRouting }}";
 

@@ -502,18 +502,42 @@ func ApiPermissionManageUsersOrSpaces(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// ApiPermissionManageUsersOrSelf guards the /api/users/{user_id} routes, where
+// user_id is a user's ID or username: a caller who manages users may name
+// anyone, others only themselves. The next handler always gets the user's ID,
+// so its own rules about acting on yourself hold however the user was named.
 func ApiPermissionManageUsersOrSelf(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		userId := r.PathValue("user_id")
-		if !validate.UUID(userId) {
+		isId := validate.UUID(userId) // checked first, as a UUID can also be a valid username
+
+		// "whoami" is never a username here: tokenScopeBaselinePaths opens
+		// that path to every scoped token, whatever the method.
+		if !isId && (!validate.Username(userId) || strings.EqualFold(userId, "whoami")) {
 			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Invalid user ID"})
 			return
 		}
 
+		// Usernames are unique, and looked up, regardless of case.
 		user := r.Context().Value("user").(*model.User)
-		if !user.HasPermission(model.PermissionManageUsers) && user.Id != userId {
+		self := userId == user.Id || (!isId && strings.EqualFold(userId, user.Username))
+
+		// Refused before any lookup, so the answer doesn't tell whether the
+		// user exists.
+		if !self && !user.HasPermission(model.PermissionManageUsers) {
 			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to manage users"})
 			return
+		}
+
+		if self {
+			r.SetPathValue("user_id", user.Id)
+		} else if !isId {
+			target, err := database.GetInstance().GetUserByUsername(userId)
+			if err != nil || target == nil {
+				rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "user not found"})
+				return
+			}
+			r.SetPathValue("user_id", target.Id)
 		}
 
 		next.ServeHTTP(w, r)

@@ -37,7 +37,7 @@ def list():
     response = api.get("/api/volumes")
 
     result = []
-    for vol in response.get("volumes", []):
+    for vol in response.get("volumes") or []:
         result.append({
             "id": vol.get("volume_id"),
             "name": vol.get("name"),
@@ -104,7 +104,7 @@ def nodes(platform):
     return [{
         "node_id": n.get("node_id"),
         "hostname": n.get("hostname", "")
-    } for n in response]
+    } for n in response or []]
 
 
 def validate(platform, definition):

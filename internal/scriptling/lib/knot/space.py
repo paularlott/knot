@@ -43,8 +43,8 @@ def _parse_space(space):
         "template_name": space.get("template_name", ""),
         "user_id": space.get("user_id", ""),
         "username": space.get("username", ""),
-        "shares": space.get("shares", []),
-        "depends_on": space.get("depends_on", []),
+        "shares": space.get("shares") or [],
+        "depends_on": space.get("depends_on") or [],
         "shell": space.get("shell", ""),
         "platform": space.get("platform", ""),
         "zone": space.get("zone", ""),
@@ -58,8 +58,8 @@ def _parse_space(space):
         "has_http_vnc": space.get("has_http_vnc", False),
         "has_vscode_tunnel": space.get("has_vscode_tunnel", False),
         "vscode_tunnel_name": space.get("vscode_tunnel_name", ""),
-        "tcp_ports": space.get("tcp_ports", {}),
-        "http_ports": space.get("http_ports", {}),
+        "tcp_ports": space.get("tcp_ports") or {},
+        "http_ports": space.get("http_ports") or {},
         "http_urls": space.get("http_urls") or {},
         "default_http_port": space.get("default_http_port", ""),
         "default_url": space.get("default_url", ""),
@@ -69,9 +69,9 @@ def _parse_space(space):
         "ip_address": space.get("ip_address", ""),
         "created_at": space.get("created_at", ""),
         "started_at": space.get("started_at", ""),
-        "alt_names": space.get("alt_names", []),
+        "alt_names": space.get("alt_names") or [],
         "icon_url": space.get("icon_url", ""),
-        "custom_fields": space.get("custom_fields", []),
+        "custom_fields": space.get("custom_fields") or [],
         "startup_script_id": space.get("startup_script_id", ""),
         "stack": space.get("stack", ""),
         "healthy": space.get("healthy", True),
@@ -118,12 +118,12 @@ def _build_space_update_body(space, **overrides):
         "description": space.get("description", ""),
         "template_id": space.get("template_id"),
         "shell": space.get("shell"),
-        "alt_names": space.get("alt_names", []),
+        "alt_names": space.get("alt_names") or [],
         "icon_url": space.get("icon_url", ""),
-        "custom_fields": space.get("custom_fields", []),
+        "custom_fields": space.get("custom_fields") or [],
         "selected_node_id": space.get("node_id", ""),
         "startup_script_id": space.get("startup_script_id", ""),
-        "depends_on": space.get("depends_on", []),
+        "depends_on": space.get("depends_on") or [],
         "stack": space.get("stack", ""),
         # Always sent: blank means "unchanged" on the server, which both
         # preserves the stored IP for partial updates and is the only way
@@ -151,7 +151,7 @@ def list(all_zones=False, user_id=None):
     response = api.get("/api/spaces", params)
 
     result = []
-    for space in response.get("spaces", []):
+    for space in response.get("spaces") or []:
         result.append(_parse_space(space))
     return result
 
@@ -165,7 +165,7 @@ def get(name):
 def create(name, template_name, description="", shell="bash", depends_on=None,
            stack="", selected_node_id="", alt_names=None, icon_url="",
            custom_fields=None, startup_script_id="", ip_address="",
-           start_on_create=False):
+           start_on_create=False, stack_prefix=""):
     """Create a new space and return its ID.
 
     Args:
@@ -182,6 +182,10 @@ def create(name, template_name, description="", shell="bash", depends_on=None,
             addresses already in use). Not used by other platforms; NAT KVM
             templates never take an IP.
         start_on_create: Start the space immediately after creation
+        stack_prefix: Prefix of the space's name when it is created as part
+            of a stack (the name is then "<prefix>-<component>"), which
+            templates read as ${{ .space.stack_prefix }}.
+            knot.stack.create() sets it.
     """
     body = {
         "name": name,
@@ -195,6 +199,7 @@ def create(name, template_name, description="", shell="bash", depends_on=None,
         "startup_script_id": startup_script_id,
         "depends_on": _resolve_dependency_ids(depends_on),
         "stack": stack,
+        "stack_prefix": stack_prefix,
         "ip_address": ip_address,
     }
 
@@ -213,6 +218,9 @@ def update(name, new_name=None, description=None, shell=None,
 
     A space's template is fixed when it is created and can't be changed
     here: create a new space to use another template.
+
+    custom_fields, a list of {"name": ..., "value": ...}, replaces the whole
+    list: a field left out loses its value. Use set_field() to change one.
 
     ip_address applies to bridged KVM spaces and requires the space to be
     stopped — the new address is applied to the VM at its next boot.
@@ -496,7 +504,7 @@ def set_ip_address(name, ip_address):
 def get_dependencies(name):
     """Get the dependency space IDs for a space."""
     space = get(name)
-    return space.get("depends_on", [])
+    return space.get("depends_on") or []
 
 
 def set_dependencies(name, depends_on):
@@ -968,7 +976,7 @@ def grep(name, pattern, path, literal=False, recursive=False, ignore_case=False,
     response = api.post(f"/api/spaces/{_enc(name)}/files/grep", body, timeout=_FILE_WORK_TIMEOUT)
     if not response.get("success", False):
         raise Exception(response.get("error", "grep failed"))
-    return response.get("matches", [])
+    return response.get("matches") or []
 
 
 def find(name, path=".", recursive=True, type="any", name_glob="", mtime_min=None,
@@ -1009,7 +1017,7 @@ def find(name, path=".", recursive=True, type="any", name_glob="", mtime_min=Non
     response = api.post(f"/api/spaces/{_enc(name)}/files/find", body, timeout=_FILE_WORK_TIMEOUT)
     if not response.get("success", False):
         raise Exception(response.get("error", "find failed"))
-    return response.get("paths", [])
+    return response.get("paths") or []
 
 
 def find_entries(name, path=".", recursive=True, type="any", name_glob="", mtime_min=None,
@@ -1065,7 +1073,7 @@ def find_entries(name, path=".", recursive=True, type="any", name_glob="", mtime
     response = api.post(f"/api/spaces/{_enc(name)}/files/find", body, timeout=_FILE_WORK_TIMEOUT)
     if not response.get("success", False):
         raise Exception(response.get("error", "find failed"))
-    return response.get("entries", [])
+    return response.get("entries") or []
 
 
 def _find_body(path, recursive, type, name_glob, mtime_min, mtime_max,
@@ -1220,7 +1228,7 @@ def sed_extract(name, pattern, path, recursive=False, ignore_case=False,
     response = api.post(f"/api/spaces/{_enc(name)}/files/sed", body, timeout=_FILE_WORK_TIMEOUT)
     if not response.get("success", False):
         raise Exception(response.get("error", "sed extract failed"))
-    return response.get("matches", [])
+    return response.get("matches") or []
 
 
 def edit_file(name, file_path, search, replace, workdir=""):
@@ -1349,7 +1357,7 @@ def port_list(name):
     response = api.get(f"/space-io/{_enc(_space_id(name))}/port/list", timeout=_AGENT_REPLY_TIMEOUT)
 
     result = []
-    for fwd in response.get("forwards", []):
+    for fwd in response.get("forwards") or []:
         result.append({
             "local_port": fwd.get("local_port"),
             "space": fwd.get("space"),
@@ -1525,7 +1533,7 @@ def tunnel_list(space):
     """
     space_id = _space_id(space)
     response = api.get(f"/space-io/{_enc(space_id)}/tunnel/list", timeout=_AGENT_REPLY_TIMEOUT)
-    return response.get("tunnels", []) if response else []
+    return response.get("tunnels") or [] if response else []
 
 
 def tunnel_stop(space, name):
@@ -1603,7 +1611,7 @@ def list_methods():
     """
     response = api.get("/api/methods")
     result = []
-    for m in response.get("methods", []):
+    for m in response.get("methods") or []:
         result.append({
             "name": m.get("name", ""),
             "local_name": m.get("local_name", ""),

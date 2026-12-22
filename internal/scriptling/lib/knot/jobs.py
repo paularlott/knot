@@ -126,7 +126,7 @@ def disable_runner(space):
 def _set_runner(space, enabled):
     current = api.get(f"/api/spaces/{_enc(space)}/jobs")
     api.put(f"/api/spaces/{_enc(space)}/jobs", {
-        "jobs": current.get("jobs", []),
+        "jobs": current.get("jobs") or [],
         "enabled": enabled,
     })
     return True
@@ -135,7 +135,7 @@ def _set_runner(space, enabled):
 def _mutate(space, mutate, exists_error=None):
     """Fetch the space's definitions, apply mutate to the job list, save."""
     current = api.get(f"/api/spaces/{_enc(space)}/jobs")
-    jobs = current.get("jobs", [])
+    jobs = current.get("jobs") or []
 
     if exists_error is not None:
         for job in jobs:

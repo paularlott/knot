@@ -508,6 +508,73 @@ func TestExecute_UpdateSpace(t *testing.T) {
 	}
 }
 
+// TestExecute_UpdateSpace_KeepsOtherFields pins that custom fields the call
+// does not name keep their values.
+func TestExecute_UpdateSpace_KeepsOtherFields(t *testing.T) {
+	mustLoadTools(t)
+
+	updateHandler, updateReq := capturingHandler(nil)
+	server := mockAPIServer(t, map[string]func(w http.ResponseWriter, r *http.Request){
+		"GET /api/spaces/my-space": func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"space_id":"s1","name":"my-space","template_id":"tpl-1","custom_fields":[{"name":"ENV","value":"dev"},{"name":"ROLE","value":"api"}]}`))
+		},
+		"PUT /api/spaces/s1": updateHandler,
+	})
+	defer server.Close()
+
+	if _, err := runTool(t, "update_space", server.URL, map[string]interface{}{
+		"name":          "my-space",
+		"custom_fields": []interface{}{"ENV=prod", "NEW=1"},
+	}); err != nil {
+		t.Fatalf("RunToolScript failed: %v", err)
+	}
+
+	got, _ := json.Marshal(updateReq.Body["custom_fields"])
+	want := `[{"name":"ENV","value":"prod"},{"name":"ROLE","value":"api"},{"name":"NEW","value":"1"}]`
+	if string(got) != want {
+		t.Errorf("custom_fields = %s, want %s", got, want)
+	}
+}
+
+// TestExecute_GetSpace_AgentURLs pins that a space whose template declares no
+// web ports (null), or can't be read, is listed with its agent's own ports.
+func TestExecute_GetSpace_AgentURLs(t *testing.T) {
+	mustLoadTools(t)
+
+	for name, template := range map[string]func(w http.ResponseWriter, r *http.Request){
+		"null ports": func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"template_id":"tpl-1","name":"ubuntu","ports":null}`))
+		},
+		"no template": http.NotFound,
+	} {
+		t.Run(name, func(t *testing.T) {
+			server := mockAPIServer(t, map[string]func(w http.ResponseWriter, r *http.Request){
+				"GET /api/server-info": func(w http.ResponseWriter, r *http.Request) {
+					w.Write([]byte(`{"wildcard_domain":"*.knot.example.com"}`))
+				},
+				"GET /api/templates/ubuntu": template,
+				"GET /api/spaces/web": func(w http.ResponseWriter, r *http.Request) {
+					w.Write([]byte(`{"space_id":"s1","name":"web","username":"tester","template_name":"ubuntu","http_ports":{"8080":"app"},"default_http_port":"8080","default_url":"https://tester--web.knot.example.com","http_urls":{"8080":"https://tester--web--8080.knot.example.com"}}`))
+				},
+			})
+			defer server.Close()
+
+			response, err := runTool(t, "get_space", server.URL, map[string]interface{}{"name": "web"})
+			if err != nil {
+				t.Fatalf("RunToolScript failed: %v", err)
+			}
+			urls, _ := decodeJSON(t, response)["urls"].([]interface{})
+			if len(urls) != 2 {
+				t.Fatalf("urls = %v, want the default and port 8080", urls)
+			}
+			first, second := urls[0].(map[string]interface{}), urls[1].(map[string]interface{})
+			if first["url"] != "https://tester--web.knot.example.com" || first["default"] != true || second["name"] != "app" {
+				t.Errorf("urls = %v", urls)
+			}
+		})
+	}
+}
+
 func TestExecute_DeleteSpace(t *testing.T) {
 	mustLoadTools(t)
 

@@ -23,7 +23,7 @@ func UserSubdomainsFor(user *model.User) bool {
 	if cfg.UserSubdomains == config.UserSubdomainsOn {
 		return true
 	}
-	return userInGroupNamed(user, cfg.UserSubdomainGroup)
+	return userInGroupNamed(user, cfg.UserSubdomains)
 }
 
 // userInGroupNamed says whether a user is a member of the group with the
@@ -47,6 +47,21 @@ func userInGroupNamed(user *model.User, name string) bool {
 		}
 	}
 	return false
+}
+
+// GroupNameExists says whether there is a group with the given name, in any
+// case.
+func GroupNameExists(name string) (bool, error) {
+	groups, err := database.GetInstance().GetGroups()
+	if err != nil {
+		return false, err
+	}
+	for _, g := range groups {
+		if g != nil && !g.IsDeleted && strings.EqualFold(g.Name, name) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // DefaultWebPort is the port a space's default web host, <user>--<space>,

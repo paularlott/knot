@@ -135,7 +135,7 @@ def list():
     response = api.get("/api/permissions")
 
     result = []
-    for perm in response.get("permissions", []):
+    for perm in response.get("permissions") or []:
         result.append({
             "id": perm.get("id"),
             "name": perm.get("name"),
@@ -160,7 +160,7 @@ def list_plugin():
     response = api.get("/api/permissions")
 
     result = []
-    for perm in response.get("plugin_permissions", []):
+    for perm in response.get("plugin_permissions") or []:
         result.append({
             "id": perm.get("id"),
             "plugin": perm.get("plugin"),

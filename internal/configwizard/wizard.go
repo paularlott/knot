@@ -20,12 +20,10 @@ type Form struct {
 	URL            string `json:"url" msgpack:"url"`
 	AgentEndpoint  string `json:"agent_endpoint" msgpack:"agent_endpoint"`
 	WildcardDomain string `json:"wildcard_domain" msgpack:"wildcard_domain"`
-	// UserSubdomains is off, on or group: per-user web hosts
-	// <space>.<user>.<wildcard domain>, for UserSubdomainGroup's members
-	// when group.
-	UserSubdomains     string `json:"user_subdomains" msgpack:"user_subdomains"`
-	UserSubdomainGroup string `json:"user_subdomain_group" msgpack:"user_subdomain_group"`
-	Timezone           string `json:"timezone" msgpack:"timezone"`
+	// UserSubdomains is off, on or the name of a group: who gets per-user
+	// web hosts, <space>.<user>.<wildcard domain>.
+	UserSubdomains string `json:"user_subdomains" msgpack:"user_subdomains"`
+	Timezone       string `json:"timezone" msgpack:"timezone"`
 
 	NomadAddr   string `json:"nomad_addr" msgpack:"nomad_addr"`
 	NomadToken  string `json:"nomad_token" msgpack:"nomad_token"`
@@ -106,6 +104,24 @@ type Form struct {
 	AuditRetention    int    `json:"audit_retention" msgpack:"audit_retention"`
 	AuditFileOps      bool   `json:"audit_file_operations" msgpack:"audit_file_operations"`
 	AuditSessions     bool   `json:"audit_space_sessions" msgpack:"audit_space_sessions"`
+}
+
+// UserSubdomainsChoice is the option of the wizard's per-user subdomains
+// list UserSubdomains is: off, on or group.
+func (f Form) UserSubdomainsChoice() string {
+	switch v := config.NormalizeUserSubdomains(f.UserSubdomains); v {
+	case config.UserSubdomainsOff, config.UserSubdomainsOn:
+		return v
+	}
+	return "group"
+}
+
+// UserSubdomainsGroupName is the group UserSubdomains names, or empty.
+func (f Form) UserSubdomainsGroupName() string {
+	if f.UserSubdomainsChoice() != "group" {
+		return ""
+	}
+	return config.NormalizeUserSubdomains(f.UserSubdomains)
 }
 
 func DefaultForm() Form {

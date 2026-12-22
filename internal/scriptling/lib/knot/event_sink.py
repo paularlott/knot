@@ -101,7 +101,7 @@ def list():
         Exception if not configured or on API error
     """
     response = api.get("/api/event-sinks")
-    return [_parse_sink(s) for s in response.get("event_sinks", [])]
+    return [_parse_sink(s) for s in response.get("event_sinks") or []]
 
 
 def get(name_or_id):

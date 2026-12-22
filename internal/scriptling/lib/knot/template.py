@@ -95,13 +95,13 @@ def field_options(handler_id, query=""):
 def _custom_field_defs(fields, resolve_options=False):
     """Parse template custom field definitions.
 
-    Each entry carries name, description, type, required, default and its
-    option source: options (a manual list) or handler (a plugin field
-    handler id). With resolve_options, handler-backed fields get their
-    options resolved via field_options — the same dispatch the space form
-    and the API's validation use, so the discovered values are exactly the
-    values the API accepts. A handler that cannot be reached is skipped;
-    its options stay unset.
+    Each entry carries name, description, type, required, default, language
+    (textarea only, when set) and its option source: options (a manual list)
+    or handler (a plugin field handler id). With resolve_options,
+    handler-backed fields get their options resolved via field_options — the
+    same dispatch the space form and the API's validation use, so the
+    discovered values are exactly the values the API accepts. A handler that
+    cannot be reached is skipped; its options stay unset.
     """
     out = []
     for cf in fields or []:
@@ -111,6 +111,8 @@ def _custom_field_defs(fields, resolve_options=False):
             "type": cf.get("type") or "text",
             "required": bool(cf.get("required", False)),
         }
+        if cf.get("language"):
+            entry["language"] = cf.get("language")
         if cf.get("show_on_create"):
             entry["show_on_create"] = True
         default = cf.get("default", "")
@@ -152,7 +154,7 @@ def list(include_inactive=False, resolve_options=False):
     response = api.get("/api/templates")
 
     result = []
-    for tmpl in response.get("templates", []):
+    for tmpl in response.get("templates") or []:
         if not include_inactive and not tmpl.get("active", False):
             continue
 
@@ -261,7 +263,13 @@ def nodes(template_id):
         "hostname": n.get("hostname", ""),
         "running_spaces": n.get("running_spaces", 0),
         "total_spaces": n.get("total_spaces", 0),
-    } for n in response]
+    } for n in response or []]
+
+
+def _default_schedule():
+    """The schedule a template without one has, as the API returns it: seven
+    days, Sunday first, none of them enabled."""
+    return [{"enabled": False, "from": "12:00am", "to": "11:59pm"} for _ in range(7)]
 
 
 def create(name, job="", description="", platform="", volumes="", active=True,
@@ -277,7 +285,7 @@ def create(name, job="", description="", platform="", volumes="", active=True,
            max_uptime=0, max_uptime_unit="disabled",
            idle_timeout=0, idle_timeout_unit="disabled",
            port_forwards=None,
-           custom_fields=None):
+           custom_fields=None, schedule=None):
     """Create a new template.
 
     platform is "nomad", "container", "docker", "podman", "apple", "kvm" or
@@ -300,12 +308,18 @@ def create(name, job="", description="", platform="", volumes="", active=True,
 
     custom_fields is a list of dicts declaring the template's custom
     fields: name, description, type ("text", "masked", "number", "bool",
-    "select", "autocomplete" or "textarea"), handler, or a manual options
-    list (select and autocomplete — exactly one of the two)
-    (textarea only), default (a bool default becomes "true"/"false"),
-    required (bool) and show_on_create (bool: an optional field shown on
-    the create-space form without opening its optional fields toggle).
+    "select", "autocomplete" or "textarea"), handler (a plugin field handler
+    id) or options (a manual list), of which select and autocomplete take
+    exactly one, language (the editor language, textarea only), default (a
+    bool default becomes "true"/"false"), required (bool) and show_on_create
+    (bool: an optional field shown on the create-space form without opening
+    its optional fields toggle).
     The list order is the order the form shows the fields in.
+
+    schedule is the times spaces may run while schedule_enabled is True: a
+    list of exactly seven dicts, Sunday first, each with enabled (bool), from
+    and to (times such as "9:00am"). A space can't run on a day that isn't
+    enabled, and by default none is, so pass one with schedule_enabled=True.
     """
     volumes = _with_paths(volumes, paths)
     body = {
@@ -328,7 +342,7 @@ def create(name, job="", description="", platform="", volumes="", active=True,
         "icon_url": icon_url,
         "groups": groups or [],
         "zones": zones or [],
-        "schedule": [],
+        "schedule": schedule if schedule is not None else _default_schedule(),
         "custom_fields": _custom_fields(custom_fields),
         "disable_user_activity": disable_user_activity,
         "disable_file_storage": disable_file_storage,
@@ -366,11 +380,12 @@ def update(template_id, name=None, job=None, description=None, platform=None,
            max_uptime=None, max_uptime_unit=None,
            idle_timeout=None, idle_timeout_unit=None,
            port_forwards=None,
-           custom_fields=None):
+           custom_fields=None, schedule=None):
     """Update template properties.
 
     custom_fields, when given, replaces the template's custom fields (same
-    shape as create); omitted leaves them unchanged.
+    shape as create); omitted leaves them unchanged. schedule, when given,
+    replaces all seven days in the same way.
     """
     current = api.get(f"/api/templates/{_enc(template_id)}")
     volumes_value = volumes if volumes is not None else current.get("volumes", "")
@@ -394,10 +409,10 @@ def update(template_id, name=None, job=None, description=None, platform=None,
         "allow_node_migration": allow_node_migration if allow_node_migration is not None else current.get("allow_node_migration", False),
         "schedule_enabled": schedule_enabled if schedule_enabled is not None else current.get("schedule_enabled", False),
         "icon_url": icon_url if icon_url is not None else current.get("icon_url", ""),
-        "groups": groups if groups is not None else current.get("groups", []),
-        "zones": zones if zones is not None else current.get("zones", []),
-        "schedule": current.get("schedule", []),
-        "custom_fields": _custom_fields(custom_fields) if custom_fields is not None else current.get("custom_fields", []),
+        "groups": groups if groups is not None else current.get("groups") or [],
+        "zones": zones if zones is not None else current.get("zones") or [],
+        "schedule": schedule if schedule is not None else current.get("schedule") or [],
+        "custom_fields": _custom_fields(custom_fields) if custom_fields is not None else current.get("custom_fields") or [],
         "startup_script_id": current.get("startup_script_id", ""),
         "shutdown_script_id": current.get("shutdown_script_id", ""),
         "auto_start": current.get("auto_start", False),
@@ -415,9 +430,9 @@ def update(template_id, name=None, job=None, description=None, platform=None,
         "health_check_interval": health_check_interval if health_check_interval is not None else current.get("health_check_interval", 30),
         "health_check_max_failures": health_check_max_failures if health_check_max_failures is not None else current.get("health_check_max_failures", 3),
         "health_check_auto_restart": health_check_auto_restart if health_check_auto_restart is not None else current.get("health_check_auto_restart", False),
-        "ports": ports if ports is not None else current.get("ports", []),
-        "jobs": jobs if jobs is not None else current.get("jobs", []),
-        "port_forwards": port_forwards if port_forwards is not None else current.get("port_forwards", []),
+        "ports": ports if ports is not None else current.get("ports") or [],
+        "jobs": jobs if jobs is not None else current.get("jobs") or [],
+        "port_forwards": port_forwards if port_forwards is not None else current.get("port_forwards") or [],
     }
     if body["health_check_type"] in ("none", "agent"):
         body["health_check_config"] = ""
@@ -437,7 +452,7 @@ def get_icons():
     response = api.get("/api/icons")
 
     result = []
-    for icon in response:
+    for icon in response or []:
         result.append({
             "description": icon.get("description", ""),
             "source": icon.get("source", ""),
@@ -467,7 +482,7 @@ def field_handlers():
         "id": h.get("id", ""),
         "label": h.get("label", ""),
         "plugin": h.get("plugin", ""),
-    } for h in response.get("handlers", [])]
+    } for h in response.get("handlers") or []]
 
 
 def export(template_id):
@@ -612,7 +627,7 @@ def capabilities():
         "name": c.get("name", ""),
         "description": c.get("description", ""),
         "common": c.get("common", False),
-    } for c in response.get("capabilities", [])]
+    } for c in response.get("capabilities") or []]
 
 
 def _strip_paths_block(yaml_str):
@@ -658,7 +673,7 @@ def _with_paths(volumes, paths):
 def _parse_template(response, resolve_options=False):
     """Parse a template response into a standardized dict."""
     schedule = []
-    for day in response.get("schedule", []):
+    for day in response.get("schedule") or []:
         schedule.append({
             "enabled": day.get("enabled", False),
             "from": day.get("from", ""),
@@ -704,8 +719,8 @@ def _parse_template(response, resolve_options=False):
         "idle_timeout": response.get("idle_timeout", 0),
         "idle_timeout_unit": response.get("idle_timeout_unit", "disabled"),
         "icon_url": response.get("icon_url", ""),
-        "groups": response.get("groups", []),
-        "zones": response.get("zones", []),
+        "groups": response.get("groups") or [],
+        "zones": response.get("zones") or [],
         "schedule": schedule,
         "custom_fields": custom_fields,
         "disable_user_activity": response.get("disable_user_activity", False),
@@ -718,5 +733,5 @@ def _parse_template(response, resolve_options=False):
         "health_check_interval": response.get("health_check_interval", 30),
         "health_check_max_failures": response.get("health_check_max_failures", 3),
         "health_check_auto_restart": response.get("health_check_auto_restart", False),
-        "ports": response.get("ports", []),
+        "ports": response.get("ports") or [],
     }

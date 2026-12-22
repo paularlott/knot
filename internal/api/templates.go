@@ -126,7 +126,7 @@ func HandleGetTemplates(w http.ResponseWriter, r *http.Request) {
 		// If schedule is enabled then return the schedule
 		if template.ScheduleEnabled {
 			templateData.Schedule = make([]apiclient.TemplateDetailsDay, 7)
-			for i, day := range template.Schedule {
+			for i, day := range template.Schedule[:min(len(template.Schedule), 7)] {
 				templateData.Schedule[i] = apiclient.TemplateDetailsDay{
 					Enabled: day.Enabled,
 					From:    day.From,
@@ -175,6 +175,14 @@ func updateTemplate(w http.ResponseWriter, r *http.Request, restoreDeleted bool)
 			Error:     "invalid job definitions: " + summarizeJobErrors(errs),
 			JobErrors: errs,
 		})
+		return
+	}
+
+	// A longer schedule has no meaning. A shorter one is padded to 7 days
+	// below, but with blank times, so it is only accepted with the schedule
+	// disabled: enabled, those days are refused as an invalid time format.
+	if len(request.Schedule) > 7 {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "schedule must have 7 days"})
 		return
 	}
 

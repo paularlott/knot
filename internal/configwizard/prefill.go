@@ -1,10 +1,12 @@
 package configwizard
 
 import (
+	"fmt"
 	"os"
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/paularlott/knot/internal/config"
 )
 
 // prefillConfig mirrors the subset of knot.toml the wizard can edit. Only
@@ -17,8 +19,7 @@ type prefillConfig struct {
 		AgentEndpoint string `toml:"agent_endpoint"`
 		URL           string `toml:"url"`
 		Wildcard      string `toml:"wildcard_domain"`
-		UserSubs      string `toml:"user_subdomains"`
-		UserSubsGroup string `toml:"user_subdomain_group"`
+		UserSubs      any    `toml:"user_subdomains"` // a string, or a boolean for on and off
 		Timezone      string `toml:"timezone"`
 		Encrypt       string `toml:"encrypt"`
 		ListenTunnel  string `toml:"listen_tunnel"`
@@ -196,9 +197,8 @@ func FormFromConfig(base Form, path string) Form {
 	if s.Wildcard != "" {
 		base.WildcardDomain = s.Wildcard
 	}
-	if s.UserSubs != "" {
-		base.UserSubdomains = s.UserSubs
-		base.UserSubdomainGroup = s.UserSubsGroup
+	if s.UserSubs != nil {
+		base.UserSubdomains = config.NormalizeUserSubdomains(fmt.Sprint(s.UserSubs))
 	}
 	if s.Timezone != "" {
 		base.Timezone = s.Timezone

@@ -13,7 +13,7 @@ def list():
     response = api.get("/api/roles")
 
     result = []
-    for role in response.get("roles", []):
+    for role in response.get("roles") or []:
         result.append({
             "id": role.get("role_id"),
             "name": role.get("name")
@@ -29,8 +29,8 @@ def get(role_id):
     return {
         "id": response.get("role_id"),
         "name": response.get("name"),
-        "permissions": response.get("permissions", []),
-        "plugin_permissions": response.get("plugin_permissions", [])
+        "permissions": response.get("permissions") or [],
+        "plugin_permissions": response.get("plugin_permissions") or []
     }
 
 
@@ -61,8 +61,8 @@ def update(role_id, name=None, permissions=None, plugin_permissions=None):
 
     body = {
         "name": name if name is not None else current.get("name"),
-        "permissions": permissions if permissions is not None else current.get("permissions", []),
-        "plugin_permissions": plugin_permissions if plugin_permissions is not None else current.get("plugin_permissions", [])
+        "permissions": permissions if permissions is not None else current.get("permissions") or [],
+        "plugin_permissions": plugin_permissions if plugin_permissions is not None else current.get("plugin_permissions") or []
     }
 
     api.put(f"/api/roles/{_enc(role_id)}", body)

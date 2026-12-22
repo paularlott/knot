@@ -974,7 +974,7 @@ func HandleGetUserQuota(w http.ResponseWriter, r *http.Request) {
 		NumberSpacesDeployed: usage.NumberSpacesDeployed,
 		UsedComputeUnits:     usage.ComputeUnits,
 		UsedStorageUnits:     usage.StorageUnits,
-		UsedTunnels:          tunnel_server.CountUserTunnels(userId),
+		UsedTunnels:          tunnel_server.CountUserTunnels(user.Id),
 	}
 	if store := filestore.Get(); store != nil {
 		quota.UsedFileStorageMB, quota.UsedBuckets, quota.FileStorageMB, quota.MaxBuckets = fileUsage(store, user.Id, userQuota)

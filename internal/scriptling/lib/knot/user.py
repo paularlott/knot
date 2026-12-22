@@ -31,7 +31,7 @@ def list(state="", zone=""):
     response = api.get("/api/users", params if params else None)
 
     result = []
-    for user in response.get("users", []):
+    for user in response.get("users") or []:
         result.append({
             "id": user.get("user_id"),
             "username": user.get("username"),
@@ -43,16 +43,22 @@ def list(state="", zone=""):
     return result
 
 
-def create(username, email, password, active=True, max_spaces=0, compute_units=0, storage_units=0, max_tunnels=0, ssh_public_key="", github_username="", file_storage_mb=0, max_buckets=0):
+def create(username, email, password, active=True, max_spaces=0, compute_units=0, storage_units=0, max_tunnels=0, ssh_public_key="", github_username="", file_storage_mb=0, max_buckets=0,
+           preferred_shell="bash", timezone="UTC", roles=None, groups=None):
     """Create a new user.
 
     file_storage_mb and max_buckets set the user's file storage quota and
     bucket limit (0 = no allowance beyond what their groups grant).
+    preferred_shell is "bash", "zsh", "fish" or "sh", timezone an IANA name
+    such as "Europe/London", and roles and groups are lists of role and
+    group IDs.
     """
     body = {
         "username": username,
         "email": email,
         "password": password,
+        "roles": roles or [],
+        "groups": groups or [],
         "active": active,
         "max_spaces": max_spaces,
         "compute_units": compute_units,
@@ -62,7 +68,9 @@ def create(username, email, password, active=True, max_spaces=0, compute_units=0
         "max_buckets": max_buckets,
         "ssh_public_key": ssh_public_key,
         "ssh_private_key": "",
-        "github_username": github_username
+        "github_username": github_username,
+        "preferred_shell": preferred_shell,
+        "timezone": timezone
     }
 
     response = api.post("/api/users", body)
@@ -82,8 +90,8 @@ def update(user_id, username=None, email=None, password=None, active=None, max_s
         "username": username if username is not None else current.get("username"),
         "email": email if email is not None else current.get("email"),
         "service_password": "",
-        "roles": current.get("roles", []),
-        "groups": current.get("groups", []),
+        "roles": current.get("roles") or [],
+        "groups": current.get("groups") or [],
         "active": active if active is not None else current.get("active", True),
         "max_spaces": max_spaces if max_spaces is not None else current.get("max_spaces", 0),
         "compute_units": compute_units if compute_units is not None else current.get("compute_units", 0),
@@ -182,7 +190,7 @@ def list_permissions(user_id):
     Plugin-declared grants are separate — see list_plugin_permissions().
     """
     response = api.get(f"/api/users/{_enc(user_id)}/permissions")
-    return response.get("permissions", [])
+    return response.get("permissions") or []
 
 
 def list_plugin_permissions(user_id):
@@ -192,7 +200,7 @@ def list_plugin_permissions(user_id):
     resolved from the user's roles; admins hold every grant.
     """
     response = api.get(f"/api/users/{_enc(user_id)}/permissions")
-    return response.get("plugin_permissions", [])
+    return response.get("plugin_permissions") or []
 
 
 def has_permission(user_id, permission_id):
@@ -232,7 +240,7 @@ def _parse_user(response):
         "used_storage_units": response.get("used_storage_units", 0),
         "used_tunnels": response.get("used_tunnels", 0),
         "current": response.get("current", False),
-        "roles": response.get("roles", []),
-        "groups": response.get("groups", []),
-        "linked_users": response.get("linked_users", [])  # accounts this user may become
+        "roles": response.get("roles") or [],
+        "groups": response.get("groups") or [],
+        "linked_users": response.get("linked_users") or []  # accounts this user may become
     }

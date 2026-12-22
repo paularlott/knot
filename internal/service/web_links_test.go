@@ -62,7 +62,7 @@ func TestValidateTemplatePorts(t *testing.T) {
 	}
 }
 
-// Per-user hosts apply by the setting and, in group mode, by membership as
+// Per-user hosts apply by the setting and, when it names a group, by membership as
 // it is when asked.
 func TestUserSubdomainsFor(t *testing.T) {
 	f := newForwardFixture(t, "usersubs")
@@ -90,8 +90,13 @@ func TestUserSubdomainsFor(t *testing.T) {
 		t.Error("on: applies to a username with a dot")
 	}
 
-	cfg.UserSubdomains = config.UserSubdomainsGroup
-	cfg.UserSubdomainGroup = "web-hosts"
+	cfg.UserSubdomains = "web-hosts"
+	if ok, err := GroupNameExists("web-hosts"); err != nil || !ok {
+		t.Errorf("GroupNameExists = %v, %v for a group there is", ok, err)
+	}
+	if ok, err := GroupNameExists("no-such-group"); err != nil || ok {
+		t.Errorf("GroupNameExists = %v, %v for a group there is not", ok, err)
+	}
 	if UserSubdomainsFor(f.owner) {
 		t.Error("group: applies to a user outside the group")
 	}
@@ -105,6 +110,9 @@ func TestUserSubdomainsFor(t *testing.T) {
 	}
 	if UserSubdomainsFor(f.owner) {
 		t.Error("group: applies through a deleted group")
+	}
+	if ok, err := GroupNameExists("web-hosts"); err != nil || ok {
+		t.Errorf("GroupNameExists = %v, %v for a deleted group", ok, err)
 	}
 
 	cfg.WildcardDomain = ""

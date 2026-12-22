@@ -144,6 +144,8 @@ Each audit log entry contains:
 | `Space File Op` | File read/write in a space (when `server.audit.file_operations` is enabled; paths and byte counts only) |
 | `Space Session Open` | Interactive session opened to a space (when `server.audit.space_sessions` is enabled) |
 | `Space Egress` | A [restricted space](https://getknot.dev/docs/templates/restricted-spaces/) asked for an outbound connection through knot's egress proxy, allowed or denied (properties `space_id`, `space_name`, `host`, `port`, `allowed`, `reason`, `count`, and `window_seconds` on a summary); repeats within a minute are summarised in one entry with a `count` |
+| `User Secret Token Set` / `User Secret Token Cleared` | A user set or cleared their personal secrets token {{< pro-badge >}} |
+| `User Secret Access` | A space asked for a personal secret, read or refused, including a restricted space refused because its template doesn't give it personal secrets (properties `space_id`, `user_id`, `path`, `error`; never the value) {{< pro-badge >}} |
 | `Tunnel Create` / `Tunnel Close` | Public tunnels |
 | `Template Create` / `Update` / `Delete` | Template management |
 | `Group Create` / `Update` / `Delete` | Group management |

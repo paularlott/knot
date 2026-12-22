@@ -36,7 +36,7 @@ def list():
     response = api.get("/api/templatevars")
 
     result = []
-    for var in response.get("variables", []):
+    for var in response.get("variables") or []:
         result.append({
             "id": var.get("templatevar_id"),
             "name": var.get("name"),
@@ -75,7 +75,7 @@ def get(var_id):
         "id": response.get("templatevar_id"),
         "name": response.get("name"),
         "value": response.get("value", ""),
-        "zones": response.get("zones", []),
+        "zones": response.get("zones") or [],
         "local": response.get("local", False),
         "protected": response.get("protected", False),
         "restricted": response.get("restricted", False),

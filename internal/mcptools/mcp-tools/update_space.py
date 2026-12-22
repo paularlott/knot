@@ -39,7 +39,21 @@ if description:
 if shell:
     kwargs["shell"] = shell
 if custom_fields:
-    kwargs["custom_fields"] = custom_fields
+    # knot.space.update() replaces the whole list, so lay the given values
+    # over the ones the space has.
+    given = {}
+    for field in custom_fields:
+        given[field["name"]] = field["value"]
+    merged = []
+    for field in knot.space.get(space_name).get("custom_fields") or []:
+        field_name = field.get("name")
+        if field_name in given:
+            merged.append({"name": field_name, "value": given.pop(field_name)})
+        else:
+            merged.append({"name": field_name, "value": field.get("value")})
+    for field_name, field_value in given.items():
+        merged.append({"name": field_name, "value": field_value})
+    kwargs["custom_fields"] = merged
 
 success = knot.space.update(space_name, **kwargs)
 
