@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -39,7 +40,7 @@ func (db *RedisDbDriver) GetVolume(id string) (*model.Volume, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sVolumes:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "volume")
 	}
 
 	err = json.Unmarshal([]byte(v), &volume)
@@ -56,6 +57,9 @@ func (db *RedisDbDriver) GetVolumes() ([]*model.Volume, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sVolumes:*", db.prefix))
 	for iter.Next(context.Background()) {
 		volume, err := db.GetVolume(iter.Val()[len(fmt.Sprintf("%sVolumes:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

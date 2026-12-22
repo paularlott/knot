@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -47,7 +48,7 @@ func (db *RedisDbDriver) GetStackDefinition(id string) (*model.StackDefinition, 
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sStackDefs:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "stack definition")
 	}
 
 	err = json.Unmarshal([]byte(v), def)
@@ -64,6 +65,9 @@ func (db *RedisDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error)
 	iter := db.scan(context.Background(), fmt.Sprintf("%sStackDefs:*", db.prefix))
 	for iter.Next(context.Background()) {
 		def, err := db.GetStackDefinition(iter.Val()[len(fmt.Sprintf("%sStackDefs:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

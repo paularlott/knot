@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -27,7 +28,7 @@ func (db *RedisDbDriver) GetGroup(id string) (*model.Group, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sGroups:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "user group")
 	}
 
 	err = json.Unmarshal([]byte(v), &group)
@@ -44,6 +45,9 @@ func (db *RedisDbDriver) GetGroups() ([]*model.Group, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sGroups:*", db.prefix))
 	for iter.Next(context.Background()) {
 		group, err := db.GetGroup(iter.Val()[len(fmt.Sprintf("%sGroups:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

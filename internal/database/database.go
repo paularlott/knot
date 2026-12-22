@@ -21,6 +21,7 @@ var (
 	once              sync.Once
 	dbInstance        DbDriver
 	dbSessionInstance SessionStorage
+	dbSessionShared   bool
 	ErrTemplateInUse  = errors.New("template in use")
 )
 
@@ -237,8 +238,9 @@ func initDrivers() {
 		// database could hold them, so an existing Redis setup keeps working.
 		// Otherwise they use the main database if it implements session
 		// storage (PostgreSQL, which keeps them over a restart), and failing
-		// that memory. Both of those are per server, so sessions are gossiped
-		// between servers (see IsSessionDriverShared).
+		// that memory. Both of those are per server, as is Redis when it's the
+		// main database, so sessions are gossiped between servers (see
+		// IsSessionDriverShared).
 		//
 		// The capability check runs against the raw driver — before the
 		// caching wrapper below — because the wrapper satisfies the
@@ -258,6 +260,7 @@ func initDrivers() {
 				logger.Debug("Using redis for session storage")
 
 				dbSessionInstance = driver
+				dbSessionShared = true
 			}
 		}
 
@@ -315,13 +318,12 @@ func GetSessionStorage() SessionStorage {
 	return dbSessionInstance
 }
 
-// IsSessionDriverShared returns true if the session driver uses shared storage e.g. Redis
+// IsSessionDriverShared returns true if the servers of a zone share the session
+// storage, as they do a Redis enabled for the sessions alone. A main database,
+// Redis included, is each server's own: it holds the server's node ID.
 func IsSessionDriverShared() bool {
 	initDrivers()
-	if _, ok := dbSessionInstance.(*driver_redis.RedisDbDriver); ok {
-		return true
-	}
-	return false
+	return dbSessionShared
 }
 
 func GetUserUsage(userId string, inZone string) (*model.Usage, error) {

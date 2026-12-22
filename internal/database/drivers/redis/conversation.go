@@ -3,11 +3,14 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
 
 	"github.com/paularlott/knot/internal/database/model"
+
+	"github.com/valkey-io/valkey-go"
 )
 
 // Conversations are keyed by Conversations:<userId>:<id> (namespaced with
@@ -35,7 +38,7 @@ func (db *RedisDbDriver) GetConversation(userId string, id string) (*model.Conve
 
 	v, err := db.get(context.Background(), db.conversationKey(userId, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "conversation")
 	}
 
 	if err := json.Unmarshal([]byte(v), conv); err != nil {
@@ -58,8 +61,11 @@ func (db *RedisDbDriver) scanConversations(pattern string, includeDeleted bool) 
 	iter := db.scan(context.Background(), pattern)
 	for iter.Next(context.Background()) {
 		v, err := db.get(context.Background(), iter.Val())
+		if errors.Is(err, valkey.Nil) {
+			continue // deleted since the scan
+		}
 		if err != nil {
-			return nil, convertRedisError(err)
+			return nil, err
 		}
 		conv := &model.Conversation{}
 		if err := json.Unmarshal([]byte(v), conv); err != nil {

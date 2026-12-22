@@ -93,6 +93,49 @@ func GetBearerToken(r *http.Request) string {
 	return bearer
 }
 
+// forwardedRecordWait is how long a forwarded request waits for its space or
+// volume to arrive.
+const forwardedRecordWait = 10 * time.Second
+
+// awaitForwardedRecord waits for the space, with its template, or the volume
+// that a request forwarded by another server is for. That server has it, but
+// one just made there may still be on its way here by gossip. When it doesn't
+// come the handler answers as it would have.
+func awaitForwardedRecord(r *http.Request, user *model.User) {
+	db := database.GetInstance()
+	arrived := func() bool {
+		if id := r.PathValue("volume_id"); id != "" {
+			if _, err := db.GetVolume(id); err == nil {
+				return true
+			}
+			_, err := db.GetVolumeByName(id)
+			return err == nil
+		}
+		if id := r.PathValue("space_id"); id != "" {
+			space, err := db.GetSpace(id)
+			if err != nil {
+				space, err = db.GetSpaceByName(user.Id, id)
+			}
+			if err != nil {
+				return false
+			}
+			if space.TemplateId != "" {
+				_, err = db.GetTemplate(space.TemplateId)
+			}
+			return err == nil
+		}
+		return true
+	}
+
+	for deadline := time.Now().Add(forwardedRecordWait); !arrived() && time.Now().Before(deadline); {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger := log.WithGroup("auth")
@@ -122,6 +165,7 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 						apiVersion = "2025-03-10"
 					}
 					ctx = context.WithValue(ctx, "api_version", apiVersion)
+					awaitForwardedRecord(r, user)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}

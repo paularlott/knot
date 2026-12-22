@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -28,7 +29,7 @@ func (db *RedisDbDriver) GetTemplateVar(id string) (*model.TemplateVar, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sTemplateVars:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "template value")
 	}
 
 	err = json.Unmarshal([]byte(v), &templateVar)
@@ -47,6 +48,9 @@ func (db *RedisDbDriver) GetTemplateVars() ([]*model.TemplateVar, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sTemplateVars:*", db.prefix))
 	for iter.Next(context.Background()) {
 		templateVar, err := db.GetTemplateVar(iter.Val()[len(fmt.Sprintf("%sTemplateVars:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

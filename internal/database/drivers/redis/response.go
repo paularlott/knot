@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -42,7 +43,7 @@ func (db *RedisDbDriver) GetResponse(id string) (*model.Response, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sResponses:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "response")
 	}
 
 	err = json.Unmarshal([]byte(v), &response)
@@ -59,6 +60,9 @@ func (db *RedisDbDriver) GetResponses() ([]*model.Response, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sResponses:*", db.prefix))
 	for iter.Next(context.Background()) {
 		response, err := db.GetResponse(iter.Val()[len(fmt.Sprintf("%sResponses:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}
