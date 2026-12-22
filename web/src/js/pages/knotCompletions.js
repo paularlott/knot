@@ -528,13 +528,13 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(name, max_spaces, compute_units, storage_units, max_tunnels, file_storage_mb, max_buckets)",
-        "description": "Create a new group and return its ID",
+        "description": "Create a new group and return its ID. Group names are unique, whatever their capital letters: raises if another group has the name",
         "returns": "string"
       },
       {
         "name": "update",
         "signature": "update(group_id, name, max_spaces, compute_units, storage_units, max_tunnels, file_storage_mb, max_buckets)",
-        "description": "Update group properties; arguments left as None keep their current values",
+        "description": "Update group properties; arguments left as None keep their current values. Raises if another group has the new name, whatever its capital letters",
         "returns": "bool"
       },
       {
@@ -684,7 +684,7 @@ export const knotLibraries = [
       {
         "name": "list",
         "signature": "list(user_id)",
-        "description": "List remote MCP servers, sorted by namespace: id, user_id, namespace, url, command, args, env (\"KEY=value\" entries), enabled, tool_visibility (\"native\" or \"discoverable\"), disabled_tools, remote_search. user_id lists another user's servers, without args, env and secrets (needs manage MCP servers)",
+        "description": "List remote MCP servers, sorted by namespace: id, user_id, namespace, url, command, args, env (\"KEY=value\" entries), enabled, tool_visibility (\"native\" or \"discoverable\"), disabled_tools, remote_search. user_id lists another user's servers: it needs manage MCP servers, and leaves out args and env and all of url after the host",
         "returns": "list of dicts"
       },
       {
@@ -696,19 +696,19 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(namespace, url, command, args, env, auth_type, token, oauth_client_id, oauth_token_url, oauth_access_token, oauth_refresh_token, enabled, tool_visibility, remote_search)",
-        "description": "Add a remote MCP server for the current user and return its ID: url for HTTP(S), or command (with args and env) for stdio. namespace must be unique among your servers and not contain \"__\". Only an admin, or any user on a leaf node, can give a command",
+        "description": "Add a remote MCP server for the current user and return its ID: url for HTTP(S), or command (with args and env) for stdio. namespace must be unique among your servers and not contain \"__\". Anyone can add their own HTTP(S) servers; a command runs on the knot server, so only an admin can give one, or any user on a leaf node",
         "returns": "string"
       },
       {
         "name": "update",
         "signature": "update(namespace_or_id, namespace, url, command, args, env, auth_type, token, oauth_client_id, oauth_token_url, oauth_access_token, oauth_refresh_token, enabled, tool_visibility, remote_search)",
-        "description": "Update a remote MCP server; only the arguments given change (namespace renames it), stored tokens are kept unless new ones are given",
+        "description": "Update a remote MCP server; only the arguments given change (namespace renames it), stored tokens are kept unless new ones are given. Only an admin, or any user on a leaf node, can change command, args or env. On another user's server, manage MCP servers allows enabled=False and no other change",
         "returns": "bool"
       },
       {
         "name": "delete",
         "signature": "delete(namespace_or_id)",
-        "description": "Delete a remote MCP server",
+        "description": "Delete a remote MCP server; another user's needs manage MCP servers",
         "returns": "bool"
       },
       {
@@ -1244,7 +1244,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(name, template_name, startup_script_id, desired_count, active, lease_max_time, lease_max_extensions, custom_fields)",
-        "description": "Create a pool with the given number of spaces and return its ID.\n\n    lease_max_time enables exclusive member leases: 0 = off (default), -1 = no timeout,\n    >0 = maximum lease length in seconds. lease_max_extensions: 0 = extending forbidden\n    (default), -1 = unlimited, >0 = maximum extensions. custom_fields: values given to\n    every member, as {\"name\": ..., \"value\": ...}; fields left out get the template default.",
+        "description": "Create a pool with the given number of spaces and return its ID.\n\n    lease_max_time enables exclusive member leases: 0 = off (default), -1 = no timeout,\n    >0 = maximum lease length in seconds. lease_max_extensions: 0 = extending forbidden\n    (default), -1 = unlimited, >0 = maximum extensions. custom_fields: values given to\n    every member, as {\"name\": ..., \"value\": ...}; fields left out get the template default.\n    Bridged KVM templates are rejected, as their spaces need an IP address chosen at creation;\n    NAT KVM templates work.",
         "returns": "string"
       },
       {
@@ -1268,7 +1268,7 @@ export const knotLibraries = [
       {
         "name": "start",
         "signature": "start(name)",
-        "description": "Start a stopped pool: starts all member spaces",
+        "description": "Start a stopped pool: starts all member spaces and creates any missing ones",
         "returns": "bool"
       },
       {
@@ -1280,7 +1280,7 @@ export const knotLibraries = [
       {
         "name": "acquire",
         "signature": "acquire(name, time, wait)",
-        "description": "Acquire a pool member exclusively until the lease ends (requires a\n    lease-enabled pool). time: None = the pool's maximum, \"none\" = never\n    expire (unlimited pools only), seconds or \"5m\"-style string. wait:\n    optionally wait this long for a free member before raising. Returns the\n    lease dict — the held member is space_name / space_id.",
+        "description": "Acquire a pool member exclusively until the lease ends (requires a\n    lease-enabled pool). time: None = the pool's maximum, \"none\" = never\n    expire (unlimited pools only), seconds or \"5m\"-style string. wait:\n    optionally wait this long for a free member before raising (at most 5m). Returns the\n    lease dict — the held member is space_name / space_id.",
         "returns": "dict"
       },
       {
@@ -1342,13 +1342,13 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(name, permissions, plugin_permissions)",
-        "description": "Create a new role",
+        "description": "Create a new role and return its ID. permissions are built-in permission IDs (the knot.permission constants); plugin_permissions are qualified grants such as \"plugin.metrics.read\" (see knot.permission.list_plugin())",
         "returns": "string"
       },
       {
         "name": "update",
         "signature": "update(role_id, name, permissions, plugin_permissions)",
-        "description": "Update role properties",
+        "description": "Update role properties; arguments left as None keep their current values. permissions and plugin_permissions are as for create()",
         "returns": "bool"
       },
       {
@@ -1366,7 +1366,7 @@ export const knotLibraries = [
       {
         "name": "list",
         "signature": "list(owner, all_zones, include_inactive, script_type)",
-        "description": "List scripts visible to the current user. Defaults to active scripts in the current zone; use script_type='script' to filter to runnable scripts (exclude MCP tool definitions).",
+        "description": "List scripts visible to the current user. Defaults to active scripts in the current zone; use script_type='script' to filter to runnable scripts (exclude MCP tool definitions). owner is a user ID, or \"current\" for your own scripts.",
         "returns": "list of dicts"
       },
       {
@@ -1414,13 +1414,13 @@ export const knotLibraries = [
       {
         "name": "execute",
         "signature": "execute(space_name, script_name, script_id, content, args)",
-        "description": "Execute a named, ID-based, or inline script in a running space",
+        "description": "Execute a named, ID-based, or inline script in a running space. Returns a dict with output, error (empty on success) and exit_code",
         "returns": "dict"
       },
       {
         "name": "execute_content",
         "signature": "execute_content(space_name, content, args)",
-        "description": "Execute inline script content in a running space",
+        "description": "Execute inline script content in a running space. Returns what execute() does",
         "returns": "dict"
       }
     ]
@@ -1450,7 +1450,7 @@ export const knotLibraries = [
       {
         "name": "host_label",
         "signature": "host_label(user, name, port)",
-        "description": "The first label of the host a space's web port is reached at, before the wildcard domain: \"<user>--<name>--<port>\", lowercased; name is a space, alt name or pool, port a number or \"vnc\". A label longer than the 63 characters DNS allows has the name cut short and ended with a hyphen and an 8-character hash, which knot routes by",
+        "description": "The first label of the host a space's web port is reached at, before the wildcard domain: \"<user>--<name>--<port>\", lowercased; name is a space, alt name or pool, port the port number, \"vnc\" for web VNC or \"code\" for code-server. A label longer than the 63 characters DNS allows has the name cut short and ended with a hyphen and an 8-character hash, which knot routes by. A username with a dot becomes one without, ending in a hash of it: john.smith is 0-john-smith-f10b01a9",
         "returns": "string"
       },
       {
@@ -1486,7 +1486,7 @@ export const knotLibraries = [
       {
         "name": "plugins",
         "signature": "plugins()",
-        "description": "List loaded server plugins (needs manage roles): count, plugins (name, version, description, permissions, menus, pages, mcp_tools, handlers, field_handlers, libs, ...), failed, warnings. Raises when no plugins are loaded",
+        "description": "List loaded server plugins (needs manage roles): count, plugins (name, version, description, permissions, menus, pages, peers, mcp_tools, handlers, field_handlers, libs, ...), failed, warnings. Raises when no plugins are loaded",
         "returns": "dict"
       }
     ]
@@ -1498,7 +1498,7 @@ export const knotLibraries = [
       {
         "name": "list",
         "signature": "list(owner)",
-        "description": "List skills (filtered by permissions/groups/zones)",
+        "description": "List the skills you have access to. owner filters by owner user ID; \"current\" lists only your own",
         "returns": "list of dicts"
       },
       {
@@ -1582,13 +1582,13 @@ export const knotLibraries = [
       {
         "name": "get",
         "signature": "get(name)",
-        "description": "Get space details as a dict. Web hosts: http_ports, http_urls (the URL of each, by port number), default_http_port and default_url (the port and URL of the host without a port, empty when none) and user_subdomains (True when the URLs take the per-user form <space>.<user>.<domain>)",
+        "description": "Get space details as a dict. Web hosts: http_ports, http_urls (the URL of each, by port number), default_http_port and default_url (the port and URL of the host without a port, empty when none) and user_subdomains (True when the URLs take the per-user form <space>.<user>.<domain>). restricted is True when restrictions have been added to the space (see restrictions())",
         "returns": "dict"
       },
       {
         "name": "create",
-        "signature": "create(name, template_name, description, shell, depends_on, stack, selected_node_id, alt_names, icon_url, custom_fields, startup_script_id, ip_address, start_on_create, stack_prefix)",
-        "description": "Create a new space and return its ID. alt_names is a list of {\"name\": str, \"port\": int} dicts. ip_address sets the static IP for bridged KVM templates (validated against the template's range); unused by other platforms. stack_prefix is the prefix of the space's name when it is part of a stack, set by knot.stack.create().",
+        "signature": "create(name, template_name, description, shell, depends_on, stack, selected_node_id, alt_names, icon_url, custom_fields, startup_script_id, ip_address, start_on_create, stack_prefix, buckets)",
+        "description": "Create a new space and return its ID. alt_names is a list of {\"name\": str, \"port\": int} dicts. ip_address sets the static IP for bridged KVM templates (validated against the template's range); unused by other platforms. stack_prefix is the prefix of the space's name when it is part of a stack, set by knot.stack.create(). buckets grants the space your buckets, each \"name\" or \"name:ro\" for read-only, as it is created: only for a restricted template's space, which has none unless granted them (restrict() with set_buckets=True changes them later). For any other template, or a bucket you can't reach, the create is refused and no space is made.",
         "returns": "string"
       },
       {
@@ -1744,13 +1744,13 @@ export const knotLibraries = [
       {
         "name": "share",
         "signature": "share(name, user_ids)",
-        "description": "Share space with one or more users; user_ids is one user or a list (usernames, emails, or UUIDs)",
+        "description": "Share space with one or more users; user_ids is one user or a list (usernames, emails, or UUIDs). Without Knot Pro a space is shared with one user at a time: the first given, replacing any before",
         "returns": "bool"
       },
       {
         "name": "unshare",
         "signature": "unshare(name, user_id)",
-        "description": "Remove a space share, optionally for a specific user",
+        "description": "Remove a space share. user_id is the username, email or UUID to stop sharing with; without it an owner stops all sharing and a recipient leaves",
         "returns": "bool"
       },
       {
@@ -1762,13 +1762,13 @@ export const knotLibraries = [
       {
         "name": "run_script",
         "signature": "run_script(name, script_name, args)",
-        "description": "Execute a script in a space",
+        "description": "Execute a stored script, by name, in a space. Returns a dict with output, error (empty on success) and exit_code",
         "returns": "dict"
       },
       {
         "name": "eval",
         "signature": "eval(name, code, args)",
-        "description": "Execute inline Scriptling code in a running space (no stored script required)",
+        "description": "Execute inline Scriptling code in a running space (no stored script required). Returns a dict with output, error (empty on success) and exit_code",
         "returns": "dict"
       },
       {
@@ -1954,7 +1954,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(definition_name, prefix, stack_name)",
-        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}. If any step fails, the spaces it already created are deleted and the error is raised again, naming any that could not be deleted",
+        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}. stack_name defaults to prefix; if a stack with that name already exists it raises and creates nothing. If any step fails, the spaces it already created are deleted and the error is raised again, naming any that could not be deleted",
         "returns": "dict<str, dict<str, str>>"
       },
       {
@@ -1966,7 +1966,7 @@ export const knotLibraries = [
       {
         "name": "delete",
         "signature": "delete(stack_name, user_id)",
-        "description": "Delete all spaces in a stack. user_id names another user's stack (needs manage spaces)",
+        "description": "Delete all spaces in a stack, all or nothing: every space is checked to be stoppable first. user_id names another user's stack (needs manage spaces)",
         "returns": "bool"
       },
       {
@@ -2014,7 +2014,7 @@ export const knotLibraries = [
       {
         "name": "get",
         "signature": "get(template_id, resolve_options)",
-        "description": "Get template by ID or name. runtime_available reports whether a node in the zone currently offers the runtime the template needs (always True for manual and Nomad templates). With resolve_options=True, handler-backed custom fields carry their options resolved live instead of naming their handler.",
+        "description": "Get template by ID or name. runtime_available reports whether a node in the zone currently offers the runtime the template needs (always True for manual and Nomad templates). restricted is True when the template's spaces are restricted (its spec has a restrictions block); list() does not give it. With resolve_options=True, handler-backed custom fields carry their options resolved live instead of naming their handler.",
         "returns": "dict"
       },
       {
@@ -2182,7 +2182,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(username, email, password, active, max_spaces, compute_units, storage_units, max_tunnels, ssh_public_key, github_username, file_storage_mb, max_buckets, preferred_shell, timezone, roles, groups)",
-        "description": "Create a new user and return its ID. preferred_shell is bash (the default), zsh, fish or sh; timezone is an IANA name such as Europe/London (default UTC); roles and groups are lists of role and group IDs",
+        "description": "Create a new user and return its ID. preferred_shell is bash (the default), zsh, fish or sh; timezone is an IANA name such as Europe/London (default UTC); roles and groups are lists of role and group IDs. file_storage_mb and max_buckets are the file storage quota and bucket limit (0: nothing beyond what their groups grant)",
         "returns": "string"
       },
       {
@@ -2242,7 +2242,7 @@ export const knotLibraries = [
       {
         "name": "has_permission",
         "signature": "has_permission(user_id, permission_id)",
-        "description": "Check if user has a specific permission",
+        "description": "Check if user has a specific permission: an integer (a knot.permission constant) checks a built-in permission, a string starting with \"plugin.\" a plugin grant",
         "returns": "bool"
       }
     ]
@@ -2260,7 +2260,7 @@ export const knotLibraries = [
       {
         "name": "get",
         "signature": "get(var_id)",
-        "description": "Get variable value",
+        "description": "Get a variable by name or ID: id, name, value (empty if protected), zones, local, protected, restricted, is_managed",
         "returns": "dict"
       },
       {
@@ -2272,13 +2272,13 @@ export const knotLibraries = [
       {
         "name": "set_value",
         "signature": "set_value(var_id, value)",
-        "description": "Set variable value (updates existing)",
+        "description": "Set an existing variable's value; None leaves it unchanged",
         "returns": "bool"
       },
       {
         "name": "update",
         "signature": "update(var_id, value, zones, local, protected, restricted)",
-        "description": "Update variable properties",
+        "description": "Update variable properties; arguments left as None keep their current values, including a protected variable's hidden value",
         "returns": "bool"
       },
       {

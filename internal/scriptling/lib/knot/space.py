@@ -112,6 +112,18 @@ def _resolve_dependency_ids(depends_on):
     return resolved
 
 
+def _parse_buckets(buckets):
+    """Turn bucket names, each "name" or "name:ro" for read-only, into the
+    API's list of {name, read_only}."""
+    parsed = []
+    for b in buckets:
+        bucket_name, _, mode = str(b).partition(":")
+        if mode not in ("", "ro", "rw"):
+            raise Exception(f"bucket {b}: add :ro for read-only, or nothing")
+        parsed.append({"name": bucket_name, "read_only": mode == "ro"})
+    return parsed
+
+
 def _build_space_update_body(space, **overrides):
     """Build a full update body preserving existing mutable fields."""
     body = {
@@ -166,7 +178,7 @@ def get(name):
 def create(name, template_name, description="", shell="bash", depends_on=None,
            stack="", selected_node_id="", alt_names=None, icon_url="",
            custom_fields=None, startup_script_id="", ip_address="",
-           start_on_create=False, stack_prefix=""):
+           start_on_create=False, stack_prefix="", buckets=None):
     """Create a new space and return its ID.
 
     Args:
@@ -187,6 +199,12 @@ def create(name, template_name, description="", shell="bash", depends_on=None,
             of a stack (the name is then "<prefix>-<component>"), which
             templates read as ${{ .space.stack_prefix }}.
             knot.stack.create() sets it.
+        buckets: Your buckets the space may use, each "name" or "name:ro" for
+            read-only, granted as it is created. Only for a restricted
+            template's space, which has no buckets unless granted them
+            (restrict() with set_buckets=True changes them later). For any
+            other template, or a bucket you can't reach, the server refuses
+            the create and no space is made. None or empty grants none.
     """
     body = {
         "name": name,
@@ -203,6 +221,8 @@ def create(name, template_name, description="", shell="bash", depends_on=None,
         "stack_prefix": stack_prefix,
         "ip_address": ip_address,
     }
+    if buckets is not None:
+        body["buckets"] = _parse_buckets(buckets)
 
     response = api.post("/api/spaces", body)
     space_id = response.get("space_id")
@@ -675,12 +695,7 @@ def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
     if secrets_deny:
         body["secrets_deny"] = [str(p) for p in secrets_deny]
     if buckets is not None:
-        body["buckets"] = []
-        for b in buckets:
-            bucket_name, _, mode = str(b).partition(":")
-            if mode not in ("", "ro", "rw"):
-                raise Exception(f"bucket {b}: add :ro for read-only, or nothing")
-            body["buckets"].append({"name": bucket_name, "read_only": mode == "ro"})
+        body["buckets"] = _parse_buckets(buckets)
         if not body["buckets"] and not set_buckets:
             body["files"] = "none"
     if set_buckets:
@@ -752,7 +767,8 @@ def transfer(name, user_id):
 
 
 def share(name, user_ids):
-    """Share a space with one or more users.
+    """Share a space with one or more users. Without Knot Pro a space is shared
+    with one user at a time: the first given, replacing any before.
 
     Args:
         name: Space name or ID

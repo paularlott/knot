@@ -358,3 +358,60 @@ result = {"get": space.get("web")["restricted"], "list": [s["restricted"] for s 
 		t.Fatalf("restricted = %v", r)
 	}
 }
+
+// TestKnotTemplateRestricted pins that get says whether a template's spaces
+// are restricted; the API leaves the field out when they are not.
+func TestKnotTemplateRestricted(t *testing.T) {
+	_, run := libEnv(t, map[string]string{
+		"GET /api/templates/agent": `{"template_id":"t1","name":"agent","restricted":true}`,
+		"GET /api/templates/plain": `{"template_id":"t2","name":"plain"}`,
+	}, nil)
+	r := mustRun(t, run, `
+import knot.template as template
+result = {"agent": template.get("agent")["restricted"], "plain": template.get("plain")["restricted"]}
+`)
+	if r["agent"] != true || r["plain"] != false {
+		t.Fatalf("restricted = %v", r)
+	}
+}
+
+// TestKnotSpaceCreateBuckets pins that create sends the buckets it is given
+// as restrict does, leaves them out when it is given none, and creates
+// nothing when one is malformed.
+func TestKnotSpaceCreateBuckets(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"GET /api/templates/t1":        `{"template_id":"t1","name":"agent"}`,
+		"POST /api/spaces":             `{"status":true,"space_id":"s1"}`,
+		"POST /api/spaces/s1/restrict": `{"restricted":true}`,
+	}, map[string]int{"POST /api/spaces": 201})
+
+	mustRun(t, run, `
+import knot.space as space
+names = ["data", "models:ro", "out:rw"]
+space.create("plain", "t1")
+space.create("agent", "t1", buckets=names)
+space.restrict("s1", buckets=names)
+result = {}
+`)
+	posts := fake.find("POST /api/spaces")
+	if len(posts) != 3 {
+		t.Fatalf("requests = %v", posts)
+	}
+	if b, ok := jsonBody(t, posts[0])["buckets"]; ok {
+		t.Errorf("buckets sent when not given: %v", b)
+	}
+	const want = "[map[name:data read_only:false] map[name:models read_only:true] map[name:out read_only:false]]"
+	for i, what := range map[int]string{1: "create", 2: "restrict"} {
+		if got := fmt.Sprint(jsonBody(t, posts[i])["buckets"]); got != want {
+			t.Errorf("%s buckets = %s, want %s", what, got, want)
+		}
+	}
+
+	_, err := run("import knot.space as space\nspace.create(\"bad\", \"t1\", buckets=[\"data:x\"])\nresult = {}")
+	if err == nil || !strings.Contains(err.Error(), "bucket data:x: add :ro") {
+		t.Errorf("malformed bucket error = %v", err)
+	}
+	if n := len(fake.find("POST /api/spaces")); n != 3 {
+		t.Errorf("a malformed bucket still sent a create (%d requests)", n)
+	}
+}

@@ -25,7 +25,7 @@ Inside AI scripts (`run_script`) the port forward functions (`port_forward`, `po
 
 | Function | Description |
 |----------|-------------|
-| `create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='')` | Create a new space |
+| `create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='', buckets=None)` | Create a new space |
 | `delete(name)` | Delete a space by name |
 | `get(name)` | Get detailed space information |
 | `update(name, new_name=None, ...)` | Update space properties |
@@ -111,7 +111,7 @@ print(content)
 
 ## Function Details
 
-### create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='') {#create}
+### create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='', buckets=None) {#create}
 
 Create a new space.
 
@@ -130,6 +130,7 @@ Create a new space.
 - `ip_address` (string, optional): Static IP for bridged KVM templates, chosen from the template's network range (validated against the range and the addresses already in use). Unused by other platforms; NAT KVM templates never take an IP
 - `start_on_create` (bool, optional): Start the space immediately after it is created
 - `stack_prefix` (string, optional): Prefix of the space's name when it is created as part of a stack (the name is then `<prefix>-<component>`), which templates read as `${{ .space.stack_prefix }}`. `knot.stack.create()` sets it
+- `buckets` (list, optional): Your buckets the space may use, each `"name"` or `"name:ro"` for read-only, granted as it is created. Only for a [restricted template's](https://getknot.dev/docs/templates/restricted-spaces/#granting-buckets) space, which has no buckets unless granted them; change them later with `restrict()` and `set_buckets=True`. For any other template, or a bucket you can't reach, the server refuses the create and no space is made. `None` or empty grants none
 
 **Returns:** `string` - The space ID of the newly created space
 
@@ -686,6 +687,7 @@ Get detailed information about a space.
 - `startup_script_id` (string): Startup script ID
 - `stack` (string): Stack name (empty if unstacked)
 - `healthy` (bool): Health check status (`True` when no health check is failing)
+- `restricted` (bool): Whether restrictions have been added to the space, as `restrictions()` lists them
 - `resource_usage` (dict or `None`): Latest resource usage sample, when available
 
 ---
@@ -715,7 +717,7 @@ Set the stack name for a space. Spaces with the same stack name are grouped toge
 
 ### share(name, user_ids)
 
-Share a space with one or more users.
+Share a space with one or more users. Without Knot Pro a space is shared with one user at a time: the first given, replacing any before.
 
 **Parameters:**
 - `name` (string): Name or ID of the space

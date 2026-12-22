@@ -712,6 +712,9 @@ def _parse_template(response, resolve_options=False):
         # Whether any node in the zone currently offers the runtime this
         # template needs (always true for manual and Nomad templates).
         "runtime_available": response.get("runtime_available", True),
+        # Whether the template's spaces are restricted (its spec has a
+        # restrictions block). The API says so only here, not in the list.
+        "restricted": response.get("restricted", False),
         "schedule_enabled": response.get("schedule_enabled", False),
         "auto_start": response.get("auto_start", False),
         "max_uptime": response.get("max_uptime", 0),
