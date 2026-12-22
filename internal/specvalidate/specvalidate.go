@@ -12,7 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/syncproject"
 	"github.com/paularlott/knot/internal/util"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // Issue is a single validation problem. Line is the 1-based source line of the
@@ -950,16 +950,16 @@ func decodeYAMLStrict(data string, target interface{}) error {
 	return nil
 }
 
-// cleanYAMLError strips verbose yaml.v3 internals from error messages while
+// cleanYAMLError strips verbose yaml/v4 internals from error messages while
 // preserving any leading "line N:" location information.
 func cleanYAMLError(msg string) string {
 	msg = strings.TrimPrefix(msg, "yaml: ")
-	msg = strings.TrimPrefix(msg, "unmarshal errors:\n  ")
+	msg = strings.TrimPrefix(msg, "construct errors: ")
 
 	// Simplify type mismatch errors, e.g.
-	//   "line 2: cannot unmarshal !!str `paul-te...` into map[string]interface {}"
+	//   "line 2: cannot construct !!str `paul-te...` into map[string]interface {}"
 	// becomes "line 2: unexpected value type"
-	if before, _, found := strings.Cut(msg, ": cannot unmarshal"); found {
+	if before, _, found := strings.Cut(msg, ": cannot construct"); found {
 		return before + ": unexpected value type"
 	}
 

@@ -18,7 +18,7 @@ import (
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // ---------------------------------------------------------------------------
@@ -449,7 +449,7 @@ func nonNilStrings(in []string) []string {
 }
 
 // stringToNumericInterface converts a numeric string like "6" or "0.5" to a
-// float64 so yaml.v3 emits it unquoted (`cpus: 6` instead of `cpus: "6"`).
+// float64 so yaml/v4 emits it unquoted (`cpus: 6` instead of `cpus: "6"`).
 // Non-numeric strings are returned as-is so values like "auto" still work.
 func stringToNumericInterface(s string) interface{} {
 	s = strings.TrimSpace(s)
@@ -467,7 +467,7 @@ func stringToNumericInterface(s string) interface{} {
 }
 
 // interfaceToString converts a decoded YAML scalar back to a string for the
-// UnifiedSpec. Handles float64 (how yaml.v3 decodes unquoted numbers), int,
+// UnifiedSpec. Handles float64 (how yaml/v4 decodes unquoted numbers), int,
 // and string.
 func interfaceToString(v interface{}) string {
 	switch x := v.(type) {

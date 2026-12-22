@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"os/exec"
 	"strings"
 	"sync"
@@ -212,6 +213,28 @@ func DeleteSpaceAndWait(t *testing.T, client *apiclient.ApiClient, spaceId strin
 	dcancel()
 
 	waitForSpaceDeleting(t, client, spaceId)
+}
+
+// DeleteSpaceAndWaitGone is DeleteSpaceAndWait for a test that then reuses
+// the space's name: knot frees the name only when the deletion ends, its
+// volumes removed, so it waits until the space can no longer be found.
+func DeleteSpaceAndWaitGone(t *testing.T, client *apiclient.ApiClient, spaceId string) {
+	t.Helper()
+	DeleteSpaceAndWait(t, client, spaceId)
+
+	deadline := time.Now().Add(120 * time.Second)
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		_, code, err := client.GetSpace(ctx, spaceId)
+		cancel()
+		if code == http.StatusNotFound {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("space %s not gone 120s after its delete (status %d, error %v)", spaceId, code, err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // waitForSpaceDeleting blocks until the space is gone (404) or marked

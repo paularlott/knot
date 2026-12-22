@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/paularlott/knot/internal/database/model"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // TemplateExport is the portable YAML representation of a template. It can be
@@ -97,7 +97,7 @@ func (e TemplateExport) MarshalYAML() ([]byte, error) {
 	type alias struct {
 		TemplateExport `yaml:",inline"`
 	}
-	// Use the inline alias so yaml.v3 applies our tags, then force the
+	// Use the inline alias so yaml/v4 applies our tags, then force the
 	// job/volumes fields to literal block style via a custom node.
 	out, err := yaml.Marshal(alias{TemplateExport: e})
 	if err != nil {

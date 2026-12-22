@@ -7,7 +7,7 @@ ARG TARGETPLATFORM
 
 RUN apk update \
   && apk add --no-cache bash unzip zip nodejs npm \
-  && GO_TASK_VERSION=3.52.0 \
+  && GO_TASK_VERSION=3.55.0 \
   && TARGETARCH=$(uname -m) \
   && case ${TARGETPLATFORM} in \
     'linux/amd64') url="https://github.com/go-task/task/releases/download/v${GO_TASK_VERSION}/task_linux_amd64.tar.gz" ;; \

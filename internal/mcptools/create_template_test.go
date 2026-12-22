@@ -9,7 +9,7 @@ import (
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/specvalidate"
 	"github.com/paularlott/knot/internal/specwizard"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // createTemplateServer mocks the two calls create_template makes: the spec

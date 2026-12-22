@@ -8,11 +8,11 @@ import (
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/egress"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 // patchContainerYAML patches the wizard-controlled fields into the original
-// container YAML text using yaml.v3's Node API, preserving comments and
+// container YAML text using yaml/v4's Node API, preserving comments and
 // field ordering for lines the wizard doesn't touch.
 //
 // Comments on scalar fields (image, memory, cpus, hostname, etc.) survive.
@@ -160,14 +160,11 @@ func patchContainerYAML(original string, spec *apiclient.UnifiedSpec) (string, e
 	}
 
 	// Encode back
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&root); err != nil {
+	out, err := encodeYAML(&root)
+	if err != nil {
 		return "", fmt.Errorf("encode patched YAML: %w", err)
 	}
-	enc.Close()
-	return buf.String(), nil
+	return out, nil
 }
 
 // patchLocalStorageDefinitions patches the wizard's volume/path entries into
@@ -250,14 +247,11 @@ func patchLocalStorageDefinitions(original string, volumeNames []string, volumeS
 		return "", true
 	}
 
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(&root); err != nil {
+	out, err := encodeYAML(&root)
+	if err != nil {
 		return "", false
 	}
-	enc.Close()
-	return buf.String(), true
+	return out, true
 }
 
 // renderLocalStorageDefinitions builds the Volume Definition YAML from scratch
@@ -280,14 +274,11 @@ func renderLocalStorageDefinitions(volumeNames []string, volumeSizes map[string]
 	}
 	root := &yaml.Node{Kind: yaml.DocumentNode, Content: []*yaml.Node{mapping}}
 
-	var buf bytes.Buffer
-	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(2)
-	if err := enc.Encode(root); err != nil {
+	out, err := encodeYAML(root)
+	if err != nil {
 		return ""
 	}
-	enc.Close()
-	return buf.String()
+	return out
 }
 
 // patchVolumesMapping updates volumesNode in place: existing entries in
@@ -381,6 +372,24 @@ func removeMappingPairAt(content []*yaml.Node, idx int) []*yaml.Node {
 }
 
 // --- yaml.Node helpers ---
+
+// encodeYAML writes node with two-space indents. Long lines are left as they
+// are: yaml/v4's Encoder would wrap them at 80 columns, reflowing the user's
+// text.
+func encodeYAML(node *yaml.Node) (string, error) {
+	var buf bytes.Buffer
+	dumper, err := yaml.NewDumper(&buf, yaml.WithV3Defaults(), yaml.WithIndent(2), yaml.WithLineWidth(-1))
+	if err != nil {
+		return "", err
+	}
+	if err := dumper.Dump(node); err != nil {
+		return "", err
+	}
+	if err := dumper.Close(); err != nil {
+		return "", err
+	}
+	return buf.String(), nil
+}
 
 func scalarStr(v string) *yaml.Node {
 	return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v}

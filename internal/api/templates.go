@@ -17,7 +17,7 @@ import (
 	"github.com/paularlott/knot/internal/util/audit"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/knot/internal/util/validate"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 	"strings"
 )
 

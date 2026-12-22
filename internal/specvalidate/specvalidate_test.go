@@ -128,7 +128,7 @@ func TestLineFromError(t *testing.T) {
 		want int
 	}{
 		{"yaml: line 5: could not find expected ':'", 5},
-		{"yaml: unmarshal errors:\n  line 3: cannot unmarshal", 3},
+		{"yaml: construct errors: line 3: cannot construct", 3},
 		{"no line here", 0},
 		{"", 0},
 	}
@@ -393,5 +393,15 @@ func TestNFSVolumeDefinitions(t *testing.T) {
 	}
 	if issues := ValidateVolumeSpec(model.PlatformDocker, "volumes:\n  v:\n    driver_options: {}\n"); len(issues) == 0 {
 		t.Error("a misspelt field accepted")
+	}
+}
+
+func TestDecodeYAMLStrictTypeMismatch(t *testing.T) {
+	var target struct {
+		Ports []string `yaml:"ports"`
+	}
+	err := decodeYAMLStrict("ports: web\n", &target)
+	if err == nil || err.Error() != "line 1: unexpected value type" {
+		t.Fatalf("got %v, want the message without the YAML library's wording", err)
 	}
 }

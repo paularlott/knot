@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/shamaton/msgpack/v3"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestNewSpace(t *testing.T) {

@@ -1,7 +1,6 @@
 package web
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -374,17 +373,15 @@ func writePluginJSON(w http.ResponseWriter, value any) {
 	// render it server-side so the client only ever places trusted HTML.
 	if dict, ok := value.(map[string]any); ok {
 		if md, _ := dict["markdown"].(string); md != "" {
-			var buf bytes.Buffer
-			if err := mdRenderer.Convert([]byte(md), &buf); err == nil {
-				dict["html"] = buf.String()
+			if out, err := renderMarkdown(md); err == nil {
+				dict["html"] = out
 			}
 			delete(dict, "markdown")
 		}
 		if dialog, ok := dict["dialog"].(map[string]any); ok {
 			if md, _ := dialog["markdown"].(string); md != "" {
-				var buf bytes.Buffer
-				if err := mdRenderer.Convert([]byte(md), &buf); err == nil {
-					dialog["html"] = buf.String()
+				if out, err := renderMarkdown(md); err == nil {
+					dialog["html"] = out
 				}
 				delete(dialog, "markdown")
 			}

@@ -6,6 +6,7 @@ import (
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/database/model"
+	"go.yaml.in/yaml/v4"
 )
 
 // TestBuildLocalStorageDefinitions_sizelessAndQuotedSize verifies that a
@@ -476,7 +477,7 @@ func TestBuildContainerYAML_emptySpecProducesMinimalYAML(t *testing.T) {
 }
 
 func TestBuildContainerYAML_emptyArraysOmittedNotNull(t *testing.T) {
-	// Critical: yaml.v3 must emit `key: []` or omit entirely, never `key: null`,
+	// Critical: yaml/v4 must emit `key: []` or omit entirely, never `key: null`,
 	// because the validator's strict decoder rejects null for typed slices.
 	spec := &apiclient.UnifiedSpec{
 		Image:       "x:1",
@@ -1395,5 +1396,17 @@ func TestBuildContainerYAML_nameNotAddedWhenEmpty(t *testing.T) {
 	}
 	if strings.Contains(job, "container_name") {
 		t.Errorf("container_name should not be added:\n%s", job)
+	}
+}
+
+func TestEncodeYAMLKeepsLongLines(t *testing.T) {
+	in := "command: " + strings.Repeat("word ", 40) + "end # why\nports:\n  - \"80:80\"\n"
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(in), &root); err != nil {
+		t.Fatal(err)
+	}
+	out, err := encodeYAML(&root)
+	if err != nil || out != in {
+		t.Fatalf("got %q (%v), want the text unchanged", out, err)
 	}
 }
