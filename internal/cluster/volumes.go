@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"math/rand"
+	"sync"
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/database"
@@ -84,6 +85,9 @@ func (c *Cluster) DoVolumeFullSync(node *gossip.Node) error {
 // Merges the volumes from a cluster member with the local volumes
 func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 	c.logger.Trace("Merging volumes", "number_volumes", len(volumes))
+	c.volumeMergeMux.Lock()
+	unlock := sync.OnceFunc(c.volumeMergeMux.Unlock)
+	defer unlock()
 
 	// Get the list of volumes in the system
 	db := database.GetInstance()
@@ -99,6 +103,7 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 	}
 
 	// Merge the volumes
+	var deleted []*model.Volume
 	for _, volume := range volumes {
 		if localVolume, ok := localVolumesMap[volume.Id]; ok {
 			// If the remote volume is newer than the local volume then use its data
@@ -106,11 +111,7 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 
 				// If the volume is deleted on the remote but not local then we need to stop it
 				if volume.IsDeleted && !localVolume.IsDeleted && localVolume.Active {
-					c.logger.Debug("Stopping deleted volume", "name", volume.Name)
-
-					if err := service.GetContainerService().DeleteVolume(localVolume); err != nil {
-						c.logger.Error("Failed to delete volume", "error", err, "name", volume.Name)
-					}
+					deleted = append(deleted, localVolume)
 				}
 
 				if err := db.SaveVolume(volume, nil); err != nil {
@@ -132,6 +133,16 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 			if !volume.IsDeleted {
 				sse.PublishVolumesChanged(volume.Id)
 			}
+		}
+	}
+
+	unlock()
+
+	for _, volume := range deleted {
+		c.logger.Debug("Stopping deleted volume", "name", volume.Name)
+
+		if err := service.GetContainerService().DeleteVolume(volume); err != nil {
+			c.logger.Error("Failed to delete volume", "error", err, "name", volume.Name)
 		}
 	}
 

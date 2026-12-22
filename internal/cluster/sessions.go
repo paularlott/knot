@@ -109,6 +109,8 @@ const mergeLookupLimit = 8
 // Merges the sessions from a cluster member with the local sessions
 func (c *Cluster) mergeSessions(sessions []*model.Session) error {
 	c.logger.Trace("Merging sessions", "number_sessions", len(sessions))
+	c.sessionMergeMux.Lock()
+	defer c.sessionMergeMux.Unlock()
 
 	db := database.GetSessionStorage()
 

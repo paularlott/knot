@@ -90,6 +90,8 @@ func (c *Cluster) DoScriptFullSync(node *gossip.Node) error {
 
 func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 	c.logger.Trace("Merging scripts", "number_scripts", len(scripts))
+	c.scriptMergeMux.Lock()
+	defer c.scriptMergeMux.Unlock()
 
 	db := database.GetInstance()
 	localScripts, err := db.GetScripts()

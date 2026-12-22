@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/util"
@@ -49,16 +50,31 @@ func (db *RedisDbDriver) GetPoolDefinition(id string) (*model.PoolDefinition, er
 	return pool, nil
 }
 
+// GetPoolDefinitionByName finds a user's live pool by name, ignoring case, an
+// exact match before any other. The index keys keep the name's case, so any
+// other match is found by going through the user's pools.
 func (db *RedisDbDriver) GetPoolDefinitionByName(userId, name string) (*model.PoolDefinition, error) {
 	id, err := db.get(context.Background(), fmt.Sprintf("%sPoolsByName:%s:%s", db.prefix, userId, name))
-	if err != nil {
-		return nil, convertRedisError(err)
+	if err == nil {
+		if pool, err := db.GetPoolDefinition(id); err == nil && pool != nil && !pool.IsDeleted {
+			return pool, nil
+		}
 	}
-	pool, err := db.GetPoolDefinition(id)
-	if err != nil || pool.IsDeleted {
+
+	pools, err := db.GetPoolDefinitionsByUser(userId)
+	if err != nil {
+		return nil, err
+	}
+	var found *model.PoolDefinition
+	for _, pool := range pools {
+		if strings.EqualFold(pool.Name, name) && (found == nil || pool.Id < found.Id) {
+			found = pool
+		}
+	}
+	if found == nil {
 		return nil, fmt.Errorf("pool not found")
 	}
-	return pool, nil
+	return found, nil
 }
 
 func (db *RedisDbDriver) GetPoolDefinitions() ([]*model.PoolDefinition, error) {
@@ -101,7 +117,7 @@ func (db *RedisDbDriver) GetPoolDefinitionsByUser(userId string) ([]*model.PoolD
 		if err != nil {
 			return nil, err
 		}
-		if pool.IsDeleted {
+		if pool == nil || pool.IsDeleted {
 			continue
 		}
 		pools = append(pools, pool)

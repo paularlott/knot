@@ -36,9 +36,11 @@ func (db *PostgresDriver) GetPoolDefinition(id string) (*model.PoolDefinition, e
 	return pools[0], nil
 }
 
+// GetPoolDefinitionByName finds a user's live pool by name, ignoring case, an
+// exact match before any other.
 func (db *PostgresDriver) GetPoolDefinitionByName(userId, name string) (*model.PoolDefinition, error) {
 	var pools []*model.PoolDefinition
-	err := db.read("pools", &pools, nil, "created_user_id = ? AND name = ? AND is_deleted = FALSE", userId, name)
+	err := db.read("pools", &pools, nil, "created_user_id = ? AND lower(name) = lower(?) AND is_deleted = FALSE ORDER BY CASE WHEN name = ? THEN 0 ELSE 1 END ASC, pool_id ASC", userId, name, name)
 	if err != nil {
 		return nil, err
 	}

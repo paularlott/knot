@@ -90,6 +90,8 @@ func (c *Cluster) DoCommandFullSync(node *gossip.Node) error {
 
 func (c *Cluster) mergeCommands(commands []*model.Command) error {
 	c.logger.Trace("Merging commands", "number_commands", len(commands))
+	c.commandMergeMux.Lock()
+	defer c.commandMergeMux.Unlock()
 
 	db := database.GetInstance()
 	localCommands, err := db.GetCommands()

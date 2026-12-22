@@ -100,6 +100,8 @@ func (c *Cluster) DoRoleFullSync(node *gossip.Node) error {
 // Merges the roles from a cluster member with the local roles
 func (c *Cluster) mergeRoles(roles []*model.Role) error {
 	c.logger.Trace("Merging roles", "number_roles", len(roles))
+	c.roleMergeMux.Lock()
+	defer c.roleMergeMux.Unlock()
 
 	// Get the list of roles in the system
 	db := database.GetInstance()

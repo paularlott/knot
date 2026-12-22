@@ -87,6 +87,9 @@ func (c *Cluster) DoPoolDefinitionFullSync(node *gossip.Node) error {
 }
 
 func (c *Cluster) mergePoolDefinitions(pools []*model.PoolDefinition) error {
+	c.poolMergeMux.Lock()
+	defer c.poolMergeMux.Unlock()
+
 	db := database.GetInstance()
 	localPools, err := db.GetPoolDefinitions()
 	if err != nil {

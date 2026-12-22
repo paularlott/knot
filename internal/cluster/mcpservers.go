@@ -83,6 +83,8 @@ func (c *Cluster) DoMCPServerFullSync(node *gossip.Node) error {
 
 func (c *Cluster) mergeMCPServers(servers []*model.MCPServer) error {
 	c.logger.Trace("Merging MCP servers", "number_servers", len(servers))
+	c.mcpServerMergeMux.Lock()
+	defer c.mcpServerMergeMux.Unlock()
 
 	db := database.GetInstance()
 	localServers, err := db.GetMCPServers()

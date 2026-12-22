@@ -195,6 +195,80 @@ func TestLiveSpaceFlow(t *testing.T) {
 	}
 }
 
+// Names ignore case, as in the other drivers: browsers lower-case hosts.
+func TestLiveSpaceNameCase(t *testing.T) {
+	db := newLiveDriver(t)
+
+	save := func(id, userId, name string, shares []string, altNames ...string) error {
+		space := &model.Space{Id: id, UserId: userId, Name: name, Shares: shares, CreatedAt: time.Now(), UpdatedAt: hlc.Now()}
+		for _, alt := range altNames {
+			space.AltNames = append(space.AltNames, model.AltNameEntry{Name: alt, Port: 8080})
+		}
+		return db.SaveSpace(space, nil)
+	}
+	mustSave := func(id, userId, name string, shares []string, altNames ...string) {
+		t.Helper()
+		if err := save(id, userId, name, shares, altNames...); err != nil {
+			t.Fatalf("SaveSpace %s %s: %v", id, name, err)
+		}
+	}
+	wantSpace := func(userId, name, id string) {
+		t.Helper()
+		if s, err := db.GetSpaceByName(userId, name); err != nil || s.Id != id {
+			t.Fatalf("GetSpaceByName %s %s: %+v %v, want %s", userId, name, s, err, id)
+		}
+	}
+
+	mustSave("s1", "u1", "MyApp", nil, "MyWeb")
+	wantSpace("u1", "myapp", "s1")
+	wantSpace("u1", "MYWEB", "s1")
+
+	// The user's own space comes before a shared one, even one whose name
+	// matches exactly.
+	mustSave("s2", "u2", "myapp", []string{"u1"})
+	mustSave("s3", "u2", "Shared", []string{"u1"})
+	wantSpace("u1", "myapp", "s1")
+	wantSpace("u1", "shared", "s3")
+
+	// Names differing only by case are refused, and nothing is saved.
+	for _, names := range [][]string{{"myapp"}, {"myweb"}, {"other", "myapp"}, {"other", "myweb"}, {"other", "Other"}, {"other", "alt", "Alt"}} {
+		if err := save("s4", "u1", names[0], nil, names[1:]...); err == nil {
+			t.Fatalf("names %v accepted", names)
+		}
+		if _, err := db.GetSpace("s4"); err == nil {
+			t.Fatalf("space with refused names %v saved", names)
+		}
+	}
+
+	// The case alone of a space's own names can be changed.
+	mustSave("s1", "u1", "myapp", nil, "myweb")
+	got, err := db.GetSpace("s1")
+	if err != nil || got.Name != "myapp" || len(got.AltNames) != 1 || got.AltNames[0].Name != "myweb" {
+		t.Fatalf("case-only rename: %+v %v", got, err)
+	}
+
+	// A database from before may hold names differing only by case: an exact
+	// match comes first, then the lowest ID, and both can still be saved.
+	for _, row := range [][]string{{"s0", "", "MYAPP"}, {"s5", "s1", "MyWeb"}} {
+		if _, err := db.connection.Exec(`INSERT INTO spaces (space_id, parent_space_id, user_id, name, description, zone, created_at) VALUES (?, ?, 'u1', ?, '8080', '', now())`, row[0], row[1], row[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantSpace("u1", "myapp", "s1")
+	wantSpace("u1", "MYAPP", "s0")
+	wantSpace("u1", "MyApp", "s0")
+	mustSave("s0", "u1", "MYAPP", nil)
+	mustSave("s1", "u1", "myapp", nil, "myweb", "MyWeb")
+	if got, err := db.GetSpace("s1"); err != nil || len(got.AltNames) != 2 {
+		t.Fatalf("legacy alt names: %+v %v", got, err)
+	}
+	// Dropping one of the pair keeps the other.
+	mustSave("s1", "u1", "myapp", nil, "MyWeb")
+	if got, err := db.GetSpace("s1"); err != nil || len(got.AltNames) != 1 || got.AltNames[0].Name != "MyWeb" {
+		t.Fatalf("legacy alt name dropped: %+v %v", got, err)
+	}
+}
+
 func TestLiveSessionFlow(t *testing.T) {
 	db := newLiveDriver(t)
 
@@ -344,6 +418,29 @@ func TestLivePoolFlow(t *testing.T) {
 	pools, err := db.GetPoolDefinitions()
 	if err != nil || len(pools) != 1 || len(pools[0].CustomFields) != 0 {
 		t.Fatalf("GetPoolDefinitions: %+v %v", pools, err)
+	}
+}
+
+func TestLivePoolNameCase(t *testing.T) {
+	db := newLiveDriver(t)
+
+	pool := model.NewPoolDefinition("Agents", "t1", "", 1, "u1")
+	if err := db.SavePoolDefinition(pool, nil); err != nil {
+		t.Fatalf("SavePoolDefinition: %v", err)
+	}
+	if p, err := db.GetPoolDefinitionByName("u1", "agents"); err != nil || p.Id != pool.Id {
+		t.Fatalf("GetPoolDefinitionByName ignoring case: %+v %v", p, err)
+	}
+
+	// With names differing only by case an exact match comes first.
+	other := model.NewPoolDefinition("agents", "t1", "", 1, "u1")
+	if err := db.SavePoolDefinition(other, nil); err != nil {
+		t.Fatalf("SavePoolDefinition: %v", err)
+	}
+	for _, want := range []*model.PoolDefinition{pool, other} {
+		if p, err := db.GetPoolDefinitionByName("u1", want.Name); err != nil || p.Id != want.Id {
+			t.Fatalf("GetPoolDefinitionByName %s: %+v %v", want.Name, p, err)
+		}
 	}
 }
 

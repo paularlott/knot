@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"math/rand"
+	"sync"
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/cluster/leafmsg"
@@ -114,6 +115,9 @@ func (c *Cluster) DoUserFullSync(node *gossip.Node) error {
 // Merges the users from a cluster member with the local users
 func (c *Cluster) mergeUsers(users []*model.User) error {
 	c.logger.Trace("Merging users", "number_users", len(users))
+	c.userMergeMux.Lock()
+	unlock := sync.OnceFunc(c.userMergeMux.Unlock)
+	defer unlock()
 
 	// Get the list of users in the system
 	db := database.GetInstance()
@@ -129,6 +133,7 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 	}
 
 	// Merge the users
+	var updated, deleted []*model.User
 	for _, user := range users {
 		if localUser, ok := localUsersMap[user.Id]; ok {
 			// If the remote user is newer than the local user then use its data
@@ -137,11 +142,10 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 					c.logger.Error("Failed to update user", "error", err, "name", user.Username)
 				}
 
-				// If deleting the user, then stop the spaces and delete them
 				if user.IsDeleted && !localUser.IsDeleted {
-					service.GetUserService().DeleteUser(user)
+					deleted = append(deleted, user)
 				} else {
-					service.GetUserService().UpdateUserSpaces(user)
+					updated = append(updated, user)
 				}
 
 				if user.IsDeleted {
@@ -160,6 +164,16 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 				sse.PublishUsersChanged(user.Id)
 			}
 		}
+	}
+
+	unlock()
+
+	// If deleting the user, then stop the spaces and delete them
+	for _, user := range deleted {
+		service.GetUserService().DeleteUser(user)
+	}
+	for _, user := range updated {
+		service.GetUserService().UpdateUserSpaces(user)
 	}
 
 	return nil

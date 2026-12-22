@@ -139,6 +139,8 @@ func (c *Cluster) DoTemplateVarFullSync(node *gossip.Node) error {
 // Merges the template vars from a cluster member with the local template vars
 func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 	c.logger.Trace("Merging template vars", "number_template_vars", len(templateVars))
+	c.templateVarMergeMux.Lock()
+	defer c.templateVarMergeMux.Unlock()
 
 	// Get the list of templates in the system
 	db := database.GetInstance()
