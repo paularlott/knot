@@ -1077,6 +1077,32 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       const port = this.formData.ports[index];
       return !!port && (port.protocol === "http" || port.protocol === "https");
     },
+    // The web port explicitly marked as the default. A mark left on a port
+    // switched to tcp or shared doesn't count, it is dropped on save.
+    isDefaultPort(index) {
+      return this.isWebPort(index) && this.formData.ports[index].default === true;
+    },
+    // The first web port is the default while no web port is marked.
+    isImplicitDefaultPort(index) {
+      const ports = this.formData.ports;
+      return (
+        !ports.some((_, i) => this.isDefaultPort(i)) &&
+        ports.findIndex((_, i) => this.isWebPort(i)) === index
+      );
+    },
+    defaultPortTitle(index) {
+      if (this.isDefaultPort(index)) return "Default web port, click to clear";
+      if (this.isImplicitDefaultPort(index)) return "Default (first web port), click to keep it as the default";
+      return "Make default";
+    },
+    defaultPortLabel(index) {
+      const port = this.formData.ports[index];
+      if (!port) return "";
+      const name = port.name || (port.port ? `port ${port.port}` : "unnamed port");
+      if (this.isDefaultPort(index)) return `Default web port: ${name}`;
+      if (this.isImplicitDefaultPort(index)) return `Default as the first web port: ${name}, keep it as the default`;
+      return `Make default web port: ${name}`;
+    },
     // Mark one web port as the default, clearing any other: at most one
     // port may be the default web port.
     setDefaultPort(index, on) {
