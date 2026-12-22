@@ -25,6 +25,37 @@ type ResponseWorkerPool struct {
 	gossipFunc GossipCallback
 }
 
+// storedMux makes a change to a stored response that depends on what is
+// stored atomic within this process: saveUnlessEnded's by whatever processes
+// the response, and those of the delete and cancel handlers.
+var storedMux sync.Mutex
+
+// lockStored takes storedMux and returns its release, which may be called
+// more than once.
+func lockStored() (unlock func()) {
+	storedMux.Lock()
+	return sync.OnceFunc(storedMux.Unlock)
+}
+
+// saveUnlessEnded saves response as its processing has it, unless the stored
+// one has been deleted or cancelled meanwhile: that is final, so then it saves
+// nothing and reports ended. A stored response that can't be read, or is gone,
+// is an error, and nothing is saved.
+func saveUnlessEnded(response *model.Response) (ended bool, err error) {
+	defer lockStored()()
+
+	db := database.GetInstance()
+	current, err := db.GetResponse(response.Id)
+	if err != nil {
+		return false, err
+	}
+	if current.IsDeleted || current.Status == model.StatusCancelled {
+		return true, nil
+	}
+	response.UpdatedAt = hlc.Now()
+	return false, db.SaveResponse(response)
+}
+
 // NewResponseWorkerPool creates a new response worker pool
 func NewResponseWorkerPool(client AIClient, size int, gossipFunc GossipCallback) *ResponseWorkerPool {
 	if size <= 0 {
@@ -55,14 +86,19 @@ func (p *ResponseWorkerPool) Start() {
 // Stop stops the worker pool gracefully
 func (p *ResponseWorkerPool) Stop() {
 	log.Info("Stopping response worker pool...")
-	p.cancel() // Cancel all in-flight requests
-	close(p.queue)
+	// Cancel all in-flight requests. The queue stays open, as a handler may
+	// still be adding to it.
+	p.cancel()
 	p.wg.Wait()
 	log.Info("Response worker pool stopped")
 }
 
-// Enqueue adds a response to the processing queue
+// Enqueue adds a response to the processing queue. Without a pool, or with one
+// that has stopped, the response stays as stored, for recovery at the next start.
 func (p *ResponseWorkerPool) Enqueue(response *model.Response) {
+	if p == nil {
+		return
+	}
 	select {
 	case p.queue <- response:
 		log.Debug("Response enqueued for processing", "id", response.Id)
@@ -71,8 +107,31 @@ func (p *ResponseWorkerPool) Enqueue(response *model.Response) {
 	}
 }
 
+// track returns a context for processing a response that Cancel can stop, and
+// the function to call once the processing ends. Call it before saving the
+// response as in progress: a delete or cancel is then either seen by that save
+// or reaches the context. Without a pool there is nothing to stop it by.
+func (p *ResponseWorkerPool) track(ctx context.Context, responseId string) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	if p == nil {
+		return ctx, cancel
+	}
+	p.cancelMux.Lock()
+	p.cancelReqs[responseId] = cancel
+	p.cancelMux.Unlock()
+	return ctx, func() {
+		p.cancelMux.Lock()
+		delete(p.cancelReqs, responseId)
+		p.cancelMux.Unlock()
+		cancel()
+	}
+}
+
 // Cancel cancels an in-progress response
 func (p *ResponseWorkerPool) Cancel(responseId string) {
+	if p == nil {
+		return
+	}
 	p.cancelMux.Lock()
 	defer p.cancelMux.Unlock()
 
@@ -91,35 +150,39 @@ func (p *ResponseWorkerPool) worker(id int) {
 		select {
 		case <-p.ctx.Done():
 			return
-		case response, ok := <-p.queue:
-			if !ok {
-				return
+		case response := <-p.queue:
+			if p.ctx.Err() != nil {
+				return // stopped: what is queued stays pending for recovery
 			}
 
 			log.Debug("Worker processing response", "worker", id, "id", response.Id)
 
-			// Check if already cancelled
+			// Check if already deleted or cancelled
 			db := database.GetInstance()
 			current, err := db.GetResponse(response.Id)
-			if err != nil || current.Status == model.StatusCancelled {
+			if err != nil || current.IsDeleted || current.Status == model.StatusCancelled {
 				continue
 			}
 
-			// Process the response
-			p.processResponse(response)
+			// Process the stored response, not the queued one, which its
+			// creator may still be reading
+			p.processResponse(current)
 		}
 	}
 }
 
 // processResponse processes a single response
 func (p *ResponseWorkerPool) processResponse(response *model.Response) {
-	db := database.GetInstance()
+	// Create cancelable context for this response
+	reqCtx, done := p.track(p.ctx, response.Id)
+	defer done()
 
 	// Update status to in_progress
 	response.Status = model.StatusInProgress
-	response.UpdatedAt = hlc.Now()
-	if err := db.SaveResponse(response); err != nil {
+	if ended, err := saveUnlessEnded(response); err != nil {
 		log.WithError(err).Error("Failed to update response status to in_progress", "id", response.Id)
+		return
+	} else if ended {
 		return
 	}
 
@@ -128,23 +191,11 @@ func (p *ResponseWorkerPool) processResponse(response *model.Response) {
 		p.gossipFunc(response)
 	}
 
-	// Create cancelable context for this response
-	reqCtx, cancel := context.WithCancel(p.ctx)
-	p.cancelMux.Lock()
-	p.cancelReqs[response.Id] = cancel
-	p.cancelMux.Unlock()
-	defer func() {
-		p.cancelMux.Lock()
-		delete(p.cancelReqs, response.Id)
-		p.cancelMux.Unlock()
-	}()
-
 	// Process the response
 	processor := &responseProcessor{client: p.client}
 	result, err := processor.Process(reqCtx, response)
 
 	// Update response with result
-	response.UpdatedAt = hlc.Now()
 	if err != nil {
 		response.Status = model.StatusFailed
 		response.Error = err.Error()
@@ -156,8 +207,12 @@ func (p *ResponseWorkerPool) processResponse(response *model.Response) {
 		}
 	}
 
-	if saveErr := db.SaveResponse(response); saveErr != nil {
+	if ended, saveErr := saveUnlessEnded(response); saveErr != nil {
 		log.WithError(saveErr).Error("Failed to save final response status", "id", response.Id)
+		return
+	} else if ended {
+		log.Debug("Response deleted or cancelled while processing, result dropped", "id", response.Id)
+		return
 	}
 
 	// Gossip the final result

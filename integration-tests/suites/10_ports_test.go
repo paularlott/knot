@@ -118,6 +118,13 @@ func TestPortForwarding(t *testing.T) {
 		}
 	}
 
+	// A port with no forward can't be throttled, and the reason is given.
+	if code, err := user1.Client.ThrottlePort(ctx, from, &apiclient.PortThrottleRequest{
+		LocalPort: 8099, LatencyMs: 50,
+	}); err == nil || code != 500 || !strings.Contains(err.Error(), "Port forward not found") {
+		t.Fatalf("throttle a port that isn't forwarded: status %d, error %v; want 500 with the reason", code, err)
+	}
+
 	// Stop the forward.
 	if code, err := user1.Client.StopPort(ctx, from, &apiclient.PortStopRequest{LocalPort: 8022}); err != nil {
 		t.Fatalf("stop port: %v (status %d)", err, code)

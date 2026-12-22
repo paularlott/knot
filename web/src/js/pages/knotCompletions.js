@@ -178,7 +178,7 @@ export const knotLibraries = [
       {
         "name": "space_urls",
         "signature": "space_urls()",
-        "description": "Get the URLs of the web ports the source space's template declares, by port name (sink scripts only)",
+        "description": "Get the URL of each port the source space's template declares, by port name; empty without a wildcard domain (sink scripts only)",
         "returns": "dict<str, str>"
       },
       {
@@ -1720,13 +1720,13 @@ export const knotLibraries = [
       {
         "name": "restrict",
         "signature": "restrict(name, buckets, files, no_secrets, lock, secrets_allow, secrets_deny, set_buckets)",
-        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. set_buckets=True makes buckets the space's bucket list, replacing the one it has, so buckets can be added back or made writable again (None or empty: no buckets); this is how the owner grants a restricted space its buckets, and only the owner may, from outside the space. A space whose template restricts it cannot call restrict() from inside. Returns the restrictions, as restrictions() does.",
+        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. set_buckets=True makes buckets the space's bucket list, replacing the one it has, so buckets can be added back or made writable again (None or empty: no buckets); this is how the owner grants a restricted space its buckets, and only the owner may, from outside the space. A space whose template restricts it cannot call restrict() from inside, with or without its name: the server refuses it. Returns the restrictions, as restrictions() does.",
         "returns": "dict"
       },
       {
         "name": "restrictions",
         "signature": "restrictions(name)",
-        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets, plus, for a space whose template has a restrictions block, template_restrictions: {allow, user_secrets, ssh_key, events, update_custom_fields}, what its template allows it, where allow lists the host:port entries reachable through the egress proxy. Inside such a space give its own name or ID: the default can't be looked up there.",
+        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets, plus, for a space whose template has a restrictions block, template_restrictions: {allow, user_secrets, ssh_key, events, update_custom_fields}, what its template allows it, where allow lists the host:port entries reachable through the egress proxy. It works without a name inside such a space too.",
         "returns": "dict"
       },
       {
@@ -1852,7 +1852,7 @@ export const knotLibraries = [
       {
         "name": "port_throttle",
         "signature": "port_throttle(name, local_port, latency_ms, jitter_ms, bandwidth_kb, timeout_ms, down, reset)",
-        "description": "Apply latency, jitter, bandwidth limits, connection timeout, and/or traffic blocking (down) to a port forward. Pass reset=True to clear.",
+        "description": "Apply latency, jitter, bandwidth limits, connection timeout, and/or traffic blocking (down) to a port forward, replacing its current settings. Pass reset=True to clear. Only connections opened while the forward has a throttle are throttled, and they follow later changes. jitter_ms varies the latency either way and does nothing without latency_ms; timeout_ms closes a connection the first time it carries data more than that long after it opened. Raises with the reason if the throttle is not applied, for example the port has no forward.",
         "returns": "bool"
       },
       {

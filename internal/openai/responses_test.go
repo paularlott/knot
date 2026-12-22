@@ -23,11 +23,11 @@ func responsesEnv(t *testing.T) (s *Service, owner, other *model.User) {
 	config.SetServerConfig(&config.ServerConfig{
 		BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()},
 	})
-	prevPool := globalResponseWorkerPool
-	globalResponseWorkerPool = NewResponseWorkerPool(nil, 1, nil) // not started
+	prevPool := globalResponseWorkerPool.Load()
+	globalResponseWorkerPool.Store(NewResponseWorkerPool(nil, 1, nil)) // not started
 	t.Cleanup(func() {
 		config.SetServerConfig(prev)
-		globalResponseWorkerPool = prevPool
+		globalResponseWorkerPool.Store(prevPool)
 	})
 
 	role := model.NewRole("assistant", []uint16{model.PermissionUseWebAssistant}, "")

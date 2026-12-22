@@ -591,9 +591,41 @@ def set_field(name, field, value):
     return True
 
 
+def _agent_space_id():
+    """The id of the space this runs in as the space's agent gives it, or ""
+    when there is no agent to ask.
+
+    The agent exports KNOT_API_PORT to everything it runs and starts; a
+    process it did not start finds it by its command socket, on the default
+    port. Server-side scripts have no os module: they are never in a space.
+    """
+    try:
+        import os
+        port = os.environ.get("KNOT_API_PORT", "")
+        if not port:
+            home = os.environ.get("HOME", "")
+            if not home or not os.path.exists(home + "/.knot/agent.sock"):
+                return ""
+            port = "12201"
+        import requests
+        resp = requests.get("http://127.0.0.1:" + port + "/connect", timeout=5)
+        if resp.status_code != 200:
+            return ""
+        return resp.json().get("space_id", "")
+    except Exception:
+        return ""
+
+
 def _this_space():
-    """The id of the space this runs in, known only to the space's own credential."""
-    space_id = api.get("/api/users/whoami").get("space_id", "")
+    """The id of the space this runs in, known only to the space's own
+    credential and, where the server refuses that whoami, to the space's
+    agent."""
+    try:
+        space_id = api.get("/api/users/whoami").get("space_id", "")
+    except Exception:
+        space_id = _agent_space_id()
+        if not space_id:
+            raise
     if not space_id:
         raise Exception("not running inside a space, so name the space")
     return space_id
@@ -633,7 +665,8 @@ def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
         The space's restrictions, as restrictions() returns them
 
     Raises:
-        Exception if not configured or on API error
+        Exception if not configured or on API error, such as the server
+        refusing it from inside the space
     """
     body = {"no_secrets": bool(no_secrets), "lock": bool(lock), "files": files or ""}
     if secrets_allow:
@@ -659,6 +692,9 @@ def restrict(name=None, buckets=None, files="", no_secrets=False, lock=False,
 
 def restrictions(name=None):
     """Get a space's restrictions, including what its template switches off.
+
+    Without a name it works in any space: where the server won't say which
+    space this is, the space's agent does.
 
     Args:
         name: Space name or ID, default the space this runs in
@@ -1396,24 +1432,34 @@ def port_throttle(name, local_port, latency_ms=0, jitter_ms=0, bandwidth_kb=0, t
     """Apply latency, jitter, bandwidth limits, and/or connection timeout to a port forward.
 
     Simulates network conditions for testing. All parameters are optional;
-    pass reset=True to clear all limits. Timeout kills each connection after
-    the specified number of milliseconds.
+    pass reset=True to clear all limits. The settings given replace the
+    forward's current ones.
+
+    Only connections opened while the forward has a throttle are throttled;
+    they follow later changes and a reset. One opened while it had none is
+    never throttled, not even by down.
 
     Args:
         name: Space name or ID
         local_port: Local port number of the forward to throttle
         latency_ms: Artificial latency in milliseconds (default: 0 = none)
-        jitter_ms: Random jitter added to latency in milliseconds (default: 0 = none)
+        jitter_ms: Random variation of the latency, up to this many
+            milliseconds either way; does nothing without latency_ms
+            (default: 0 = none)
         bandwidth_kb: Bandwidth limit in KB/s (default: 0 = unlimited)
-        timeout_ms: Kill each connection after this many milliseconds (default: 0 = disabled)
-        down: Block all traffic on the forward (default: False)
+        timeout_ms: Close a connection the first time it carries data more
+            than this many milliseconds after it opened, so an idle one stays
+            open (default: 0 = disabled)
+        down: Block all traffic on the forward, closing a connection when it
+            next carries data (default: False)
         reset: Clear all throttle settings (default: False)
 
     Returns:
         True if successful
 
     Raises:
-        Exception if not configured or on API error
+        Exception if not configured or on API error, such as the port having
+        no forward or the space not running
     """
     body = {
         "local_port": local_port,

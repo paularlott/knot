@@ -368,6 +368,35 @@ PY`)
 		mustContain(t, "from inside", out, want)
 	}
 
+	// knot.space finds this space without a name, though whoami is refused:
+	// restrictions() reads it and restrict() gets the server's refusal. Run
+	// from a shell the agent started (which has KNOT_API_PORT) and as from
+	// one it did not.
+	out = harness.RunCommand(t, admin.Client, id, 90, `cat > /tmp/restrict.py <<'PY'
+import knot.space
+def show():
+    r = knot.space.restrictions()
+    print("space=" + r["space_id"], "locked=" + str(r["locked"]), "allow=" + str("allowed.invalid:443" in r["template_restrictions"]["allow"]))
+show()
+try:
+    knot.space.restrict(lock=True)
+    print("restricted")
+except Exception as e:
+    print("refused: " + str(e))
+show()
+PY
+echo port=$KNOT_API_PORT
+knot run-script /tmp/restrict.py 2>&1; echo rc=$?
+env -u KNOT_API_PORT knot run-script /tmp/restrict.py 2>&1; echo rc=$?
+`)
+	mustContain(t, "agent's environment", out, "port=12201")
+	// Two runs, each reading the restrictions before and after the refusal.
+	for want, n := range map[string]int{"space=" + id + " locked=False allow=True": 4, "refused: ": 2, restrictedRefusal: 2, "rc=0": 2} {
+		if strings.Count(out, want) != n {
+			t.Fatalf("knot.space without a name: want %d of %q in: %s", n, want, out)
+		}
+	}
+
 	// The server URL is served in process, never dialled: whatever Host or
 	// TLS server name the space sends, it gets this server's API. The
 	// server here listens without TLS, so a TLS client reaching it at all

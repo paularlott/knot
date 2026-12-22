@@ -200,6 +200,10 @@ paths:
         Create a response from the server's configured model, with tool calling. The request
         waits for the response unless `background` is true; a background response is returned
         at once as pending, to be fetched later by its ID.
+
+        A response deleted or cancelled before it finishes is stopped and its result dropped. A
+        request waiting for it then gets 404 if it was deleted, or the cancelled response, with
+        no output, if it was cancelled.
       operationId: createResponse
       requestBody:
         required: true
@@ -209,7 +213,7 @@ paths:
               $ref: "#/components/schemas/ResponseRequest"
       responses:
         "200":
-          description: The finished response; `status` tells whether it completed or failed
+          description: The finished response; `status` tells whether it completed, failed or was cancelled meanwhile
           content:
             application/json:
               schema:
@@ -226,6 +230,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          description: The response was deleted while the request waited for it
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -265,7 +271,7 @@ paths:
       tags:
         - OpenAI
       summary: Delete Response
-      description: Delete one of your own responses. Another user's response, or one already deleted, gives 404.
+      description: Delete one of your own responses, in any state; one still pending or in progress is stopped, and its result is not stored. Another user's response, or one already deleted, gives 404.
       operationId: deleteResponse
       parameters:
         - name: response_id
@@ -308,7 +314,7 @@ paths:
       tags:
         - OpenAI
       summary: Cancel Response
-      description: Cancel one of your own responses that is pending or in progress; one in any other state is refused with 400. Another user's response, or a deleted one, gives 404.
+      description: Cancel one of your own responses that is pending or in progress. It is stopped, stays cancelled and gets no result. One in any other state is refused with 400. Another user's response, or a deleted one, gives 404.
       operationId: cancelResponse
       parameters:
         - name: response_id
@@ -4501,7 +4507,7 @@ paths:
         Add restrictions to what a space's own credential may do, and return them all.
 
         Restrictions only ever tighten, so a space may restrict itself; anything already
-        restricted stays restricted. They are cleared when the space next starts.
+        restricted stays restricted. They hold across restarts until lifted from outside the space.
       operationId: restrictSpace
       tags:
         - Spaces
@@ -5529,7 +5535,7 @@ paths:
   /space-io/{space_id}/port/throttle:
     post:
       summary: Throttle a port forward
-      description: Apply latency, jitter and bandwidth limits and a connection timeout to an existing port forward, or block all its traffic (down). The settings given replace the current ones; a field left out is cleared. Pass reset=true to clear them all.
+      description: Apply latency, jitter and bandwidth limits and a connection timeout to an existing port forward, or block all its traffic (down). The settings given replace the current ones; a field left out is cleared. Pass reset=true to clear them all. Only connections opened while the forward has a throttle are throttled; they follow later changes. One opened while it had none is never throttled.
       operationId: portThrottle
       tags:
         - Spaces
@@ -5549,7 +5555,7 @@ paths:
               $ref: "#/components/schemas/PortThrottleRequest"
       responses:
         "200":
-          description: Throttle sent to the space's agent
+          description: The throttle was applied
           content:
             application/json:
               schema:
@@ -5557,10 +5563,10 @@ paths:
                 properties:
                   success:
                     type: boolean
-                    description: True if the throttle was applied.
+                    description: Always true.
                   error:
                     type: string
-                    description: Error message if it was not applied.
+                    description: Always empty.
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -5572,7 +5578,19 @@ paths:
         "409":
           description: Space is not running.
         "500":
-          $ref: "#/components/responses/internal-server-error"
+          description: |
+            The throttle was not applied; `error` gives the agent's reason, such as
+            `Port forward not found` when the port has no forward.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    description: Always false.
+                  error:
+                    type: string
       security: [BearerAuth: []]
 
   /space-io/{space_id}/port/apply:
@@ -13501,7 +13519,7 @@ components:
           type: integer
           minimum: 0
           example: 5000
-          description: Kill each connection after this many milliseconds (0 = disabled).
+          description: Connections close the first time they carry data more than this many milliseconds after opening (0 = disabled).
         down:
           type: boolean
           example: false
@@ -13713,7 +13731,7 @@ components:
           type: integer
           minimum: 0
           example: 50
-          description: Random jitter in milliseconds (0 = none).
+          description: Random variation of the latency, up to this many milliseconds either way (0 = none). Does nothing without latency_ms.
         bandwidth_kb:
           type: integer
           minimum: 0
@@ -13723,11 +13741,11 @@ components:
           type: integer
           minimum: 0
           example: 5000
-          description: Kill each connection after this many milliseconds (0 = disabled).
+          description: Close a connection the first time it carries data more than this many milliseconds after it opened (0 = disabled). An idle one stays open.
         down:
           type: boolean
           example: false
-          description: Block all traffic through the forward.
+          description: Block all traffic through the forward, closing a connection when it next carries data.
         reset:
           type: boolean
           example: false

@@ -256,7 +256,7 @@ def build_spec(platform, spec, original_job="", original_volumes=""):
 
 
 def nodes(template_id):
-    """List available nodes for a local-container template."""
+    """List available nodes for a local-container or KVM template."""
     response = api.get(f"/api/templates/{_enc(template_id)}/nodes")
     return [{
         "node_id": n.get("node_id", ""),
