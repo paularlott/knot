@@ -291,6 +291,11 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("space %s not found", spaceId)})
 		return
 	}
+	// Sharing a space doesn't let the other user delete it
+	if space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("space %s not found", spaceId)})
+		return
+	}
 	spaceName := space.Name
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
