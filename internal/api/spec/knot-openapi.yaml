@@ -895,44 +895,6 @@ paths:
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
-  /api/users/{user_id}/activity:
-    get:
-      tags:
-        - Users
-      summary: Get User Activity
-      description: Retrieve per-minute filesystem activity for the last hour or daily activity for the last 7 days.
-      operationId: getUserActivity
-      parameters:
-        - name: user_id
-          in: path
-          required: true
-          description: The ID or username of the user.
-          schema:
-            type: string
-        - name: range
-          in: query
-          required: false
-          schema:
-            type: string
-            enum: [1h, 7d]
-            default: 1h
-      responses:
-        "200":
-          description: Aggregated user activity history
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/UserActivityHistoryResponse"
-        "400":
-          $ref: "#/components/responses/bad-request"
-        "401":
-          $ref: "#/components/responses/unauthorized"
-        "403":
-          $ref: "#/components/responses/forbidden"
-        "404":
-          $ref: "#/components/responses/not-found"
-      security: [BearerAuth: []]
-
   /api/users/{user_id}/quota:
     get:
       tags:
@@ -1075,25 +1037,7 @@ paths:
                   passkeys:
                     type: array
                     items:
-                      type: object
-                      properties:
-                        passkey_id:
-                          type: string
-                          format: uuid
-                        name:
-                          type: string
-                        backup_eligible:
-                          type: boolean
-                          description: True for a synced passkey, false for one bound to its device.
-                        backup_state:
-                          type: boolean
-                        created_at:
-                          type: string
-                          format: date-time
-                        last_used_at:
-                          type: string
-                          format: date-time
-                          nullable: true
+                      $ref: "#/components/schemas/PasskeyInfo"
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -1235,6 +1179,89 @@ paths:
                 $ref: "#/components/schemas/UserResponse"
         "401":
           $ref: "#/components/responses/unauthorized"
+      security: [BearerAuth: []]
+
+  /api/users/whoami/passkeys/begin:
+    post:
+      tags:
+        - Users
+      summary: Begin Adding a Passkey
+      description: |
+        Start adding a passkey to the current user. Answers the options for the browser's
+        `navigator.credentials.create()` and sets a cookie the finish call needs. Only works in a
+        web interface session: a request made with an API token gets 403.
+      operationId: beginPasskeyRegistration
+      responses:
+        "200":
+          description: The WebAuthn credential creation options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey:
+                    type: object
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: Passkeys are not enabled on the server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
+  /api/users/whoami/passkeys/finish:
+    post:
+      tags:
+        - Users
+      summary: Finish Adding a Passkey
+      description: |
+        Verify the browser's new passkey and add it to the current user. Must follow the begin call
+        in the same web interface session.
+      operationId: finishPasskeyRegistration
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - credential
+              properties:
+                name:
+                  type: string
+                  description: A name for the passkey, cut to 64 characters. Defaults to `Passkey`.
+                credential:
+                  type: object
+                  description: The browser's new credential, as `PublicKeyCredential.toJSON()` gives it.
+      responses:
+        "201":
+          description: Passkey added
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PasskeyInfo"
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: Passkeys are not enabled on the server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/users/whoami/ssh-public-key:
@@ -1445,6 +1472,12 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "409":
+          description: Another group already has this name, in any case.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -1481,6 +1514,12 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "409":
+          description: Another group already has this name, in any case.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -3229,6 +3268,81 @@ paths:
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
+  /api/auth/passkey/begin:
+    post:
+      tags:
+        - Authorization
+      summary: Begin a Passkey Login
+      description: |
+        Start signing in with a passkey. Answers the options for the browser's
+        `navigator.credentials.get()` and sets a cookie the finish call needs.
+      operationId: beginPasskeyLogin
+      responses:
+        "200":
+          description: The WebAuthn credential request options
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  publicKey:
+                    type: object
+        "404":
+          description: Passkeys are not enabled on the server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "429":
+          $ref: "#/components/responses/too-many-requests"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: []
+
+  /api/auth/passkey/finish:
+    post:
+      tags:
+        - Authorization
+      summary: Finish a Passkey Login
+      description: |
+        Verify the browser's passkey answer and sign its user in. The session is set as a cookie
+        within the response; no token is returned.
+      operationId: finishPasskeyLogin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: The browser's credential, as `PublicKeyCredential.toJSON()` gives it.
+      responses:
+        "200":
+          description: User authenticated successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: Passkeys are not enabled on the server
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "429":
+          $ref: "#/components/responses/too-many-requests"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: []
+
   /api/auth/blocked:
     delete:
       tags:
@@ -4622,6 +4736,8 @@ paths:
       responses:
         "200":
           description: Successful operation
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -13109,70 +13225,26 @@ components:
           format: uint32
           description: The number of tunnels the user has active.
 
-    UserActivityUsage:
+    PasskeyInfo:
       type: object
       properties:
-        write_count:
-          type: integer
-          format: uint32
-        create_count:
-          type: integer
-          format: uint32
-        delete_count:
-          type: integer
-          format: uint32
-        rename_count:
-          type: integer
-          format: uint32
-        distinct_paths:
-          type: integer
-          format: uint32
-        space_start_count:
-          type: integer
-          format: uint32
-        space_stop_count:
-          type: integer
-          format: uint32
-        space_create_count:
-          type: integer
-          format: uint32
-        space_delete_count:
-          type: integer
-          format: uint32
-        last_activity_at:
-          type: string
-          format: date-time
-
-    UserActivityPoint:
-      type: object
-      properties:
-        bucket_start:
-          type: string
-          format: date-time
-        bucket_kind:
-          type: string
-          enum: [minute, day]
-        activity_usage:
-          $ref: "#/components/schemas/UserActivityUsage"
-
-    UserActivityHistoryResponse:
-      type: object
-      properties:
-        user_id:
+        passkey_id:
           type: string
           format: uuid
-        range:
+        name:
           type: string
-          enum: [1h, 7d]
-        bucket_kind:
+        backup_eligible:
+          type: boolean
+          description: True for a synced passkey, false for one bound to its device.
+        backup_state:
+          type: boolean
+        created_at:
           type: string
-          enum: [minute, day]
-        summary:
-          $ref: "#/components/schemas/UserActivityUsage"
-        points:
-          type: array
-          items:
-            $ref: "#/components/schemas/UserActivityPoint"
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          nullable: true
 
     VolumeNode:
       type: object
@@ -14698,6 +14770,13 @@ components:
     PoolUpdateRequest:
       type: object
       properties:
+        template_id:
+          type: string
+          format: uuid
+          description: A pool's template is fixed when it is created, so this must be the pool's existing template or left out; another template gets 400.
+        name:
+          type: string
+          description: A pool's name is fixed when it is created, so this must be the pool's existing name or left out; another name gets 400.
         desired_count:
           type: integer
           minimum: 1

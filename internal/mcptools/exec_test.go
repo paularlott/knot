@@ -744,6 +744,9 @@ func TestExecute_CreateStack(t *testing.T) {
 				},
 			})
 		},
+		"GET /api/stacks/test/exists": func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]interface{}{"exists": false})
+		},
 		"GET /api/templates/tpl-1": func(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]interface{}{"template_id": "tpl-1", "name": "ubuntu"})
 		},

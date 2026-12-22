@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 )
 
 func ValidateManagedVolumeBinds(binds []string, volumeData model.VolumeDataMap) error {
@@ -22,7 +23,7 @@ func ValidateManagedVolumeBinds(binds []string, volumeData model.VolumeDataMap) 
 			continue
 		}
 
-		return fmt.Errorf("volume bind %q references undeclared named volume %q; add it to template volumes or use a host path", bind, source)
+		return &service.StartRefusedError{Reason: fmt.Sprintf("volume bind %q references undeclared named volume %q; add it to template volumes or use a host path", bind, source)}
 	}
 
 	return nil

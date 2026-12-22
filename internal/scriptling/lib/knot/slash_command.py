@@ -35,7 +35,7 @@ def list(owner=None, all_zones=False):
         - argument_hint: Argument hint string
         - allowed_tools: List of auto-allowed tool names
         - user_id: Owner user ID (empty for global commands)
-        - groups: List of group names
+        - groups: List of group IDs
         - zones: List of zone names
         - active: Boolean
         - is_managed: Boolean
@@ -86,7 +86,7 @@ def get(name_or_id):
         - allowed_tools: List of auto-allowed tool names
         - body: Command body (markdown with optional $ARGUMENTS)
         - user_id: Owner user ID (empty for global)
-        - groups: List of group names
+        - groups: List of group IDs
         - zones: List of zone names
         - active: Boolean
         - is_managed: Boolean
@@ -130,7 +130,7 @@ def create(content, is_global=False, groups=None, zones=None, active=True):
         content: Full command content including frontmatter
         is_global: If True, create as a global command (default: False,
             creates as the current user's command)
-        groups: List of group names (global commands only)
+        groups: List of group IDs (global commands only)
         zones: List of zone restrictions
         active: Whether the command is active (default: True)
 
@@ -162,7 +162,7 @@ def update(name_or_id, content=None, groups=None, zones=None, active=None):
     Args:
         name_or_id: Command name or UUID
         content: New command content including frontmatter (optional)
-        groups: List of group names (optional)
+        groups: List of group IDs (optional)
         zones: List of zone restrictions (optional)
         active: Whether the command is active (optional)
 

@@ -61,6 +61,13 @@ type PoolService struct {
 	createMu         sync.Mutex            // serializes member ordinal allocation
 }
 
+// PoolTemplateFixedMessage refuses a change to an existing pool's template:
+// its members would be left on the old one, or converted half way.
+const PoolTemplateFixedMessage = "a pool's template is fixed when it is created: to use another template, create a new pool"
+
+// PoolNameFixedMessage refuses a change to an existing pool's name.
+const PoolNameFixedMessage = "a pool's name is fixed when it is created: to use another name, create a new pool"
+
 type PoolSessionState struct {
 	CPUPercent        float64
 	MemoryUsedBytes   uint64
@@ -323,9 +330,11 @@ func (s *PoolService) Create(pool *model.PoolDefinition, user *model.User) error
 	// Members are saved now so quota and naming errors reach the caller;
 	// their containers deploy in the background.
 	var toStart []*model.Space
+	var createErr error
 	for i := 0; i < requested; i++ {
-		space, err := s.newPoolSpace(pool, user)
-		if err != nil {
+		var space *model.Space
+		space, createErr = s.newPoolSpace(pool, user)
+		if createErr != nil {
 			break
 		}
 		toStart = append(toStart, space)
@@ -354,9 +363,9 @@ func (s *PoolService) Create(pool *model.PoolDefinition, user *model.User) error
 			if transport := GetTransport(); transport != nil {
 				transport.GossipPoolDefinition(pool)
 			}
-			return fmt.Errorf("quota exceeded: no spaces could be created")
+			return fmt.Errorf("no spaces could be created: %w", createErr)
 		}
-		return fmt.Errorf("quota exceeded: only %d of %d spaces were created", created, requested)
+		return fmt.Errorf("only %d of %d spaces were created: %w", created, requested, createErr)
 	}
 
 	return nil

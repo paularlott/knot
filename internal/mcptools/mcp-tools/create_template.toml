@@ -114,7 +114,7 @@ required = false
 [[parameters]]
 name = "groups"
 type = "array:string"
-description = "Group names to restrict the template to. Omit to leave it available to everyone."
+description = "IDs of the groups to restrict the template to, not their names. Omit to leave it available to everyone."
 required = false
 
 [[parameters]]

@@ -658,7 +658,11 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := service.GetContainerService().StartSpace(space, template, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		status := http.StatusInternalServerError
+		if service.IsStartRefused(err) {
+			status = http.StatusBadRequest
+		}
+		rest.WriteResponse(status, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 
@@ -1722,6 +1726,8 @@ func resolveStackRequest(w http.ResponseWriter, r *http.Request) (*model.User, s
 	return user, stackName, nil
 }
 
+// stackSpaces returns the user's own spaces in the stack. Spaces shared with
+// them belong to their owner's stack, even one of the same name.
 func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	db := database.GetInstance()
 	all, err := db.GetSpacesForUser(userId)
@@ -1730,7 +1736,7 @@ func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	}
 	var result []*model.Space
 	for _, s := range all {
-		if !s.IsDeleted && s.Stack == stackName {
+		if !s.IsDeleted && s.UserId == userId && s.Stack == stackName {
 			result = append(result, s)
 		}
 	}
@@ -1949,7 +1955,7 @@ func HandleStackStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := startStack(stackName, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 	audit.LogWithRequest(r,
@@ -1999,7 +2005,7 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := startStack(stackName, user); err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 	audit.LogWithRequest(r,
@@ -2012,6 +2018,15 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 	w.WriteHeader(http.StatusAccepted)
+}
+
+// stackStartStatus is the status for a failed stack start: 400 for a start
+// refused for what a space's template says, 500 otherwise.
+func stackStartStatus(err error) int {
+	if service.IsStartRefused(err) {
+		return http.StatusBadRequest
+	}
+	return http.StatusInternalServerError
 }
 
 // deleteStack validates that every space in the named stack is stoppable on this

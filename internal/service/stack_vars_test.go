@@ -80,3 +80,28 @@ func TestStackSiblingIPAddress(t *testing.T) {
 		t.Fatalf("container sibling should carry an empty ip_address: %+v", space)
 	}
 }
+
+// A space shared with the owner, from someone else's stack of the same name,
+// isn't a sibling.
+func TestStackSiblingsLeaveOutShared(t *testing.T) {
+	config.SetServerConfig(&config.ServerConfig{
+		BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()},
+	})
+	db := database.GetInstance()
+	user := newTestUser(t)
+
+	own := &model.Space{Id: "shared-stack-own", Name: "sib-web", UserId: user.Id, Stack: "sharedstack", TemplateHash: "h"}
+	shared := &model.Space{Id: "shared-stack-other", Name: "sib-db", UserId: "someone-else", Stack: "sharedstack", TemplateHash: "h"}
+	shared.SetSingleShare(user.Id)
+	for _, s := range []*model.Space{own, shared} {
+		if err := db.SaveSpace(s, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DeleteSpace(s) })
+	}
+
+	data := BuildStackVariableData(own, nil)
+	if data["sib-web"] == nil || data["sib-db"] != nil {
+		t.Errorf("siblings %v, want only sib-web", data)
+	}
+}

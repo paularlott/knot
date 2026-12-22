@@ -2202,6 +2202,13 @@ window.spacesListComponent = function (
       // First click expands (set to false), second collapses (set to true).
       this.collapsedPools[poolId] = this.collapsedPools[poolId] === false ? true : false;
     },
+    // Stack actions are for the user being viewed, not always the current one.
+    stackOwner() {
+      return this.forUserId || userId;
+    },
+    stackUserQuery() {
+      return this.stackOwner() === userId ? "" : `?user_id=${encodeURIComponent(this.stackOwner())}`;
+    },
     async _stackAction(stackName, action) {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10 * 60 * 1000);
@@ -2209,7 +2216,7 @@ window.spacesListComponent = function (
         while (true) {
           try {
             const res = await fetch(
-              `/api/spaces/stacks/${encodeURIComponent(stackName)}/${action}`,
+              `/api/spaces/stacks/${encodeURIComponent(stackName)}/${action}${this.stackUserQuery()}`,
               {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
@@ -2283,7 +2290,7 @@ window.spacesListComponent = function (
           while (true) {
             try {
               const res = await fetch(
-                `/api/stacks/${encodeURIComponent(stackName)}`,
+                `/api/stacks/${encodeURIComponent(stackName)}${this.stackUserQuery()}`,
                 {
                   method: "DELETE",
                   headers: { "Content-Type": "application/json" },
@@ -2347,6 +2354,9 @@ window.spacesListComponent = function (
           name,
           spaces: this.sorted(spaces),
           count: spaces.length,
+          // What the stack's buttons act on: leaves out spaces shared by other
+          // users, and has those hidden by the search and filters.
+          own: this.spaces.filter((s) => s.stack === name && !s.pool_id && s.user_id === this.stackOwner()),
         }));
     },
     // Search or filters hide every space (and no pool matches either).
@@ -2750,6 +2760,24 @@ window.spacesListComponent = function (
       const created = [];
 
       try {
+        // Refuse to create a stack whose name is already in use — reusing an
+        // existing stack name would mix spaces from different stack instances.
+        const existsRes = await fetch(
+          `/api/stacks/${encodeURIComponent(stackName)}/exists`,
+          { headers: { Accept: "application/json" } },
+        );
+        if (existsRes.status === 401) {
+          window.location.href = "/logout";
+          return;
+        }
+        if (existsRes.ok) {
+          const existsData = await existsRes.json().catch(() => ({}));
+          if (existsData.exists) {
+            modal.error = `Stack "${stackName}" already exists. Use a different name or delete the existing stack first.`;
+            return;
+          }
+        }
+
         // Pass 1: Create all spaces
         for (const comp of spaces) {
           const spaceName = prefix + "-" + comp.name;
@@ -2804,15 +2832,47 @@ window.spacesListComponent = function (
             .filter(Boolean);
           if (depIDs.length > 0) {
             const spaceName = prefix + "-" + s.key;
-            await fetch(`/api/spaces/${s.id}`, {
+            // The update replaces the space's settings: send them all as
+            // created, with the dependencies added.
+            const getRes = await fetch(`/api/spaces/${s.id}`, {
+              headers: { Accept: "application/json" },
+            });
+            if (getRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!getRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`read the space "${spaceName}" to set its dependencies`, getRes),
+              );
+            }
+            const current = await getRes.json();
+            const putRes = await fetch(`/api/spaces/${s.id}`, {
               method: "PUT",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
-                name: spaceName,
-                stack: stackName,
+                name: current.name,
+                description: current.description || "",
+                template_id: current.template_id,
+                shell: current.shell,
+                alt_names: current.alt_names || [],
+                icon_url: current.icon_url || "",
+                custom_fields: current.custom_fields || [],
+                selected_node_id: current.node_id || "",
+                startup_script_id: current.startup_script_id || "",
                 depends_on: depIDs,
+                stack: current.stack || stackName,
               }),
             });
+            if (putRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!putRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`set the dependencies of "${spaceName}"`, putRes),
+              );
+            }
           }
         }
 
@@ -2832,11 +2892,20 @@ window.spacesListComponent = function (
             });
           }
           if (forwards.length > 0) {
-            await fetch(`/space-io/${s.id}/port/apply`, {
+            const portRes = await fetch(`/space-io/${s.id}/port/apply`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ forwards }),
             });
+            if (portRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!portRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`set the port forwards of "${prefix}-${s.key}"`, portRes),
+              );
+            }
           }
         }
 

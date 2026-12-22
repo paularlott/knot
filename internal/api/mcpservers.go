@@ -387,6 +387,7 @@ func HandleToggleMCPServerTool(w http.ResponseWriter, r *http.Request) {
 
 	if request.Enabled {
 		delete(disabledSet, request.ToolName)
+		delete(disabledSet, server.Namespace+mcp.DefaultNamespaceSeparator+request.ToolName)
 	} else {
 		disabledSet[request.ToolName] = true
 	}
@@ -440,21 +441,16 @@ func HandleListMCPServerTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	disabledSet := make(map[string]bool)
-	for _, t := range server.DisabledTools {
-		disabledSet[t] = true
-	}
-
 	result := make([]map[string]interface{}, 0, len(tools))
 	for _, tool := range tools {
 		toolName := tool.Name
 		if server.Namespace != "" {
-			toolName = strings.TrimPrefix(tool.Name, server.Namespace+".")
+			toolName = strings.TrimPrefix(tool.Name, server.Namespace+mcp.DefaultNamespaceSeparator)
 		}
 		entry := map[string]interface{}{
 			"name":        toolName,
 			"description": tool.Description,
-			"enabled":     !disabledSet[toolName],
+			"enabled":     server.IsToolEnabled(toolName),
 		}
 		if len(tool.Icons) > 0 {
 			entry["icons"] = tool.Icons

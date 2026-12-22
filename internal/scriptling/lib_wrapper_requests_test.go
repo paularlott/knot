@@ -59,6 +59,7 @@ result = {"nulls": found, "roles": len(role.list())}
 func TestKnotStackCreateRequests(t *testing.T) {
 	fake, run := libEnv(t, map[string]string{
 		"GET /api/stack-definitions/app": `{"stack_definition_id":"d1","name":"app","spaces":[{"name":"db","template_id":"t1","startup_script_id":"sc1","depends_on":null,"custom_fields":null,"port_forwards":null}]}`,
+		"GET /api/stacks/shop/exists":    `{"exists":false}`,
 		"GET /api/templates/t1":          `{"template_id":"t1","name":"db"}`,
 		"POST /api/spaces":               `{"status":true,"space_id":"s1"}`,
 	}, map[string]int{"POST /api/spaces": 201})
@@ -113,6 +114,7 @@ func TestKnotStackCreateCleansUp(t *testing.T) {
 					{"name":"db","template_id":"t1"},
 					{"name":"web","template_id":"t1","depends_on":["db"]},
 					{"name":"proxy","template_id":"t1","port_forwards":[{"to_space":"web","local_port":80,"remote_port":8080}]}]}`,
+				"GET /api/stacks/shop/exists":  `{"exists":false}`,
 				"GET /api/templates/t1":        `{"template_id":"t1","name":"t"}`,
 				"GET /api/spaces/s2":           `{"space_id":"s2","name":"prod-web","template_id":"t1","stack":"shop"}`,
 				"PUT /api/spaces/s2":           ``,
@@ -299,5 +301,60 @@ api.get("/api/x", {"q": "a b&c=d", "n": 1, "none": None})
 	}
 	if calls := fake.find("GET /api/x"); len(calls) != 1 || calls[0].URI != "/api/x?q=a%20b%26c%3Dd&n=1" {
 		t.Fatalf("requests = %v", calls)
+	}
+}
+
+// TestKnotStackCreateRefusesExisting pins that stack.create refuses a stack
+// name already in use, given or taken from the prefix, before it creates
+// anything.
+func TestKnotStackCreateRefusesExisting(t *testing.T) {
+	for args, name := range map[string]string{`"prod"`: "prod", `"prod", stack_name="my shop"`: "my shop"} {
+		fake, run := libEnv(t, map[string]string{
+			"GET /api/stack-definitions/app":   `{"stack_definition_id":"d1","name":"app","spaces":[{"name":"db","template_id":"t1"}]}`,
+			"GET /api/stacks/prod/exists":      `{"exists":true}`,
+			"GET /api/stacks/my%20shop/exists": `{"exists":true}`,
+			"GET /api/templates/t1":            `{"template_id":"t1","name":"db"}`,
+			"POST /api/spaces":                 `{"status":true,"space_id":"s1"}`,
+		}, map[string]int{"POST /api/spaces": 201})
+
+		_, err := run("import knot.stack as stack\nstack.create(\"app\", " + args + ")\nresult = {}")
+		if err == nil || !strings.Contains(err.Error(), "Stack '"+name+"' already exists") {
+			t.Errorf("%s: error = %v", args, err)
+		}
+		if posts := fake.find("POST "); len(posts) != 0 {
+			t.Errorf("%s: created %v", args, posts)
+		}
+	}
+}
+
+// TestKnotSpaceRunScriptError pins that run_script returns the script's
+// error, as eval does.
+func TestKnotSpaceRunScriptError(t *testing.T) {
+	_, run := libEnv(t, map[string]string{
+		"POST /api/spaces/web/execute-script": `{"output":"half","error":"boom on line 2","exit_code":1}`,
+	}, nil)
+	r := mustRun(t, run, `
+import knot.space as space
+result = space.run_script("web", "job")
+`)
+	if r["output"] != "half" || r["error"] != "boom on line 2" || r["exit_code"] != int64(1) {
+		t.Fatalf("run_script = %v", r)
+	}
+}
+
+// TestKnotSpaceRestricted pins that get and list say whether a space is
+// restricted.
+func TestKnotSpaceRestricted(t *testing.T) {
+	_, run := libEnv(t, map[string]string{
+		"GET /api/users/whoami": `{"user_id":"u1"}`,
+		"GET /api/spaces":       `{"spaces":[{"space_id":"s1","name":"web","restricted":true},{"space_id":"s2","name":"db"}]}`,
+		"GET /api/spaces/web":   `{"space_id":"s1","name":"web","restricted":true}`,
+	}, nil)
+	r := mustRun(t, run, `
+import knot.space as space
+result = {"get": space.get("web")["restricted"], "list": [s["restricted"] for s in space.list()]}
+`)
+	if l, ok := r["list"].([]interface{}); r["get"] != true || !ok || len(l) != 2 || l[0] != true || l[1] != false {
+		t.Fatalf("restricted = %v", r)
 	}
 }
