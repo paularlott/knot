@@ -493,6 +493,8 @@ func (db *PostgresDriver) initialize() error {
 		return err
 	}
 
+	db.repairSpaceNames()
+
 	// Add a task to clean up expired data
 	db.logger.Debug("starting database garbage collection")
 	cfg := config.GetServerConfig()

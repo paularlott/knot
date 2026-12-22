@@ -123,6 +123,7 @@ func (db *RedisDbDriver) Connect() error {
 	if err := db.migrateSpaceShares(); err != nil {
 		return err
 	}
+	db.repairSpaceNames()
 
 	// Monitor the connection and reconnect if the connection is lost
 	go func() {

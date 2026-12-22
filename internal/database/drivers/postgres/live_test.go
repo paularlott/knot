@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -544,5 +546,228 @@ func TestLiveSessionKeepsNewerProviderToken(t *testing.T) {
 	}
 	if got.ProviderToken != "new" || got.ProviderTokenAt != replaced.ProviderTokenAt || got.AuthProvider != "corp" {
 		t.Errorf("session = %+v, want the newer grant kept", got)
+	}
+}
+
+// liveSpaceRows returns every row of the spaces table, to see what changed.
+func liveSpaceRows(t *testing.T, db *PostgresDriver) string {
+	t.Helper()
+	var rows string
+	if err := db.connection.QueryRow("SELECT COALESCE(string_agg(s::text, E'\n' ORDER BY space_id), '') FROM spaces s").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	return rows
+}
+
+// saveOldSpace saves a space and then gives it its names directly, as earlier
+// versions allowed names differing only by case.
+func saveOldSpace(t *testing.T, db *PostgresDriver, space *model.Space, name string, altNames ...string) {
+	t.Helper()
+	space.Name = "tmp-" + space.Id
+	space.CreatedAt = time.Now()
+	space.UpdatedAt = hlc.FromTime(time.Now().Add(-time.Hour))
+	if err := db.SaveSpace(space, nil); err != nil {
+		t.Fatalf("SaveSpace: %v", err)
+	}
+	if _, err := db.connection.Exec("UPDATE spaces SET name = ? WHERE space_id = ?", name, space.Id); err != nil {
+		t.Fatal(err)
+	}
+	for i, alt := range altNames {
+		if _, err := db.connection.Exec("INSERT INTO spaces (space_id, parent_space_id, user_id, name, description, zone, created_at, updated_at) VALUES (?, ?, ?, ?, '8080', '', now(), 0)", fmt.Sprintf("%s-alt%d", space.Id, i), space.Id, space.UserId, alt); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// Of a user's names differing only by case, each is left with one space when
+// the server starts.
+func TestLiveRepairSpaceNames(t *testing.T) {
+	type want struct {
+		changed  bool
+		name     string
+		altNames []string
+	}
+	long := strings.Repeat("x", 61) + "-yz"
+	tests := []struct {
+		name   string
+		spaces map[string][]string // ID to name and alt names
+		edit   func(id string, space *model.Space)
+		sql    string
+		want   map[string]want
+		lookup map[string]string
+	}{
+		{
+			name:   "lower case keeps the name",
+			spaces: map[string][]string{"s1": {"App"}, "s2": {"app"}, "s3": {"other", "App-1"}},
+			want:   map[string]want{"s1": {true, "App-2", nil}, "s2": {false, "app", nil}, "s3": {false, "other", []string{"App-1"}}},
+			lookup: map[string]string{"app": "s2", "app-1": "s3", "app-2": "s1"},
+		},
+		{
+			name:   "no lower case one",
+			spaces: map[string][]string{"s1": {"App"}, "s2": {"APP"}, "s3": {"aPP"}},
+			want:   map[string]want{"s1": {false, "App", nil}, "s2": {true, "APP-1", nil}, "s3": {true, "aPP-2", nil}},
+			lookup: map[string]string{"app": "s1", "app-1": "s2", "app-2": "s3"},
+		},
+		{
+			name:   "length limit",
+			spaces: map[string][]string{"s1": {long}, "s2": {strings.ToUpper(long)}},
+			want:   map[string]want{"s1": {false, long, nil}, "s2": {true, strings.Repeat("X", 61) + "-1", nil}},
+		},
+		{
+			name:   "name before alt name",
+			spaces: map[string][]string{"s1": {"other", "app", "web"}, "s2": {"App"}},
+			want:   map[string]want{"s1": {true, "other", []string{"web"}}, "s2": {false, "App", nil}},
+			lookup: map[string]string{"app": "s2", "web": "s1"},
+		},
+		{
+			name:   "two alt names",
+			spaces: map[string][]string{"s1": {"one", "Web", "api"}, "s2": {"two", "web"}},
+			want:   map[string]want{"s1": {true, "one", []string{"api"}}, "s2": {false, "two", []string{"web"}}},
+			lookup: map[string]string{"web": "s2", "api": "s1"},
+		},
+		{
+			name:   "within one space",
+			spaces: map[string][]string{"s1": {"App", "app", "Web", "web"}},
+			want:   map[string]want{"s1": {true, "App", []string{"web"}}},
+			lookup: map[string]string{"app": "s1", "web": "s1"},
+		},
+		{
+			name:   "deleted spaces and their alt names",
+			spaces: map[string][]string{"s1": {"App", "Web"}, "s2": {"app", "web"}, "s3": {"gone", "APP"}},
+			sql:    "UPDATE spaces SET is_deleted = TRUE WHERE space_id = 's2'; DELETE FROM spaces WHERE space_id = 's3'",
+			want:   map[string]want{"s1": {false, "App", []string{"Web"}}},
+		},
+		{
+			name:   "other users",
+			spaces: map[string][]string{"s1": {"App"}, "s2": {"app"}},
+			edit: func(id string, space *model.Space) {
+				if id == "s2" {
+					space.UserId = "u2"
+					space.Shares = []string{"u1"}
+				}
+			},
+			want: map[string]want{"s1": {false, "App", nil}, "s2": {false, "app", nil}},
+		},
+		{
+			name:   "rename blocked",
+			spaces: map[string][]string{"s1": {"app"}, "s2": {"App"}, "s3": {"APP"}, "s4": {"aPp"}, "s5": {"apP"}},
+			edit: func(id string, space *model.Space) {
+				switch id {
+				case "s2":
+					space.PoolId = "p1"
+				case "s3":
+					space.Stack, space.StackPrefix = "st", "app"
+				case "s4":
+					space.TemplateId, space.TemplateHash = "named", "h"
+				case "s5":
+					space.TemplateId, space.TemplateHash = "plain", "h"
+				}
+			},
+			want: map[string]want{"s1": {false, "app", nil}, "s2": {false, "App", nil}, "s3": {false, "APP", nil}, "s4": {false, "aPp", nil}, "s5": {true, "apP-1", nil}},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			db := newLiveDriver(t)
+			for _, template := range []*model.Template{{Id: "plain", Name: "plain"}, {Id: "named", Name: "named", Volumes: "volumes:\n  ${{ .space.name }}-home:"}} {
+				if err := db.SaveTemplate(template, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for id, names := range tt.spaces {
+				space := &model.Space{Id: id, UserId: "u1"}
+				if tt.edit != nil {
+					tt.edit(id, space)
+				}
+				saveOldSpace(t, db, space, names[0], names[1:]...)
+			}
+			for _, stmt := range strings.Split(tt.sql, ";") {
+				if _, err := db.connection.Exec(stmt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := map[string]*model.Space{}
+			for id := range tt.want {
+				before[id], _ = db.GetSpace(id)
+			}
+			rows := liveSpaceRows(t, db)
+
+			if err := db.initialize(); err != nil {
+				t.Fatalf("initialize: %v", err)
+			}
+			repaired := liveSpaceRows(t, db)
+			anyChanged := false
+			for id, want := range tt.want {
+				got, err := db.GetSpace(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var altNames []string
+				for _, alt := range got.AltNames {
+					altNames = append(altNames, alt.Name)
+				}
+				if got.Name != want.name || !slices.Equal(altNames, want.altNames) {
+					t.Errorf("%s = %s %v, want %s %v", id, got.Name, altNames, want.name, want.altNames)
+				}
+				if changed := got.UpdatedAt.After(before[id].UpdatedAt); changed != want.changed {
+					t.Errorf("%s UpdatedAt changed = %v, want %v", id, changed, want.changed)
+				}
+				anyChanged = anyChanged || want.changed
+			}
+			if !anyChanged && repaired != rows {
+				t.Errorf("rows changed:\n%s\n%s", rows, repaired)
+			}
+			for name, id := range tt.lookup {
+				if s, err := db.GetSpaceByName("u1", name); err != nil || s.Id != id {
+					t.Errorf("GetSpaceByName(%s) = %+v %v, want %s", name, s, err, id)
+				}
+			}
+
+			// The next start has nothing to do, and the spaces can be saved.
+			if err := db.initialize(); err != nil {
+				t.Fatalf("initialize again: %v", err)
+			}
+			if again := liveSpaceRows(t, db); again != repaired {
+				t.Errorf("a second repair made changes:\n%s\n%s", repaired, again)
+			}
+			for id := range tt.want {
+				space, _ := db.GetSpace(id)
+				if err := db.SaveSpace(space, nil); err != nil {
+					t.Errorf("SaveSpace %s after the repair: %v", id, err)
+				}
+			}
+		})
+	}
+}
+
+// Servers sharing the database can start together: each clash is put right
+// once.
+func TestLiveRepairSpaceNamesTogether(t *testing.T) {
+	db := newLiveDriver(t)
+	const users = 10
+	for i := range users {
+		userId := fmt.Sprintf("u%d", i)
+		saveOldSpace(t, db, &model.Space{Id: userId + "-a", UserId: userId}, "App", "Web")
+		saveOldSpace(t, db, &model.Space{Id: userId + "-b", UserId: userId}, "app", "web")
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			<-start
+			db.repairSpaceNames()
+		})
+	}
+	close(start)
+	wg.Wait()
+	for i := range users {
+		a, errA := db.GetSpace(fmt.Sprintf("u%d-a", i))
+		b, errB := db.GetSpace(fmt.Sprintf("u%d-b", i))
+		if errA != nil || errB != nil {
+			t.Fatal(errA, errB)
+		}
+		if a.Name != "App-1" || len(a.AltNames) != 0 || b.Name != "app" || len(b.AltNames) != 1 {
+			t.Errorf("after repairs together: %s %v and %s %v", a.Name, a.AltNames, b.Name, b.AltNames)
+		}
 	}
 }

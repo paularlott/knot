@@ -58,56 +58,78 @@ func (db *RedisDbDriver) nameIndexEntry(userId, name string) (string, error) {
 	return id, convertRedisError(err)
 }
 
-// nameTaken says whether another space has the name in the index. An entry for
-// a space that is gone, or no longer has the name, is stale and doesn't count.
-func (db *RedisDbDriver) nameTaken(userId, name, spaceId string) (bool, error) {
+// nameHolder returns the other space that has the name in the index, nil when
+// there is none. An entry for a space that is gone, or no longer has the name,
+// is stale and doesn't count.
+func (db *RedisDbDriver) nameHolder(userId, name, spaceId string) (*model.Space, error) {
 	id, err := db.nameIndexEntry(userId, name)
 	if err != nil || id == "" || id == spaceId {
-		return false, err
+		return nil, err
 	}
 
 	space, err := db.GetSpace(id)
 	if errors.Is(err, errSpaceNotFound) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
-	return space.UserId == userId && spaceHasName(space, name), nil
+	if space.UserId != userId || !spaceHasName(space, name) {
+		return nil, nil
+	}
+	return space, nil
+}
+
+// lostAltName is an alt name taken off a space as another space has it.
+type lostAltName struct {
+	name   string
+	holder *model.Space
 }
 
 // spaceNameChanges returns the names to add to and remove from the name index
 // when existingSpace, nil if new to the user, is saved as space. A name the
-// space gains must be free. One it already had but which has since gone to
-// another space stays on the record, and the entry stays with the other space,
-// so that saving something else doesn't fail.
-func (db *RedisDbDriver) spaceNameChanges(space, existingSpace *model.Space, saveAltNames bool) (add, remove []string, err error) {
-	addName := func(name string, had bool) error {
-		taken, err := db.nameTaken(space.UserId, name, space.Id)
-		if err != nil {
-			return err
-		}
-		if !taken {
-			add = append(add, name)
-		} else if !had {
-			return fmt.Errorf("space name already used")
-		}
-		return nil
-	}
-
+// space gains must be free. An alt name it already had but which has since gone
+// to another space is dropped from space and returned in lost.
+func (db *RedisDbDriver) spaceNameChanges(space, existingSpace *model.Space, saveAltNames bool) (add, remove []string, lost []lostAltName, err error) {
 	if !space.IsDeleted {
-		if err := addName(space.Name, existingSpace != nil && strings.EqualFold(existingSpace.Name, space.Name)); err != nil {
-			return nil, nil, err
+		holder, err := db.nameHolder(space.UserId, space.Name, space.Id)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if holder == nil {
+			add = append(add, space.Name)
+		} else if existingSpace == nil || !strings.EqualFold(existingSpace.Name, space.Name) {
+			return nil, nil, nil, fmt.Errorf("space name already used")
 		}
 
 		if saveAltNames {
+			kept := make([]model.AltNameEntry, 0, len(space.AltNames))
 			for _, name := range space.AltNames {
+				holder, err := db.nameHolder(space.UserId, name.Name, space.Id)
+				if err != nil {
+					return nil, nil, nil, err
+				}
+				if holder == nil {
+					add = append(add, name.Name)
+					kept = append(kept, name)
+					continue
+				}
+
 				had := existingSpace != nil && slices.ContainsFunc(existingSpace.AltNames, func(altName model.AltNameEntry) bool {
 					return strings.EqualFold(altName.Name, name.Name)
 				})
-				if err := addName(name.Name, had); err != nil {
-					return nil, nil, err
+				if !had {
+					return nil, nil, nil, fmt.Errorf("space name already used")
 				}
+				lost = append(lost, lostAltName{name: name.Name, holder: holder})
+			}
+
+			// The record now differs from the one given, which may have come
+			// from another server: make it just newer, so that server takes it
+			// but any later edit still wins.
+			if len(lost) > 0 {
+				space.AltNames = kept
+				space.UpdatedAt++
 			}
 		}
 	}
@@ -124,7 +146,7 @@ func (db *RedisDbDriver) spaceNameChanges(space, existingSpace *model.Space, sav
 			}
 			id, err := db.nameIndexEntry(space.UserId, name)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, nil, err
 			}
 			if id == space.Id {
 				remove = append(remove, name)
@@ -132,19 +154,25 @@ func (db *RedisDbDriver) spaceNameChanges(space, existingSpace *model.Space, sav
 		}
 	}
 
-	return add, remove, nil
+	return add, remove, lost, nil
 }
 
 func (db *RedisDbDriver) SaveSpace(space *model.Space, updateFields []string) error {
-	space.NormalizeShares()
-	space.NormalizeDependsOn()
-
 	// Grab a mutex lock on the redis database, automatically release on function exit
 	err := db.mutexLock()
 	if err != nil {
 		return err
 	}
 	defer db.mutexUnlock()
+
+	return db.saveSpaceLocked(space, updateFields)
+}
+
+// saveSpaceLocked is SaveSpace for a caller that holds the write lock.
+func (db *RedisDbDriver) saveSpaceLocked(space *model.Space, updateFields []string) error {
+	space.NormalizeShares()
+	space.NormalizeDependsOn()
+	caller := space
 
 	// Load the existing space
 	existingSpace, _ := db.GetSpace(space.Id)
@@ -162,7 +190,7 @@ func (db *RedisDbDriver) SaveSpace(space *model.Space, updateFields []string) er
 		util.CopyFields(space, &stored, updateFields)
 	}
 	saveAltNames := previous == nil || len(updateFields) == 0 || util.InArray(updateFields, "AltNames")
-	addNames, removeNames, err := db.spaceNameChanges(&stored, previous, saveAltNames)
+	addNames, removeNames, lost, err := db.spaceNameChanges(&stored, previous, saveAltNames)
 	if err != nil {
 		return err
 	}
@@ -184,13 +212,10 @@ func (db *RedisDbDriver) SaveSpace(space *model.Space, updateFields []string) er
 		}
 	}
 
-	// Apply changes from space to existing space if doing partial update
-	if existingSpace != nil && len(updateFields) > 0 {
-		util.CopyFields(space, existingSpace, updateFields)
-		space = existingSpace
-		space.NormalizeShares()
-		space.NormalizeDependsOn()
-	}
+	// Save the record with any changes applied
+	space = &stored
+	space.NormalizeShares()
+	space.NormalizeDependsOn()
 
 	data, err := json.Marshal(space)
 	if err != nil {
@@ -232,6 +257,15 @@ func (db *RedisDbDriver) SaveSpace(space *model.Space, updateFields []string) er
 	err = db.set(context.Background(), fmt.Sprintf("%sSpacesByTemplateId:%s:%s", db.prefix, space.TemplateId, space.Id), space.Id, 0)
 	if err != nil {
 		return err
+	}
+
+	// The caller goes on to use the space, so it loses the names too
+	if len(lost) > 0 {
+		caller.AltNames = slices.Clone(stored.AltNames)
+		caller.UpdatedAt = stored.UpdatedAt
+		for _, l := range lost {
+			db.logger.Warn("removed alternative name in use by another space", "name", l.name, "space", caller.Name, "space_id", caller.Id, "used_by", l.holder.Name, "used_by_id", l.holder.Id)
+		}
 	}
 
 	return nil
