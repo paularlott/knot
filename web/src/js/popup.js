@@ -110,14 +110,16 @@ export const popup = {
   },
 
   openCodeServer(spaceId, domain, username, spaceName) {
+    if (!domain) {
+      window.knotToast("Code-server needs a wildcard domain, and this server doesn't have one set.", 'error');
+      return false;
+    }
     const subdomain = `${window.location.protocol}//${hostLabel(username, spaceName, "code")}`;
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
     const portSuffix = window.location.port ? `:${window.location.port}` : '';
 
-    // Without a wildcard domain the server's own page says it needs one.
-    const url = domain ? domain.replace(/^\*/, subdomain) + portSuffix : `/proxy/spaces/${spaceId}/code-server/`;
-    window.open(url, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
+    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
     return false;
   },
 

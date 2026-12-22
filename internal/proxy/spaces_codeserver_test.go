@@ -178,10 +178,6 @@ func (f *codeServerFixture) host(port string) string {
 	return hostlabel.Label(f.owner.Username, f.space.Name, port) + ".knot.example.com"
 }
 
-func (f *codeServerFixture) oldURL() string {
-	return "http://knot.example.com/proxy/spaces/" + f.space.Id + "/code-server/"
-}
-
 func (f *codeServerFixture) dial(string, string) (net.Conn, error) {
 	return net.Dial("tcp", f.knot.Listener.Addr().String())
 }
@@ -209,52 +205,19 @@ func (f *codeServerFixture) get(c *http.Client, u string) (int, string, *http.Re
 	return resp.StatusCode, string(body), resp
 }
 
-// An old address ends, through the handoff, at the space's own host, and
-// nothing from the space is served on knot's.
-func TestCodeServerOldAddress(t *testing.T) {
+// Code-server is only on its own host: served on knot's, it would share knot's
+// origin.
+func TestCodeServerNotOnKnotsHost(t *testing.T) {
 	f := newCodeServerFixture(t)
 	browser, _ := f.browser(f.owner)
-
-	noFollow := *browser
-	noFollow.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	for path, want := range map[string]string{
-		"":                    "/",
-		"?folder=/home/x":     "/?folder=/home/x",
-		"static/a.js":         "/static/a.js",
-		"/evil.example.com":   "/",
-		"%2Fevil.example.com": "/",
-		"@evil.example.com":   "/@evil.example.com",
-	} {
-		code, body, resp := f.get(&noFollow, f.oldURL()+path)
-		loc, _ := url.Parse(resp.Header.Get("Location"))
-		if path == "/evil.example.com" && resp.Header.Get("Location") == "/proxy/spaces/"+f.space.Id+"/code-server/evil.example.com" {
-			continue // the mux cleans the path first, on knot's own host
-		}
-		if code != http.StatusSeeOther || loc.Host != f.host("code") || loc.RequestURI() != want {
-			t.Errorf("%q = %d to %s, want %s on %s", path, code, loc, want, f.host("code"))
-		}
-		if strings.Contains(body, "code-server /") {
-			t.Errorf("%q served the space's page: %s", path, body)
+	for _, path := range []string{"", "ws", "static/a.js", "?folder=/home/x"} {
+		u := "http://knot.example.com/proxy/spaces/" + f.space.Id + "/code-server/" + path
+		if code, body, resp := f.get(browser, u); code != http.StatusNotFound || resp.Request.URL.String() != u {
+			t.Errorf("%q = %d %q at %s", path, code, body, resp.Request.URL)
 		}
 	}
 	if n := f.served.Load(); n != 0 {
-		t.Fatalf("the old address reached the space %d times", n)
-	}
-
-	code, body, resp := f.get(browser, f.oldURL()+"?folder=/home/x")
-	if code != http.StatusOK || body != "code-server /?folder=/home/x" || resp.Request.URL.Host != f.host("code") {
-		t.Fatalf("followed = %d %q at %s", code, body, resp.Request.URL)
-	}
-
-	// Someone it isn't shared with learns nothing of the space.
-	stranger, _ := f.browser(f.stranger)
-	if code, _, _ := f.get(stranger, f.oldURL()); code != http.StatusNotFound {
-		t.Errorf("stranger = %d, want 404", code)
-	}
-
-	config.GetServerConfig().WildcardDomain = ""
-	if code, body, _ := f.get(browser, f.oldURL()); code != http.StatusNotFound || !strings.Contains(body, "needs a wildcard domain") {
-		t.Errorf("without a wildcard domain = %d %q", code, body)
+		t.Errorf("the space was reached %d times", n)
 	}
 }
 
@@ -414,21 +377,6 @@ func TestSignInHostTokens(t *testing.T) {
 	}
 }
 
-func TestCodeServerHostPort(t *testing.T) {
-	for _, tc := range []struct{ url, wildcard, want string }{
-		{"https://knot.example.com", "*.knot.example.com", "alice--box--code.knot.example.com"},
-		{"https://knot.example.com:3000", "*.knot.example.com", "alice--box--code.knot.example.com:3000"},
-		{"https://knot.example.com:3000", "*.knot.example.com:8443", "alice--box--code.knot.example.com:8443"},
-	} {
-		cfg := withVNCConfig(t)
-		cfg.URL, cfg.WildcardDomain = tc.url, tc.wildcard
-		got := codeServerHost(cfg, "Alice", "Box")
-		if got != tc.want || !isSignInHost(cfg, got) {
-			t.Errorf("%s, %s: %s, want %s", tc.url, tc.wildcard, got, tc.want)
-		}
-	}
-}
-
 // The hosts of an owner whose username has a dot work, for them and those
 // they share with, and no kind of host can set a cookie knot reads.
 func TestDottedUsernameHosts(t *testing.T) {
@@ -450,7 +398,6 @@ func TestDottedUsernameHosts(t *testing.T) {
 			"http://" + f.host("vnc") + "/",
 			"http://" + f.host("code") + "/",
 			"http://" + hostlabel.DefaultLabel(f.owner.Username, f.space.Name) + ".knot.example.com/",
-			f.oldURL(),
 		} {
 			code, body, resp := f.get(browser, u)
 			if code != http.StatusOK || body != "code-server /" {

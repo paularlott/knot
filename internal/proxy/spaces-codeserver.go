@@ -1,21 +1,14 @@
 package proxy
 
 import (
-	"net"
 	"net/http"
 	"net/url"
-	"strings"
 
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
-	"github.com/paularlott/knot/internal/config"
-	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spaceconn"
-	"github.com/paularlott/knot/internal/util"
-	"github.com/paularlott/knot/internal/util/hostlabel"
-	"github.com/paularlott/knot/internal/util/validate"
 )
 
 // handleCodeServerProxy proxies a request to a space's code-server host,
@@ -90,65 +83,4 @@ func handleCodeServerProxy(w http.ResponseWriter, r *http.Request, host webHost)
 
 	proxy := CreateAgentReverseProxy(targetURL, stream, nil, r.Host)
 	proxy.ServeHTTP(w, r)
-}
-
-// HandleSpacesCodeServerRedirect sends the address code-server had on knot's
-// own host to its own host, with the rest of the path and the query. Nothing
-// from the space is served here: it would share knot's origin.
-func HandleSpacesCodeServerRedirect(w http.ResponseWriter, r *http.Request) {
-	spaceId := r.PathValue("space_id")
-	if !validate.UUID(spaceId) {
-		w.WriteHeader(http.StatusBadRequest)
-		return
-	}
-
-	user := r.Context().Value("user").(*model.User)
-	if !user.HasPermission(model.PermissionUseCodeServer) {
-		w.WriteHeader(http.StatusForbidden)
-		return
-	}
-
-	db := database.GetInstance()
-	space, err := db.GetSpace(spaceId)
-	if err != nil || space == nil || space.IsDeleted || (space.UserId != user.Id && !space.IsSharedWith(user.Id)) {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-
-	cfg := config.GetServerConfig()
-	if cfg.WildcardHostDomain() == "" {
-		http.Error(w, "Code-server needs a wildcard domain, and this server doesn't have one set.", http.StatusNotFound)
-		return
-	}
-	owner, err := db.GetUser(space.UserId)
-	if err != nil || owner == nil {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-	host := codeServerHost(cfg, owner.Username, space.Name)
-	if !isSignInHost(cfg, host) {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-
-	back := util.LocalRedirect(strings.TrimPrefix(r.URL.RequestURI(), "/proxy/spaces/"+spaceId+"/code-server"))
-	if !strings.HasPrefix(back, "/") {
-		back = "/"
-	}
-	w.Header().Set("Cache-Control", "no-store")
-	http.Redirect(w, r, serverScheme(cfg)+"://"+host+back, http.StatusSeeOther)
-}
-
-// codeServerHost is the host of a space's code-server, with the wildcard
-// domain's port or else that of the server's URL.
-func codeServerHost(cfg *config.ServerConfig, username, spaceName string) string {
-	host := hostlabel.Label(username, spaceName, "code") + "." + cfg.WildcardHostDomain()
-	_, port, _ := net.SplitHostPort(cfg.WildcardDomain)
-	if u, err := url.Parse(cfg.URL); port == "" && err == nil {
-		port = u.Port()
-	}
-	if port != "" {
-		host = net.JoinHostPort(host, port)
-	}
-	return host
 }
