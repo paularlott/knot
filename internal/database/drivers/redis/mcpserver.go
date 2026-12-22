@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -47,7 +48,7 @@ func (db *RedisDbDriver) GetMCPServer(id string) (*model.MCPServer, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sMCPServers:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "mcp server")
 	}
 
 	err = json.Unmarshal([]byte(v), &server)
@@ -64,6 +65,9 @@ func (db *RedisDbDriver) GetMCPServers() ([]*model.MCPServer, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sMCPServers:*", db.prefix))
 	for iter.Next(context.Background()) {
 		server, err := db.GetMCPServer(iter.Val()[len(fmt.Sprintf("%sMCPServers:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/util/netguard"
 )
 
 // shrinkRetryDelays makes the delivery retry back-off negligible for the
@@ -566,5 +568,41 @@ func TestSharedSpaceEventUsesRaisersRights(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	if _, ok := pc.get("space-owner/on_event"); !ok || pc.count() != 1 {
 		t.Fatalf("calls = %v, want only the owner's own method", pc.params)
+	}
+}
+
+// A webhook goes anywhere but a cloud provider's metadata service, whether or
+// not it checks certificates, and also when it is redirected there.
+func TestDeliverWebhookRefusesMetadataServices(t *testing.T) {
+	const metadata = "http://169.254.169.254/latest/meta-data/"
+	received := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, metadata, http.StatusTemporaryRedirect)
+			return
+		}
+		received++
+	}))
+	defer srv.Close()
+
+	d := newTestDispatcher()
+	d.httpClient, d.insecureClient = GetEventDispatcher().httpClient, GetEventDispatcher().insecureClient
+	for _, skipVerify := range []bool{false, true} {
+		deliver := func(url string) error {
+			sink := webhookSink("guarded", url, "{}")
+			sink.Webhook.SkipTLSVerify = skipVerify
+			return d.deliverWebhook(&deliveryTask{sink: sink, envelope: deliveryEnvelope("evt-guarded")})
+		}
+		if err := deliver(srv.URL); err != nil {
+			t.Errorf("a private address: %v", err)
+		}
+		for _, url := range []string{metadata, srv.URL + "/redirect"} {
+			if err := deliver(url); !errors.Is(err, netguard.ErrNotAllowed) {
+				t.Errorf("%s, skipping verification %v: %v", url, skipVerify, err)
+			}
+		}
+	}
+	if received != 2 {
+		t.Errorf("received %d, want 2", received)
 	}
 }

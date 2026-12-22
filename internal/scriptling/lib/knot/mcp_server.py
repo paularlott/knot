@@ -70,7 +70,8 @@ def list(user_id=None):
 
     Args:
         user_id: Optional user ID whose servers to list; needs the manage MCP
-            servers permission. Default: the current user's servers.
+            servers permission, and leaves out args and env and all of url
+            after the host. Default: the current user's servers.
 
     Returns:
         A list of dicts sorted by namespace, each containing:
@@ -124,7 +125,8 @@ def create(namespace, url="", command="", args=None, env=None, auth_type="", tok
     """Add a remote MCP server for the current user and return its ID.
 
     Give url for an HTTP(S) server or command (with args and env) for a stdio
-    server. Needs the manage MCP servers permission.
+    server. A command runs on the knot server, so only an admin can give one,
+    or any user on a leaf node.
 
     Args:
         namespace: Prefix for the server's tools; unique among your servers
@@ -148,7 +150,7 @@ def create(namespace, url="", command="", args=None, env=None, auth_type="", tok
 
     Raises:
         Exception if neither url nor command is given, the namespace is taken
-        or invalid, you lack the permission, or on API error
+        or invalid, you may not give a command, or on API error
     """
     response = api.post("/api/mcp-servers", {
         "namespace": namespace,
@@ -176,7 +178,9 @@ def update(namespace_or_id, namespace=None, url=None, command=None, args=None, e
     """Update a remote MCP server; only the arguments given change.
 
     Args are as for create(); namespace renames the server. Stored tokens
-    are kept unless new values are given.
+    are kept unless new values are given. Only an admin, or any user on a leaf
+    node, can change command, args or env. The manage MCP servers permission
+    allows enabled=False, and no other change, on another user's server.
 
     Args:
         namespace_or_id: The server's current namespace or UUID
@@ -223,7 +227,8 @@ def update(namespace_or_id, namespace=None, url=None, command=None, args=None, e
 
 
 def delete(namespace_or_id):
-    """Delete a remote MCP server.
+    """Delete a remote MCP server; another user's needs the manage MCP servers
+    permission.
 
     Args:
         namespace_or_id: The server's namespace or UUID

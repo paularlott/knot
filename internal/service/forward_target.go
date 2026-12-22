@@ -181,6 +181,12 @@ func poolNameFromRef(ref string) string {
 	return ref
 }
 
+// MayForwardPort reports whether a user may reach a space's port with a port
+// forward.
+func MayForwardPort(user *model.User, space *model.Space, port uint16) bool {
+	return authorizeForwardPort(user, space, port) == nil
+}
+
 // authorizeForwardPort applies the single access rule: owners reach any
 // port, everyone else only ports the space's template declares shared.
 func authorizeForwardPort(requester *model.User, space *model.Space, port uint16) *ForwardTargetError {

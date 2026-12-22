@@ -66,7 +66,7 @@ func BuildStackVariableData(space *model.Space, variables map[string]interface{}
 
 	stack := make(map[string]interface{})
 	for _, sib := range siblings {
-		if sib == nil || sib.IsDeleted || sib.Stack != space.Stack {
+		if sib == nil || sib.IsDeleted || sib.UserId != space.UserId || sib.Stack != space.Stack {
 			continue
 		}
 

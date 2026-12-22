@@ -99,3 +99,29 @@ func TestResolveMethodGroupsDedupesAndStripsEmpty(t *testing.T) {
 		t.Errorf("expected [g-3b] after stripping empties, got %v", got)
 	}
 }
+
+// A deleted group is kept as a record for a while: a method's group is the
+// live one of that name, wherever the deleted one is in the list, and a
+// deleted group alone, by name or ID, is unknown.
+func TestResolveMethodGroupsSkipsDeleted(t *testing.T) {
+	live := &model.Group{Id: "g-live", Name: "ops"}
+	gone := &model.Group{Id: "g-gone", Name: "ops", IsDeleted: true}
+	resolve := func(group string, groups ...*model.Group) ([]string, error) {
+		reg := &methods.Registration{Methods: []methods.MethodDefinition{
+			{Name: "search", Scope: methods.ScopeShared, Groups: []string{group}},
+		}}
+		err := resolveMethodGroups(&fakeGroupsDB{groups: groups}, reg)
+		return reg.Methods[0].Groups, err
+	}
+
+	for _, groups := range [][]*model.Group{{live, gone}, {gone, live}} {
+		if got, err := resolve("ops", groups...); err != nil || len(got) != 1 || got[0] != "g-live" {
+			t.Errorf("ops with %s first = %v, %v, want g-live", groups[0].Id, got, err)
+		}
+	}
+	for _, group := range []string{"ops", "g-gone"} {
+		if got, err := resolve(group, gone); err == nil {
+			t.Errorf("deleted group %q = %v, want an error", group, got)
+		}
+	}
+}

@@ -7,7 +7,8 @@
 // A label that fits is the names as they are, lowercased. One that does
 // not keeps as much of the space's, alt name's or pool's name as fits,
 // then a hyphen and a hash of the whole name, which the proxy matches the
-// name by.
+// name by. A username with a dot, which would add a label, is replaced by a
+// form without one, see UserPart.
 package hostlabel
 
 import (
@@ -22,10 +23,41 @@ const MaxLen = 63
 // hashLen is the length of the hash that ends a shortened name.
 const hashLen = 8
 
+// A username with a dot is written as dottedMark, up to maxDotted characters
+// of it, a hyphen and its hash. Usernames start with a letter, so no one can
+// have a username that is taken for another's written this way.
+const (
+	dottedMark = "0-"
+	maxDotted  = 24
+)
+
+// UserPart is a username as a host's label holds it: lowercased, and one
+// with a dot as a form that has none, john.smith as
+// 0-john-smith-f10b01a9.
+func UserPart(user string) string {
+	user = strings.ToLower(user)
+	if !strings.Contains(user, ".") {
+		return user
+	}
+	// Runs of dots and hyphens become one hyphen, as "--" separates the
+	// label's parts.
+	name := strings.Join(strings.FieldsFunc(user, func(r rune) bool { return r == '.' || r == '-' }), "-")
+	if len(name) > maxDotted {
+		name = strings.TrimRight(name[:maxDotted], "-")
+	}
+	return dottedMark + name + "-" + Hash(user)
+}
+
+// DottedUser says whether part, the username in a host's label, stands for
+// a username with a dot.
+func DottedUser(part string) bool {
+	return strings.HasPrefix(part, dottedMark) && Shortened(part)
+}
+
 // Label is the label of the host for a user's space, alt name or pool and
-// a port, a number or "vnc".
+// a port, a number, "vnc" or "code".
 func Label(user, name, port string) string {
-	user, name, port = strings.ToLower(user), strings.ToLower(name), strings.ToLower(port)
+	user, name, port = UserPart(user), strings.ToLower(name), strings.ToLower(port)
 	full := user + "--" + name + "--" + port
 	if len(full) <= MaxLen {
 		return full
@@ -36,7 +68,7 @@ func Label(user, name, port string) string {
 // DefaultLabel is the label of the host for the default web port of a
 // user's space, alt name or pool: <user>--<name>.
 func DefaultLabel(user, name string) string {
-	user, name = strings.ToLower(user), strings.ToLower(name)
+	user, name = UserPart(user), strings.ToLower(name)
 	full := user + "--" + name
 	if len(full) <= MaxLen {
 		return full

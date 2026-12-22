@@ -106,7 +106,7 @@ func (c *Cluster) mergeCommands(commands []*model.Command) error {
 
 	for _, command := range commands {
 		if localCommand, ok := localCommandsMap[command.Id]; ok {
-			if command.UpdatedAt.After(localCommand.UpdatedAt) {
+			if supersedes(command.UpdatedAt, localCommand.UpdatedAt, command.IsDeleted, localCommand.IsDeleted) {
 				if err := db.SaveCommand(command, nil); err != nil {
 					c.logger.Error("Failed to update command", "error", err, "name", command.Name)
 				}

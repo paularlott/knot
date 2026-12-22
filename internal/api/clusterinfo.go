@@ -18,7 +18,7 @@ import (
 func HandleGetClusterNode(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetServerConfig()
 	clusterKey := r.Header.Get("X-Cluster-Key")
-	if clusterKey != cfg.Cluster.Key {
+	if clusterKey == "" || clusterKey != cfg.Cluster.Key {
 		rest.WriteResponse(http.StatusUnauthorized, w, r, ErrorResponse{Error: "unauthorized"})
 		return
 	}

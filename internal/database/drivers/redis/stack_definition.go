@@ -3,7 +3,9 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/paularlott/knot/internal/database/model"
@@ -47,7 +49,7 @@ func (db *RedisDbDriver) GetStackDefinition(id string) (*model.StackDefinition, 
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sStackDefs:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "stack definition")
 	}
 
 	err = json.Unmarshal([]byte(v), def)
@@ -59,18 +61,24 @@ func (db *RedisDbDriver) GetStackDefinition(id string) (*model.StackDefinition, 
 }
 
 func (db *RedisDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error) {
+	defs, err := db.GetStackDefinitionsWithDeleted()
+	return slices.DeleteFunc(defs, func(def *model.StackDefinition) bool { return def.IsDeleted }), err
+}
+
+func (db *RedisDbDriver) GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) {
 	var defs []*model.StackDefinition
 
 	iter := db.scan(context.Background(), fmt.Sprintf("%sStackDefs:*", db.prefix))
 	for iter.Next(context.Background()) {
 		def, err := db.GetStackDefinition(iter.Val()[len(fmt.Sprintf("%sStackDefs:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}
 
-		if !def.IsDeleted {
-			defs = append(defs, def)
-		}
+		defs = append(defs, def)
 	}
 	if err := iter.Err(); err != nil {
 		return nil, err

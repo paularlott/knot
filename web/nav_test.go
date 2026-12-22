@@ -42,19 +42,17 @@ func TestBuildNav_LeafNode_TemplatesAndVariablesInWorkspace(t *testing.T) {
 	assertEqual(t, []string{"/audit-logs"}, urls(section(sections, navAdmin)), "leaf admin")
 }
 
-func TestBuildNav_EmptySectionsHidden(t *testing.T) {
+func TestBuildNav_NoPermissions(t *testing.T) {
 	model.SetRoleCache(nil)
 	plain := &model.User{Id: "u2", Username: "plain", Active: true}
 	cfg := &config.ServerConfig{}
 
-	// No permissions: only API Tokens, so only Workspace.
+	// No permissions: only API Tokens and MCP Servers.
 	sections := buildNav(plain, cfg, true)
-	assertEqual(t, []string{navWorkspace}, sectionKeys(sections), "sections for a user with no permissions")
+	assertEqual(t, []string{navWorkspace, navBuild}, sectionKeys(sections), "sections for a user with no permissions")
 
 	cfg.UI.HideAPITokens = true
-	if sections := buildNav(plain, cfg, true); len(sections) != 0 {
-		t.Fatalf("expected no sections, got %v", sectionKeys(sections))
-	}
+	assertEqual(t, []string{navBuild}, sectionKeys(buildNav(plain, cfg, true)), "an empty section is hidden")
 }
 
 func TestResolveNav_NoStars(t *testing.T) {

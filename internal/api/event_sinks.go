@@ -220,6 +220,11 @@ func HandleCreateEventSink(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if request.SinkType == "script" && !service.CanUserUseScriptId(user, request.ScriptId) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to use this script"})
+		return
+	}
+
 	sink := model.NewEventSink(
 		request.Name,
 		request.Description,
@@ -307,6 +312,12 @@ func HandleUpdateEventSink(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+	}
+
+	// A script the sink already runs may stay.
+	if request.SinkType == "script" && (sink.SinkType != "script" || request.ScriptId != sink.ScriptId) && !service.CanUserUseScriptId(user, request.ScriptId) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to use this script"})
+		return
 	}
 
 	sink.Name = request.Name

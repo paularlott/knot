@@ -75,6 +75,7 @@ def _parse_space(space):
         "startup_script_id": space.get("startup_script_id", ""),
         "stack": space.get("stack", ""),
         "healthy": space.get("healthy", True),
+        "restricted": space.get("restricted", False),
         "resource_usage": space.get("resource_usage"),
     }
 
@@ -854,6 +855,7 @@ def run_script(name, script_name, args=None):
     Returns:
         A dict containing:
         - output: Script output
+        - error: Error message (empty string on success)
         - exit_code: Script exit code
 
     Raises:
@@ -867,6 +869,7 @@ def run_script(name, script_name, args=None):
     response = api.post(f"/api/spaces/{_enc(name)}/execute-script", body, timeout=_SCRIPT_TIMEOUT)
     return {
         "output": response.get("output", ""),
+        "error": response.get("error", ""),
         "exit_code": response.get("exit_code", 0)
     }
 

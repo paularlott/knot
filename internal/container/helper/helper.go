@@ -253,7 +253,9 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 			log.WithError(err).Warn("system startup script failed", "space_id", space.Id)
 		}
 		// Execute user startup script from space definition
-		if space.StartupScriptId != "" {
+		if !ownerMayRunStartupScript(space, user) {
+			log.Warn("startup script skipped: the space's owner may not run it", "script_id", space.StartupScriptId, "space_id", space.Id)
+		} else if space.StartupScriptId != "" {
 			if err := executeSpaceScript(space, template, user, space.StartupScriptId, true, 0); err != nil {
 				log.WithError(err).Warn("user startup script failed", "space_id", space.Id)
 			}
@@ -651,6 +653,23 @@ func (h *Helper) CleanupOnBoot() {
 // agent script cannot block the stop indefinitely. Startup scripts pass a zero
 // timeout (they run in the background and may take as long as they need).
 var ShutdownScriptTimeout = 60 * time.Second
+
+// ownerMayRunStartupScript reports whether the owner of a space may still run
+// its startup script: they may have lost the permission, or the script may
+// have been restricted, since it was set.
+func ownerMayRunStartupScript(space *model.Space, user *model.User) bool {
+	if space.StartupScriptId == "" {
+		return true
+	}
+	if user.Id != space.UserId {
+		owner, err := database.GetInstance().GetUser(space.UserId)
+		if err != nil || owner == nil {
+			return false
+		}
+		user = owner
+	}
+	return service.CanUserUseScriptId(user, space.StartupScriptId)
+}
 
 func executeSpaceScript(space *model.Space, template *model.Template, user *model.User, scriptId string, waitForAgent bool, timeout time.Duration) error {
 	if scriptId == "" || template.IsManual() {

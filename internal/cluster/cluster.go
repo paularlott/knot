@@ -37,6 +37,7 @@ type Cluster struct {
 	leafSessionMux   sync.RWMutex
 	leafSessions     map[uuid.UUID]*leafSession
 	spaceMergeMux    sync.Mutex
+	spaceAgentMuxes  sync.Map // a mutex for each space whose agent mergeSpaces has updated, by space id
 	spaceCleanupMux  sync.Mutex
 	spaceCleanupBusy map[string]bool
 	spaceCleanupQ    chan *spaceCleanupTask

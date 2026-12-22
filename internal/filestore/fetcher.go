@@ -191,6 +191,7 @@ func (f *fetcher) runBatch(jobs []*fetchJob) {
 	for _, j := range jobs {
 		switch {
 		case f.s.holds(j.sha):
+			f.s.settleMissing(j.sha) // it may have come another way
 			f.finish(j, nil)
 		case repl == nil:
 			f.finish(j, ErrUnavailable)
@@ -326,6 +327,7 @@ func (f *fetcher) finish(j *fetchJob, err error) {
 
 func (f *fetcher) run(j *fetchJob) {
 	if f.s.holds(j.sha) {
+		f.s.settleMissing(j.sha) // it may have come another way
 		f.finish(j, nil)
 		return
 	}

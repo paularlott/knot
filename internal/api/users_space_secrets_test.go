@@ -68,8 +68,8 @@ func TestSpaceCredentialSignInSecrets(t *testing.T) {
 			}
 
 			secret, svc := get(context.WithValue(context.WithValue(context.Background(), "user", user), "space_id", space.Id))
-			if secret != "" {
-				t.Error("TOTP secret returned to a space credential")
+			if secret != totpSecretMask {
+				t.Errorf("TOTP secret returned to a space credential as %q", secret)
 			}
 			if (svc != "") != !tc.restricted {
 				t.Errorf("service password returned = %v, restricted %v", svc != "", tc.restricted)

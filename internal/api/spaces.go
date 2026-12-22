@@ -18,6 +18,7 @@ import (
 	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/spaceutil"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util/audit"
@@ -293,6 +294,11 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("space %s not found", spaceId)})
 		return
 	}
+	// Sharing a space doesn't let the other user delete it
+	if space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("space %s not found", spaceId)})
+		return
+	}
 	spaceName := space.Name
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
@@ -482,6 +488,11 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 	shell := request.Shell
 	if shell == "" {
 		shell = user.PreferredShell
+	}
+
+	if err := checkStartupScript(request.StartupScriptId, user, r.Context().Value("user").(*model.User)); err != nil {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+		return
 	}
 
 	// Create the space
@@ -957,6 +968,19 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 	// Remove any blank alt names, any that match the primary name, and any duplicates
 	request.AltNames = removeBlankAndDuplicates(request.AltNames, request.Name)
 
+	// A startup script already set may stay, so that the space can still be
+	// edited; it is checked again before it runs.
+	if request.StartupScriptId != space.StartupScriptId {
+		owner := spaceOwner(space)
+		if owner == nil {
+			owner = user
+		}
+		if err := checkStartupScript(request.StartupScriptId, owner, user); err != nil {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+			return
+		}
+	}
+
 	// Convert custom fields
 	var customFields []model.SpaceCustomField
 	for _, field := range request.CustomFields {
@@ -1403,8 +1427,9 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	// If user doesn't own the space and doesn't have transfer permission then 404
-	if space.UserId != user.Id && !user.HasPermission(model.PermissionTransferSpaces) {
+	// The route asks for the transfer permission; another user's space also
+	// needs the manage permission, else 404
+	if space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
@@ -1516,13 +1541,19 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		// Move the space
+		// Move the space, with the volumes it has
 		oldUserId := space.UserId
-		space.Name = name
-		space.UserId = targetUserId
+		moved := *space
+		moved.Name = name
+		moved.UserId = targetUserId
+		if moved.VolumeData, err = service.RenamedVolumeData(space, &moved); err != nil {
+			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+			return
+		}
+		space = &moved
 		space.DependsOn = []string{}
 		space.UpdatedAt = hlc.Now()
-		err = db.SaveSpace(space, []string{"Name", "UserId", "DependsOn", "UpdatedAt"})
+		err = db.SaveSpace(space, []string{"Name", "UserId", "DependsOn", "VolumeData", "UpdatedAt"})
 		if err != nil {
 			log.WithError(err).Error("HandleSpaceTransfer:")
 			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
@@ -1536,6 +1567,7 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 		}
 
 		service.GetTransport().GossipSpace(space)
+		spaceconn.SpaceChanged(space.Id)
 
 		// Publish SSE event with both old and new user IDs
 		sse.PublishSpaceChangedWithShares(space.Id, space.UserId, nil, []string{user.Id})
@@ -1564,6 +1596,11 @@ func HandleSpaceAddShare(w http.ResponseWriter, r *http.Request) {
 
 	user := r.Context().Value("user").(*model.User)
 	spaceId := r.PathValue("space_id")
+
+	if !config.GetServerConfig().LeafNode && !user.HasPermission(model.PermissionShareSpaces) && !user.HasPermission(model.PermissionManageSpaces) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to share spaces"})
+		return
+	}
 
 	request := apiclient.SpaceShareUpdateRequest{}
 	err = rest.DecodeRequestBody(w, r, &request)
@@ -1800,6 +1837,8 @@ func resolveStackRequest(w http.ResponseWriter, r *http.Request) (*model.User, s
 	return user, stackName, nil
 }
 
+// stackSpaces returns the user's own spaces in the stack. Spaces shared with
+// them belong to their owner's stack, even one of the same name.
 func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	db := database.GetInstance()
 	all, err := db.GetSpacesForUser(userId)
@@ -1808,7 +1847,7 @@ func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	}
 	var result []*model.Space
 	for _, s := range all {
-		if !s.IsDeleted && s.Stack == stackName {
+		if !s.IsDeleted && s.UserId == userId && s.Stack == stackName {
 			result = append(result, s)
 		}
 	}

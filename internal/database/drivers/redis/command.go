@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -47,7 +48,7 @@ func (db *RedisDbDriver) GetCommand(id string) (*model.Command, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sCommands:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "command")
 	}
 
 	err = json.Unmarshal([]byte(v), &command)
@@ -64,6 +65,9 @@ func (db *RedisDbDriver) GetCommands() ([]*model.Command, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sCommands:*", db.prefix))
 	for iter.Next(context.Background()) {
 		command, err := db.GetCommand(iter.Val()[len(fmt.Sprintf("%sCommands:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

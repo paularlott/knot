@@ -36,7 +36,7 @@ func VisibleNavPages(user *User, cfg *config.ServerConfig, auditAvailable, plugi
 		{"/events", "Events", user.HasPermission(PermissionManageEvents) || user.HasPermission(PermissionManageGlobalEvents)},
 		{"/skills", "Skills", user.HasPermission(PermissionManageGlobalSkills) || user.HasPermission(PermissionManageOwnSkills)},
 		{"/commands", "Slash Commands", user.HasPermission(PermissionManageGlobalSlashCommands) || user.HasPermission(PermissionManageOwnSlashCommands)},
-		{"/mcp-servers", "MCP Servers", user.HasPermission(PermissionManageMCPServers) || leaf},
+		{"/mcp-servers", "MCP Servers", true},
 		{"/users", "Users", user.HasPermission(PermissionManageUsers) && !leaf},
 		{"/groups", "Groups", user.HasPermission(PermissionManageGroups) && !leaf},
 		{"/roles", "Roles", user.HasPermission(PermissionManageRoles) && !leaf},

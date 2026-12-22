@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -47,7 +48,7 @@ func (db *RedisDbDriver) GetToken(id string) (*model.Token, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sTokens:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "token")
 	}
 
 	err = json.Unmarshal([]byte(v), &token)
@@ -65,11 +66,11 @@ func (db *RedisDbDriver) GetTokensForUser(userId string) ([]*model.Token, error)
 	iter := db.scan(context.Background(), prefix+"*")
 	for iter.Next(context.Background()) {
 		token, err := db.GetToken(strings.TrimPrefix(iter.Val(), prefix))
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
-		}
-		if token == nil {
-			continue // expired between the scan and the get
 		}
 
 		tokens = append(tokens, token)
@@ -87,6 +88,9 @@ func (db *RedisDbDriver) GetTokens() ([]*model.Token, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sTokens:*", db.prefix))
 	for iter.Next(context.Background()) {
 		token, err := db.GetToken(iter.Val()[len(fmt.Sprintf("%sTokens:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

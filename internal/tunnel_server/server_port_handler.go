@@ -131,7 +131,7 @@ func HandleCreatePortTunnel(w http.ResponseWriter, r *http.Request, muxSession *
 		return err
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 
 	go func() {
@@ -145,7 +145,7 @@ func HandleCreatePortTunnel(w http.ResponseWriter, r *http.Request, muxSession *
 		}
 	}()
 
-	// Wait for the client to disconnect
+	// Wait for the client to disconnect, or its user to lose their access
 	select {
 	case <-session.muxSession.CloseChan():
 	case <-ctx.Done():

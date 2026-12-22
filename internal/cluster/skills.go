@@ -106,7 +106,7 @@ func (c *Cluster) mergeSkills(skills []*model.Skill) error {
 
 	for _, skill := range skills {
 		if localSkill, ok := localSkillsMap[skill.Id]; ok {
-			if skill.UpdatedAt.After(localSkill.UpdatedAt) {
+			if supersedes(skill.UpdatedAt, localSkill.UpdatedAt, skill.IsDeleted, localSkill.IsDeleted) {
 				if err := db.SaveSkill(skill, nil); err != nil {
 					c.logger.Error("Failed to update skill", "error", err, "name", skill.Name)
 				}

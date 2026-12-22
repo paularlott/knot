@@ -77,6 +77,13 @@ func HandleUpdateRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Permissions the role already has may stay.
+	if missing := missingPermission(user, addedTo(role.Permissions, request.Permissions),
+		addedTo(role.PluginPermissions, normalizePluginPermissions(request.PluginPermissions))); missing != "" {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "Cannot add a permission you don't have: " + missing})
+		return
+	}
+
 	role.Name = request.Name
 	role.Permissions = request.Permissions
 	role.PluginPermissions = normalizePluginPermissions(request.PluginPermissions)
@@ -114,6 +121,11 @@ func HandleCreateRole(w http.ResponseWriter, r *http.Request) {
 	err := rest.DecodeRequestBody(w, r, &request)
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	if missing := missingPermission(user, request.Permissions, normalizePluginPermissions(request.PluginPermissions)); missing != "" {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "Cannot add a permission you don't have: " + missing})
 		return
 	}
 

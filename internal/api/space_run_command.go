@@ -8,6 +8,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/knot/internal/util/validate"
 )
@@ -61,10 +62,14 @@ func HandleRunCommand(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Check permissions
-	if space.UserId != user.Id && !space.IsSharedWith(user.Id) && !user.HasPermission(model.PermissionManageSpaces) {
+	r, release, ok := spaceconn.Open(r, user, space, func(user *model.User, space *model.Space) bool {
+		return spaceconn.OwnerOrShared(user, space) || user.HasPermission(model.PermissionManageSpaces)
+	})
+	if !ok {
 		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to run commands in this space"})
 		return
 	}
+	defer release()
 
 	// Check if space is running
 	if !space.IsDeployed {

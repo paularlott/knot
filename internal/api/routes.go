@@ -140,7 +140,7 @@ func ApiRoutes(router *http.ServeMux) {
 	router.HandleFunc("POST /api/spaces/{space_id}/restart", middleware.ApiAuth(middleware.ApiPermissionUseSpaces(HandleSpaceRestart)))
 	router.HandleFunc("POST /api/spaces/{user_id}/stop-for-user", middleware.ApiAuth(middleware.ApiPermissionUseSpaces(HandleSpaceStopUsersSpaces)))
 	router.HandleFunc("POST /api/spaces/{space_id}/transfer", middleware.ApiAuth(middleware.ApiPermissionTransferSpaces(HandleSpaceTransfer)))
-	router.HandleFunc("POST /api/spaces/{space_id}/share", middleware.ApiAuth(middleware.ApiPermissionTransferSpaces(HandleSpaceAddShare)))
+	router.HandleFunc("POST /api/spaces/{space_id}/share", middleware.ApiAuth(HandleSpaceAddShare))
 	router.HandleFunc("DELETE /api/spaces/{space_id}/share", middleware.ApiAuth(middleware.ApiPermissionUseSpaces(HandleSpaceRemoveShare)))
 	router.HandleFunc("POST /api/spaces/stacks/{stack_name}/start", middleware.ApiAuth(middleware.ApiPermissionUseSpaces(HandleStackStart)))
 	router.HandleFunc("POST /api/spaces/stacks/{stack_name}/stop", middleware.ApiAuth(middleware.ApiPermissionUseSpaces(HandleStackStop)))
@@ -246,10 +246,10 @@ func ApiRoutes(router *http.ServeMux) {
 	// MCP Servers
 	router.HandleFunc("GET /api/mcp-servers", middleware.ApiAuth(HandleGetMCPServers))
 	router.HandleFunc("GET /api/mcp-servers/{mcp_server_id}", middleware.ApiAuth(HandleGetMCPServer))
-	router.HandleFunc("POST /api/mcp-servers", middleware.ApiAuth(middleware.ApiPermissionManageMCPServers(HandleCreateMCPServer)))
-	router.HandleFunc("PUT /api/mcp-servers/{mcp_server_id}", middleware.ApiAuth(middleware.ApiPermissionManageMCPServers(HandleUpdateMCPServer)))
-	router.HandleFunc("DELETE /api/mcp-servers/{mcp_server_id}", middleware.ApiAuth(middleware.ApiPermissionManageMCPServers(HandleDeleteMCPServer)))
-	router.HandleFunc("POST /api/mcp-servers/{mcp_server_id}/toggle-tool", middleware.ApiAuth(middleware.ApiPermissionManageMCPServers(HandleToggleMCPServerTool)))
+	router.HandleFunc("POST /api/mcp-servers", middleware.ApiAuth(HandleCreateMCPServer))
+	router.HandleFunc("PUT /api/mcp-servers/{mcp_server_id}", middleware.ApiAuth(HandleUpdateMCPServer))
+	router.HandleFunc("DELETE /api/mcp-servers/{mcp_server_id}", middleware.ApiAuth(HandleDeleteMCPServer))
+	router.HandleFunc("POST /api/mcp-servers/{mcp_server_id}/toggle-tool", middleware.ApiAuth(HandleToggleMCPServerTool))
 	router.HandleFunc("GET /api/mcp-servers/{mcp_server_id}/tools", middleware.ApiAuth(HandleListMCPServerTools))
 	router.HandleFunc("GET /api/mcp-servers/{mcp_server_id}/protocol", middleware.ApiAuth(HandleGetMCPServerProtocol))
 

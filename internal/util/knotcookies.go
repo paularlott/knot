@@ -37,3 +37,28 @@ func StripKnotCookies(h http.Header) {
 		h.Set("Cookie", strings.Join(kept, "; "))
 	}
 }
+
+// StripKnotSetCookies removes cookies with knot's names from a space's
+// response. On an http server, where the names have no "__Host-" prefix, one
+// set for the parent domain would be sent to knot as its own.
+func StripKnotSetCookies(h http.Header) {
+	lines := h.Values("Set-Cookie")
+	if len(lines) == 0 {
+		return
+	}
+
+	var kept []string
+	for _, line := range lines {
+		// A browser sends a cookie with an empty name as its value alone, so
+		// "=__KNOT_X=1" comes back as one of knot's.
+		name := strings.TrimPrefix(strings.TrimLeft(line, "= \t"), "__Host-")
+		if !strings.HasPrefix(name, KnotCookiePrefix) {
+			kept = append(kept, line)
+		}
+	}
+
+	h.Del("Set-Cookie")
+	for _, line := range kept {
+		h.Add("Set-Cookie", line)
+	}
+}

@@ -191,6 +191,9 @@ func resolveMethodGroups(db database.DbDriver, reg *methods.Registration) error 
 	byName := make(map[string]string, len(groups))
 	byID := make(map[string]bool, len(groups))
 	for _, g := range groups {
+		if g.IsDeleted {
+			continue
+		}
 		byName[g.Name] = g.Id
 		byID[g.Id] = true
 	}

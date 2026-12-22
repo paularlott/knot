@@ -1,7 +1,9 @@
 package driver_badgerdb
 
 import (
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
@@ -83,5 +85,59 @@ func TestSaveUserDropsLegacyProviderTokens(t *testing.T) {
 	}
 	if v := raw(); strings.Contains(v, "enc-access") || strings.Contains(v, "enc-refresh") || !strings.Contains(v, `"provider_uid":"g1"`) {
 		t.Errorf("stored user after rewrite = %s", v)
+	}
+}
+
+// Of users saved at the same moment only one gets a username or email, while
+// others are being deleted.
+func TestUserNameAndEmailSavedTogether(t *testing.T) {
+	db := newNameTestDriver(t)
+	tests := map[string]func(id, shared string) *model.User{
+		"username": func(id, shared string) *model.User {
+			return &model.User{Id: id, Username: shared, Email: id + "@example.com"}
+		},
+		"email": func(id, shared string) *model.User {
+			return &model.User{Id: id, Username: id, Email: shared + "@example.com"}
+		},
+	}
+	for field, newUser := range tests {
+		t.Run(field, func(t *testing.T) {
+			const savers = 8
+			for round := range 50 {
+				shared := fmt.Sprintf("%s%d", field, round)
+				other := newUser(shared+"-other", shared+"-other")
+				if err := db.SaveUser(other, nil); err != nil {
+					t.Fatal(err)
+				}
+
+				start := make(chan struct{})
+				errs := make([]error, savers)
+				var wg sync.WaitGroup
+				for i := range savers {
+					wg.Go(func() {
+						<-start
+						errs[i] = db.SaveUser(newUser(fmt.Sprintf("%s-%d", shared, i), shared), nil)
+					})
+				}
+				wg.Go(func() {
+					<-start
+					if err := db.DeleteUser(other); err != nil {
+						t.Error(err)
+					}
+				})
+				close(start)
+				wg.Wait()
+
+				saved := 0
+				for _, err := range errs {
+					if err == nil {
+						saved++
+					}
+				}
+				if saved != 1 {
+					t.Fatalf("%d users saved with the %s %s, want 1", saved, field, shared)
+				}
+			}
+		})
 	}
 }

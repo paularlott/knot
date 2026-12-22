@@ -339,7 +339,7 @@ func Routes(router *http.ServeMux, cfg *config.ServerConfig) {
 
 	router.HandleFunc("GET /commands", middleware.WebAuth(checkPermissionManageSlashCommands(HandleSimplePage)))
 
-	router.HandleFunc("GET /mcp-servers", middleware.WebAuth(checkPermissionManageMCPServers(HandleSimplePage)))
+	router.HandleFunc("GET /mcp-servers", middleware.WebAuth(HandleSimplePage))
 
 	router.HandleFunc("GET /stacks", middleware.WebAuth(checkPermissionStacks(HandleSimplePage)))
 
@@ -680,7 +680,7 @@ func getCommonTemplateData(r *http.Request) (*model.User, map[string]interface{}
 		"permissionManageOwnSkills":           user.HasPermission(model.PermissionManageOwnSkills),
 		"permissionManageSlashCommands":       user.HasPermission(model.PermissionManageGlobalSlashCommands),
 		"permissionManageOwnSlashCommands":    user.HasPermission(model.PermissionManageOwnSlashCommands),
-		"permissionManageMCPServers":          user.HasPermission(model.PermissionManageMCPServers),
+		"canRunMCPCommands":                   cfg.LeafNode || user.IsAdmin(),
 		"permissionManageStackDefinitions":    user.HasPermission(model.PermissionManageStackDefinitions),
 		"permissionManageOwnStackDefinitions": user.HasPermission(model.PermissionManageOwnStackDefinitions) || cfg.LeafNode,
 		"permissionUseStackDefinitions":       user.HasPermission(model.PermissionUseStackDefinitions) || cfg.LeafNode,

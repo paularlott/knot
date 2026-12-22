@@ -209,6 +209,8 @@ result = stack.create("lamp", "webapp", stack_name="my-lamp-stack")
 
 `create` returns `{"spaces": {component_name: space_id, ...}}`. It applies each component's port forwards through the space's `/space-io/` endpoint, so inside AI scripts (`run_script`), which may only call `/api/` endpoints, creating a stack whose definition gives a component port forwards always fails at that step.
 
+If a stack with that name already exists, `create` raises an error and creates nothing. Choose another `stack_name`, or delete the existing stack first.
+
 If any step fails (creating a space, setting dependencies or applying port forwards), `create` deletes the spaces it had created and raises the original error. Other spaces already in the stack are left alone. If a space can't be deleted, the error names it with its ID, so you can delete it yourself.
 
 ---

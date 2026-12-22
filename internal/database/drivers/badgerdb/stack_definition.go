@@ -3,6 +3,7 @@ package driver_badgerdb
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 
 	badger "github.com/dgraph-io/badger/v4"
@@ -89,6 +90,11 @@ func (db *BadgerDbDriver) GetStackDefinition(id string) (*model.StackDefinition,
 }
 
 func (db *BadgerDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error) {
+	defs, err := db.GetStackDefinitionsWithDeleted()
+	return slices.DeleteFunc(defs, func(def *model.StackDefinition) bool { return def.IsDeleted }), err
+}
+
+func (db *BadgerDbDriver) GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) {
 	var defs []*model.StackDefinition
 
 	err := db.connection.View(func(txn *badger.Txn) error {
@@ -108,9 +114,7 @@ func (db *BadgerDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error
 				return err
 			}
 
-			if !def.IsDeleted {
-				defs = append(defs, def)
-			}
+			defs = append(defs, def)
 		}
 
 		return nil

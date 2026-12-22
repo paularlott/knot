@@ -14,10 +14,12 @@ import (
 	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/oauth2"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/crypt"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/knot/internal/util/validate"
 
+	"github.com/gorilla/websocket"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/mcp"
 	"golang.org/x/net/context"
@@ -94,6 +96,49 @@ func GetBearerToken(r *http.Request) string {
 	return bearer
 }
 
+// forwardedRecordWait is how long a forwarded request waits for its space or
+// volume to arrive.
+const forwardedRecordWait = 10 * time.Second
+
+// awaitForwardedRecord waits for the space, with its template, or the volume
+// that a request forwarded by another server is for. That server has it, but
+// one just made there may still be on its way here by gossip. When it doesn't
+// come the handler answers as it would have.
+func awaitForwardedRecord(r *http.Request, user *model.User) {
+	db := database.GetInstance()
+	arrived := func() bool {
+		if id := r.PathValue("volume_id"); id != "" {
+			if _, err := db.GetVolume(id); err == nil {
+				return true
+			}
+			_, err := db.GetVolumeByName(id)
+			return err == nil
+		}
+		if id := r.PathValue("space_id"); id != "" {
+			space, err := db.GetSpace(id)
+			if err != nil {
+				space, err = db.GetSpaceByName(user.Id, id)
+			}
+			if err != nil {
+				return false
+			}
+			if space.TemplateId != "" {
+				_, err = db.GetTemplate(space.TemplateId)
+			}
+			return err == nil
+		}
+		return true
+	}
+
+	for deadline := time.Now().Add(forwardedRecordWait); !arrived() && time.Now().Before(deadline); {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
 func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger := log.WithGroup("auth")
@@ -138,6 +183,7 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 						apiVersion = "2025-03-10"
 					}
 					ctx = context.WithValue(ctx, "api_version", apiVersion)
+					awaitForwardedRecord(r, user)
 					next.ServeHTTP(w, r.WithContext(ctx))
 					return
 				}
@@ -267,6 +313,12 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 				if session.IsDeleted {
 					logger.Debug("session deleted", "session_id", session.Id)
 					returnUnauthorized(w, r)
+					return
+				}
+
+				if !cookieRequestAllowed(r) {
+					logger.Warn("cross-origin request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+					rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "cross-origin request refused"})
 					return
 				}
 
@@ -659,15 +711,6 @@ func backupPermission(next http.HandlerFunc, denied string) http.HandlerFunc {
 	})
 }
 
-func ApiPermissionManageMCPServers(next http.HandlerFunc) http.HandlerFunc {
-	cfg := config.GetServerConfig()
-	if cfg.LeafNode {
-		return next
-	}
-
-	return checkPermission(next, model.PermissionManageMCPServers, "No permission to manage MCP servers")
-}
-
 // TokenScopesRequired wraps a handler with token-scope enforcement. If the
 // request was authenticated via a scoped API token (i.e. the token in context
 // has a non-empty Scopes slice), the request path must be covered by at least
@@ -744,6 +787,19 @@ func OptionalWebAuth(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// cookieRequestAllowed reports whether a request may use the session cookie. A
+// browser sends the cookie whatever page asked, so one that can change
+// something, or open a websocket, must come from knot's own pages.
+func cookieRequestAllowed(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !websocket.IsWebSocketUpgrade(r) {
+			return true
+		}
+	}
+	return util.SameOrigin(r)
+}
+
 func WebAuth(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger := log.WithGroup("auth")
@@ -784,6 +840,12 @@ func WebAuth(next http.HandlerFunc) http.HandlerFunc {
 			logger.Debug("session deleted", "session_id", session.Id, "path", r.URL.Path)
 			DeleteSessionCookie(w, r)
 			http.Redirect(w, r, "/login?redirect="+url.QueryEscape(r.URL.String()), http.StatusSeeOther)
+			return
+		}
+
+		if !cookieRequestAllowed(r) {
+			logger.Warn("cross-origin request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
 

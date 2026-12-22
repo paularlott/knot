@@ -574,6 +574,8 @@ INDEX namespace_user (namespace, user_id)
 		return err
 	}
 
+	db.removeDeadAltNames()
+
 	// Add a task to clean up expired data
 	db.logger.Debug("starting database garbage collection")
 	cfg := config.GetServerConfig()

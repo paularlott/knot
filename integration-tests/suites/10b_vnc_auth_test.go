@@ -155,7 +155,40 @@ func TestWebVNCSignIn(t *testing.T) {
 		t.Fatalf("VNC host with its cookie = %d (Location %q), want 404 from the proxy", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
-	// Signing out of knot ends VNC access too.
+	// code-server's host signs in the same way, with a cookie of its own:
+	// neither the space's VNC cookie nor a code for it works there.
+	codeHost := "admin--box--code." + domain + ":" + port
+	codeURL := "http://" + codeHost + "/?folder=/home"
+	req, _ = http.NewRequest("GET", codeURL, nil)
+	for _, c := range browser.Jar.Cookies(&url.URL{Scheme: "http", Host: vncHost, Path: "/"}) {
+		req.AddCookie(c)
+	}
+	if resp, err := browser.Do(req); err != nil {
+		t.Fatal(err)
+	} else {
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "/proxy/vnc-login") {
+			t.Errorf("code-server host with the VNC cookie = %d to %q, want a redirect to sign in", resp.StatusCode, resp.Header.Get("Location"))
+		}
+	}
+	vncCode, _ := url.Parse(get(browser, loginURL.String()).Header.Get("Location"))
+	vncCode.Host = codeHost
+	if resp := get(newBrowser(), vncCode.String()); resp.StatusCode != http.StatusBadRequest {
+		t.Errorf("VNC code on the code-server host = %d, want 400", resp.StatusCode)
+	}
+	resp = get(browser, codeURL)
+	for hop := 0; hop < 3 && resp.StatusCode == http.StatusSeeOther; hop++ {
+		next, err := resp.Request.URL.Parse(resp.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp = get(browser, next.String())
+	}
+	if resp.StatusCode != http.StatusNotFound || resp.Request.URL.String() != codeURL {
+		t.Errorf("code-server host signed in = %d at %s, want 404 from the proxy", resp.StatusCode, resp.Request.URL)
+	}
+
+	// Signing out of knot ends VNC and code-server access too.
 	req, _ = http.NewRequest("POST", s.BaseURL+"/api/auth/logout", nil)
 	req.Header.Set("Accept", "application/json")
 	if resp, err := browser.Do(req); err != nil || resp.StatusCode >= 300 {
@@ -166,6 +199,10 @@ func TestWebVNCSignIn(t *testing.T) {
 	resp = get(browser, vncURL+"/vnc.html")
 	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "/proxy/vnc-login") {
 		t.Errorf("VNC host after logout = %d to %q, want a redirect to sign in", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp = get(browser, codeURL)
+	if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "/proxy/vnc-login") {
+		t.Errorf("code-server host after logout = %d to %q, want a redirect to sign in", resp.StatusCode, resp.Header.Get("Location"))
 	}
 
 	// And vnc-login itself needs a signed-in browser.

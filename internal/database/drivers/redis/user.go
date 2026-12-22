@@ -153,10 +153,7 @@ func (db *RedisDbDriver) GetUser(id string) (*model.User, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sUsers:%s", db.prefix, id))
 	if err != nil {
-		if errors.Is(err, valkey.Nil) {
-			return nil, fmt.Errorf("user not found")
-		}
-		return nil, err
+		return nil, notFoundError(err, "user")
 	}
 
 	err = json.Unmarshal([]byte(v), &user)
@@ -212,6 +209,9 @@ func (db *RedisDbDriver) GetUsers() ([]*model.User, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sUsers:*", db.prefix))
 	for iter.Next(context.Background()) {
 		user, err := db.GetUser(iter.Val()[len(fmt.Sprintf("%sUsers:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

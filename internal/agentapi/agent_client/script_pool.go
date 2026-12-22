@@ -18,6 +18,7 @@ import (
 type pooledEnv struct {
 	env     *scriptling.Scriptling
 	cleanup func()
+	token   string // the agent token it calls the server with
 }
 
 // envPool is a bounded warm pool of scriptling environments. It holds at most
@@ -34,17 +35,35 @@ type envPool struct {
 	mu      sync.Mutex
 	idle    []*pooledEnv
 	maxIdle int
+	inUse   map[*scriptling.Scriptling]string // tokens of those acquired
 }
 
-var scriptPool = &envPool{maxIdle: 5}
+var scriptPool = &envPool{maxIdle: 5, inUse: make(map[*scriptling.Scriptling]string)}
+
+// poolToken returns the token a new env would call the server with. It changes
+// when the space is transferred; envs with the old owner's aren't used again.
+func poolToken() string {
+	if agentClient == nil {
+		return ""
+	}
+	return agentClient.GetAgentToken()
+}
 
 // Acquire returns a warm env from the pool, or creates a fresh one when the
 // pool is empty. The caller MUST call Release with the returned env and cleanup.
 func (p *envPool) Acquire() (*scriptling.Scriptling, func(), error) {
+	token := poolToken()
 	p.mu.Lock()
-	if n := len(p.idle); n > 0 {
+	for n := len(p.idle); n > 0; n = len(p.idle) {
 		pe := p.idle[n-1]
 		p.idle = p.idle[:n-1]
+		if pe.token != token {
+			if pe.cleanup != nil {
+				pe.cleanup()
+			}
+			continue
+		}
+		p.inUse[pe.env] = token
 		size := len(p.idle)
 		p.mu.Unlock()
 		log.Debug("script pool: acquired warm env", "pool_size", size)
@@ -56,6 +75,9 @@ func (p *envPool) Acquire() (*scriptling.Scriptling, func(), error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	p.mu.Lock()
+	p.inUse[env] = token
+	p.mu.Unlock()
 	log.Debug("script pool: created fresh env (pool was empty)")
 	return env, cleanup, nil
 }
@@ -68,9 +90,12 @@ func (p *envPool) Release(env *scriptling.Scriptling, cleanup func()) {
 	env.SetOutputWriter(io.Discard)
 	env.Reset()
 
+	current := poolToken()
 	p.mu.Lock()
-	if len(p.idle) < p.maxIdle {
-		p.idle = append(p.idle, &pooledEnv{env: env, cleanup: cleanup})
+	token := p.inUse[env]
+	delete(p.inUse, env)
+	if len(p.idle) < p.maxIdle && token == current {
+		p.idle = append(p.idle, &pooledEnv{env: env, cleanup: cleanup, token: token})
 		size := len(p.idle)
 		p.mu.Unlock()
 		log.Debug("script pool: returned env to pool", "pool_size", size)
@@ -81,7 +106,7 @@ func (p *envPool) Release(env *scriptling.Scriptling, cleanup func()) {
 	if cleanup != nil {
 		cleanup()
 	}
-	log.Debug("script pool: discarded env (pool full)")
+	log.Debug("script pool: discarded env (pool full, or the space has a new owner)")
 }
 
 // createPooledEnv builds a fresh env with the superset of libraries (the

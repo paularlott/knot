@@ -327,7 +327,8 @@ def create(definition_name, prefix, stack_name=None):
 
     Creates each space with the name {prefix}-{name}, sets the stack field,
     resolves dependencies, and applies port forwards. If any step fails, the
-    spaces this call created are deleted again and the error is raised.
+    spaces this call created are deleted again and the error is raised. A
+    stack name already in use is refused before anything is created.
 
     Args:
         definition_name: Definition name or ID
@@ -339,13 +340,15 @@ def create(definition_name, prefix, stack_name=None):
         - spaces: Dict mapping space names to space IDs
 
     Raises:
-        Exception if not configured or on API error; its message names any
-        space that could not be deleted again
+        Exception if the stack already exists, if not configured or on API
+        error; its message names any space that could not be deleted again
     """
     if stack_name is None:
         stack_name = prefix
 
     defn = get_def(definition_name)
+    if exists(stack_name):
+        raise Exception(f"Stack '{stack_name}' already exists; choose another stack name or delete the existing stack first")
     created = []
     try:
         return _create_spaces(defn, prefix, stack_name, created)

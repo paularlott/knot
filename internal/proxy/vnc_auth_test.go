@@ -27,12 +27,14 @@ func withVNCConfig(t *testing.T) *config.ServerConfig {
 	return cfg
 }
 
-func TestIsWildcardVNCHost(t *testing.T) {
+func TestIsSignInHost(t *testing.T) {
 	cfg := withVNCConfig(t)
 	for host, want := range map[string]bool{
 		"alice--box--vnc.knot.example.com":          true,
 		"alice--box--vnc.knot.example.com:8443":     true,
+		"alice--box--code.knot.example.com":         true,
 		"alice--box--8080.knot.example.com":         false,
+		"alice--box--code.evil.example.com":         false,
 		"alice--box--vnc.evil.example.com":          false,
 		"alice--box--vnc.x.knot.example.com":        false,
 		"alice--box--vnc.knot.example.com.evil":     false,
@@ -40,8 +42,8 @@ func TestIsWildcardVNCHost(t *testing.T) {
 		"knot.example.com":                          false,
 		"":                                          false,
 	} {
-		if got := isWildcardVNCHost(cfg, host); got != want {
-			t.Errorf("isWildcardVNCHost(%q) = %v, want %v", host, got, want)
+		if got := isSignInHost(cfg, host); got != want {
+			t.Errorf("isSignInHost(%q) = %v, want %v", host, got, want)
 		}
 	}
 }
@@ -74,7 +76,7 @@ func TestVNCHostWithoutCookie(t *testing.T) {
 	r.Host = host
 	r.AddCookie(&http.Cookie{Name: model.WebSessionCookie, Value: "a-real-looking-session"})
 	w := httptest.NewRecorder()
-	handleVNCHost(w, r)
+	handleSignInHost(w, r)
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("GET = %d, want 303", w.Code)
 	}
@@ -88,7 +90,7 @@ func TestVNCHostWithoutCookie(t *testing.T) {
 	ws.Host = host
 	ws.Header.Set("Upgrade", "websocket")
 	w = httptest.NewRecorder()
-	handleVNCHost(w, ws)
+	handleSignInHost(w, ws)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("websocket = %d, want 401", w.Code)
 	}
@@ -96,7 +98,7 @@ func TestVNCHostWithoutCookie(t *testing.T) {
 	post := httptest.NewRequest("POST", "https://"+host+"/", nil)
 	post.Host = host
 	w = httptest.NewRecorder()
-	handleVNCHost(w, post)
+	handleSignInHost(w, post)
 	if w.Code != http.StatusUnauthorized {
 		t.Errorf("POST = %d, want 401", w.Code)
 	}
@@ -108,7 +110,7 @@ func TestVNCHostWithoutCookie(t *testing.T) {
 	r.Host = host
 	r.AddCookie(&http.Cookie{Name: vncGrantCookie, Value: other})
 	w = httptest.NewRecorder()
-	handleVNCHost(w, r)
+	handleSignInHost(w, r)
 	if w.Code != http.StatusSeeOther {
 		t.Errorf("grant for another host = %d, want a redirect to sign in", w.Code)
 	}

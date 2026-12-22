@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -27,7 +28,7 @@ func (db *RedisDbDriver) GetRole(id string) (*model.Role, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sRoles:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "user role")
 	}
 
 	err = json.Unmarshal([]byte(v), &role)
@@ -44,6 +45,9 @@ func (db *RedisDbDriver) GetRoles() ([]*model.Role, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sRoles:*", db.prefix))
 	for iter.Next(context.Background()) {
 		role, err := db.GetRole(iter.Val()[len(fmt.Sprintf("%sRoles:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

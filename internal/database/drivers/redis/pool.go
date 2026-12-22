@@ -3,12 +3,15 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
 
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/util"
+
+	"github.com/valkey-io/valkey-go"
 )
 
 func (db *RedisDbDriver) SavePoolDefinition(pool *model.PoolDefinition, updateFields []string) error {
@@ -42,7 +45,7 @@ func (db *RedisDbDriver) GetPoolDefinition(id string) (*model.PoolDefinition, er
 	pool := &model.PoolDefinition{}
 	v, err := db.get(context.Background(), fmt.Sprintf("%sPools:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "pool")
 	}
 	if err := json.Unmarshal([]byte(v), pool); err != nil {
 		return nil, err
@@ -56,7 +59,7 @@ func (db *RedisDbDriver) GetPoolDefinition(id string) (*model.PoolDefinition, er
 func (db *RedisDbDriver) GetPoolDefinitionByName(userId, name string) (*model.PoolDefinition, error) {
 	id, err := db.get(context.Background(), fmt.Sprintf("%sPoolsByName:%s:%s", db.prefix, userId, name))
 	if err == nil {
-		if pool, err := db.GetPoolDefinition(id); err == nil && pool != nil && !pool.IsDeleted {
+		if pool, err := db.GetPoolDefinition(id); err == nil && !pool.IsDeleted {
 			return pool, nil
 		}
 	}
@@ -82,6 +85,9 @@ func (db *RedisDbDriver) GetPoolDefinitions() ([]*model.PoolDefinition, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sPools:*", db.prefix))
 	for iter.Next(context.Background()) {
 		pool, err := db.GetPoolDefinition(iter.Val()[len(fmt.Sprintf("%sPools:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -102,8 +108,11 @@ func (db *RedisDbDriver) GetPoolDefinitionsByUser(userId string) ([]*model.PoolD
 	iter := db.scan(context.Background(), prefix+"*")
 	for iter.Next(context.Background()) {
 		id, err := db.get(context.Background(), iter.Val())
+		if errors.Is(err, valkey.Nil) {
+			continue // deleted since the scan
+		}
 		if err != nil {
-			return nil, convertRedisError(err)
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
@@ -114,10 +123,13 @@ func (db *RedisDbDriver) GetPoolDefinitionsByUser(userId string) ([]*model.PoolD
 	var pools []*model.PoolDefinition
 	for _, id := range ids {
 		pool, err := db.GetPoolDefinition(id)
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}
-		if pool == nil || pool.IsDeleted {
+		if pool.IsDeleted {
 			continue
 		}
 		pools = append(pools, pool)

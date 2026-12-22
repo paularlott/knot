@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/util/audit"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/knot/internal/util/validate"
@@ -51,10 +52,14 @@ func HandleExecuteScript(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	if !user.HasPermission(model.PermissionManageSpaces) && space.UserId != user.Id {
+	r, release, ok := spaceconn.Open(r, user, space, func(user *model.User, space *model.Space) bool {
+		return user.HasPermission(model.PermissionManageSpaces) || space.UserId == user.Id
+	})
+	if !ok {
 		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to access this space"})
 		return
 	}
+	defer release()
 
 	var scriptContent string
 	var scriptId string

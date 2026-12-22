@@ -19,6 +19,7 @@ import (
 	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/spaceusage"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/syncproject"
@@ -142,8 +143,11 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 		return
 	}
 
+	// Taken before the keys are read, so a change since is seen as one
+	sshKeySources := SSHKeySources(space)
+
 	// Load the user that owns the space
-	user, err := db.GetUser(space.UserId)
+	user, err := SSHKeyOwner(space)
 	if err != nil {
 		logger.Error("unknown user:", "agent", space.UserId)
 		msg.WriteMessage(conn, &response)
@@ -154,6 +158,7 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 
 	// Create a new session and start listening
 	session = NewSession(registerMsg.SpaceId, registerMsg.Version)
+	session.SSHKeySources = sshKeySources
 	session.UserId = space.UserId
 	session.Username = user.Username
 	session.SpaceName = space.Name
@@ -196,15 +201,12 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 	}
 
 	// If space shared then get the keys from shared users
-	for _, sharedUserId := range space.SharedUserIds() {
-		sharedUser, err := db.GetUser(sharedUserId)
-		if err == nil {
-			if sharedUser.SSHPublicKey != "" {
-				response.SSHKeys = append(response.SSHKeys, util.SplitSSHPublicKeys(sharedUser.SSHPublicKey)...)
-			}
-			if sharedUser.GitHubUsername != "" {
-				response.GitHubUsernames = append(response.GitHubUsernames, sharedUser.GitHubUsername)
-			}
+	for _, sharedUser := range SSHKeyShares(space) {
+		if sharedUser.SSHPublicKey != "" {
+			response.SSHKeys = append(response.SSHKeys, util.SplitSSHPublicKeys(sharedUser.SSHPublicKey)...)
+		}
+		if sharedUser.GitHubUsername != "" {
+			response.GitHubUsernames = append(response.GitHubUsernames, sharedUser.GitHubUsername)
 		}
 	}
 
@@ -398,6 +400,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				return
 			}
 
+			dropInvalidPorts(state.HttpPorts)
+
 			// Get the session and update the state
 			if session != nil {
 				// Check if state actually changed
@@ -449,10 +453,21 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				session.SetLastStateAt(now)
 				clearAgentLossFailures(session.Id)
 
+				// Catches a change this server wasn't sent
+				spaceconn.SpaceChanged(session.Id)
+
 				db := database.GetInstance()
 				space, err := db.GetSpace(session.Id)
+				if err == nil && space.UserId != session.UserId {
+					// Transferred, here or on another server: the agent
+					// connects again by itself, as the new owner's.
+					session.logger.Info("space has a new owner, closing its agent's session", "space_id", space.Id)
+					DisconnectSession(session.Id, session)
+					return
+				}
 				if err == nil {
 					spaceusage.RecordFromAgentState(space.Id, space.UserId, &state)
+					session.refreshSSHKeys(space)
 				}
 
 				// Update health status if changed

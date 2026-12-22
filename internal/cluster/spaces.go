@@ -2,6 +2,8 @@ package cluster
 
 import (
 	"math/rand"
+	"slices"
+	"sync"
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
@@ -9,6 +11,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 )
 
@@ -129,7 +132,8 @@ func (c *Cluster) runSpaceCleanupQueue() {
 func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	c.logger.Trace("Merging spaces", "number_spaces", len(spaces))
 	c.spaceMergeMux.Lock()
-	defer c.spaceMergeMux.Unlock()
+	unlock := sync.OnceFunc(c.spaceMergeMux.Unlock)
+	defer unlock()
 
 	// Get the list of spaces in the system
 	db := database.GetInstance()
@@ -150,6 +154,8 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	}
 
 	// Merge the spaces
+	var agentUpdates []spaceAgentUpdate
+	var cleanups, orphans []*model.Space
 	for _, space := range spaces {
 		if localSpace, ok := localSpacesMap[space.Id]; ok {
 			// If the remote space is newer than the local space then use its data
@@ -183,28 +189,37 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 				// The space's agent may hold its connection to this server
 				// rather than the one the restriction was made on.
-				if (space.Restrictions.Active && space.Restrictions.Locked) != (localSpace.Restrictions.Active && localSpace.Restrictions.Locked) {
-					agent_server.PushRestrictions(space)
+				update := spaceAgentUpdate{
+					spaceId:      space.Id,
+					restrictions: (space.Restrictions.Active && space.Restrictions.Locked) != (localSpace.Restrictions.Active && localSpace.Restrictions.Locked),
+					sshKeys:      space.UserId != localSpace.UserId || !slices.Equal(space.SharedUserIds(), localSpace.SharedUserIds()),
+				}
+				if update.sshKeys {
+					spaceconn.SpaceChanged(space.Id)
+				}
+				if update.restrictions || update.sshKeys {
+					agentUpdates = append(agentUpdates, update)
+				}
+
+				// Deleted by a server that can't remove what is hosted here. A
+				// space on no one node is removed by the server that deletes
+				// it, unless that was along with its owner, in another zone;
+				// DeleteUser does it if the owner's deletion arrives after.
+				if space.IsDeleted && !localSpace.IsDeleted && space.UserId == localSpace.UserId && service.SpaceHostedHere(space) {
+					remove := space.NodeId != ""
+					if !remove {
+						owner, err := db.GetUser(space.UserId)
+						remove = err == nil && owner.IsDeleted
+					}
+					if remove {
+						orphan := *localSpace // with the container and volumes this server knows of
+						orphan.IsDeleted, orphan.Name = true, space.Name
+						orphans = append(orphans, &orphan)
+					}
 				}
 
 				if shouldQueueCleanup {
-					c.EnqueueSpaceCleanup(cleanupSpace)
-				}
-
-				//  If share user update the SSH keys
-				if space.SharedWithUserId != localSpace.SharedWithUserId {
-					userId := space.SharedWithUserId
-					if userId == "" && len(space.SharedUserIds()) > 0 {
-						userId = space.SharedUserIds()[0]
-					}
-					if userId != "" {
-						user, err := db.GetUser(userId)
-						if err != nil {
-							c.logger.Error("Failed to get user", "error", err, "name", space.Name)
-							continue
-						}
-						service.GetUserService().UpdateSpaceSSHKeys(space, user)
-					}
+					cleanups = append(cleanups, cleanupSpace)
 				}
 
 				// Only publish SSE events when stateful fields that the UI cares about change
@@ -239,7 +254,60 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 		}
 	}
 
+	unlock()
+
+	for _, space := range orphans {
+		service.GetContainerService().DeleteSpace(space)
+	}
+
+	// An agent may not be answering, and the clean-up queue may be full, so
+	// none of these waits for another.
+	var wg sync.WaitGroup
+	for _, update := range agentUpdates {
+		wg.Go(func() { c.updateSpaceAgent(update) })
+	}
+	for _, space := range cleanups {
+		c.EnqueueSpaceCleanup(space)
+	}
+	wg.Wait()
+
 	return nil
+}
+
+// spaceAgentUpdate is what a merged change to a space has its agent told.
+type spaceAgentUpdate struct {
+	spaceId      string
+	restrictions bool
+	sshKeys      bool
+}
+
+// updateSpaceAgent tells a space's agent, if it is connected to this server,
+// of a merged change. It sends the space as now stored, one update at a time,
+// so whichever of two merges gets here last, the agent ends with the newest.
+func (c *Cluster) updateSpaceAgent(update spaceAgentUpdate) {
+	mux, _ := c.spaceAgentMuxes.LoadOrStore(update.spaceId, &sync.Mutex{})
+	mux.(*sync.Mutex).Lock()
+	defer mux.(*sync.Mutex).Unlock()
+
+	db := database.GetInstance()
+	space, err := db.GetSpace(update.spaceId)
+	if err != nil {
+		c.logger.Error("Failed to get space", "error", err, "space_id", update.spaceId)
+		return
+	}
+
+	if update.restrictions {
+		agent_server.PushRestrictions(space)
+	}
+
+	if update.sshKeys {
+		owner, err := db.GetUser(space.UserId)
+		if err != nil {
+			c.logger.Error("Failed to get user", "error", err, "name", space.Name)
+			return
+		}
+		service.GetUserService().UpdateSpaceSSHKeys(space, owner)
+	}
 }
 
 // Gossips a subset of the space to the cluster

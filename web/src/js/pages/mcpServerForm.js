@@ -117,11 +117,14 @@ window.mcpServerForm = function (isEdit, serverId) {
       delete submitData.user_id;
       if (this.transportType === "stdio") {
         submitData.url = "";
-        submitData.args = this.parseArgs(this.argsText);
-        submitData.env = (this.envText || "")
-          .split(/\n/)
-          .map((l) => l.trim())
-          .filter(Boolean);
+        // Without the right to use commands these are sent back as they came.
+        if (this.canRunCommands) {
+          submitData.args = this.parseArgs(this.argsText);
+          submitData.env = (this.envText || "")
+            .split(/\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+        }
       } else {
         submitData.command = "";
         submitData.args = [];

@@ -85,6 +85,12 @@ func HandleLoginPage(w http.ResponseWriter, r *http.Request) {
 }
 
 func HandleLogoutPage(w http.ResponseWriter, r *http.Request) {
+	// A GET that changes something, so not for other sites' pages to use
+	if !util.SameOrigin(r) {
+		http.Redirect(w, r, "/", http.StatusSeeOther)
+		return
+	}
+
 	session, _ := r.Context().Value("session").(*model.Session)
 	if session != nil {
 		session.IsDeleted = true

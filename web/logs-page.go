@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"time"
 	_ "time/tzdata"
@@ -9,6 +10,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/startlog"
 	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/validate"
@@ -86,10 +88,16 @@ func HandleLogsStream(w http.ResponseWriter, r *http.Request) {
 	// Load the space
 	db := database.GetInstance()
 	space, err := db.GetSpace(spaceId)
-	if err != nil || space == nil || (space.UserId != user.Id && !space.IsSharedWith(user.Id)) {
+	if err != nil || space == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
+	r, release, ok := spaceconn.Open(r, user, space, spaceconn.OwnerOrShared)
+	if !ok {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+	defer release()
 
 	// Get the users timezone
 	location, err := time.LoadLocation(user.Timezone)
@@ -105,6 +113,7 @@ func HandleLogsStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer ws.Close()
+	defer context.AfterFunc(r.Context(), func() { ws.Close() })()
 
 	// Monitor for the websocket closing. Only this goroutine reads; only the
 	// handler writes.

@@ -72,10 +72,6 @@ function encodeKey(key) {
   return key.split('/').map(encodeURIComponent).join('/');
 }
 
-function escapeHTML(s) {
-  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
 // request is fetch for the files API; an expired session goes to the
 // login page, as on every other page.
 async function request(url, opts) {
@@ -236,10 +232,9 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       this.$nextTick(() => { this.announce = message; });
     },
 
-    // The shared alert renders HTML and is itself a live region, so escape
-    // names (other users choose them) and don't announce twice.
+    // The shared alert is itself a live region, so don't announce twice.
     alert(msg, type = 'success') {
-      this.$dispatch('show-alert', { msg: escapeHTML(msg), type });
+      this.$dispatch('show-alert', { msg, type });
     },
 
     formatBytes,

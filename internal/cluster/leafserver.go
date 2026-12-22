@@ -101,197 +101,73 @@ func (c *Cluster) HandleLeafServer(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleLeafFullSync sends a leaf its user's view of everything. Records that
+// are deleted or not for this user are sent as tombstones, as the leaf may hold
+// a copy from before.
 func (c *Cluster) handleLeafFullSync(session *leafSession) {
 	db := database.GetInstance()
 
-	groups, err := db.GetGroups()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting groups:")
-		return
-	}
-	session.SendMessage(leafmsg.MessageGossipGroup, &groups)
+	// Held while loading as well as sending, so that a change made meanwhile is
+	// sent after this, not overtaken by an older copy.
+	c.leafSessionMux.Lock()
+	defer c.leafSessionMux.Unlock()
 
-	roles, err := db.GetRoles()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting roles:")
+	// The leaf may have gone since this was asked for
+	if c.leafSessions[session.Id] != session {
 		return
 	}
-	session.SendMessage(leafmsg.MessageGossipRole, &roles)
 
 	user, err := db.GetUser(session.user.Id)
 	if err != nil {
 		c.logger.Error("error while getting user :", "username", session.user.Username)
 		return
 	}
+	if session.user.UpdatedAt.After(user.UpdatedAt) {
+		user = session.user
+	} else {
+		owner := *user
+		user = &owner
+	}
+	session.user = user
 
-	users := []*model.User{user}
-	session.SendMessage(leafmsg.MessageGossipUser, &users)
-
-	templates, err := db.GetTemplates()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting templates:")
+	if !user.Active || user.IsDeleted {
+		session.SendMessage(leafmsg.MessageGossipUser, []*model.User{leafUser(user)})
 		return
 	}
 
-	// Filter templates by groups - only send templates with matching groups or no groups
-	filteredTemplates := []*model.Template{}
-	for _, template := range templates {
-		if template.IsDeleted {
+	for _, records := range []struct {
+		name    string
+		msgType leafmsg.MessageType
+		load    func() (interface{}, error)
+	}{
+		{"groups", leafmsg.MessageGossipGroup, func() (interface{}, error) { l, err := db.GetGroups(); return &l, err }},
+		{"roles", leafmsg.MessageGossipRole, func() (interface{}, error) { l, err := db.GetRoles(); return &l, err }},
+		{"user", leafmsg.MessageGossipUser, nil},
+		{"templates", leafmsg.MessageGossipTemplate, func() (interface{}, error) { l, err := db.GetTemplates(); return &l, err }},
+		{"template vars", leafmsg.MessageGossipTemplateVar, func() (interface{}, error) { l, err := db.GetTemplateVars(); return &l, err }},
+		{"scripts", leafmsg.MessageGossipScript, func() (interface{}, error) { l, err := db.GetScripts(); return &l, err }},
+		{"skills", leafmsg.MessageGossipSkill, func() (interface{}, error) { l, err := db.GetSkills(); return &l, err }},
+		{"commands", leafmsg.MessageGossipCommand, func() (interface{}, error) { l, err := db.GetCommands(); return &l, err }},
+		{"stack definitions", leafmsg.MessageGossipStackDefinition, func() (interface{}, error) { l, err := db.GetStackDefinitionsWithDeleted(); return &l, err }},
+		{"event sinks", leafmsg.MessageGossipEventSink, func() (interface{}, error) { l, err := db.GetEventSinks(); return &l, err }},
+	} {
+		if records.load == nil {
+			session.SendMessage(records.msgType, []*model.User{user})
 			continue
 		}
-		if len(template.Groups) == 0 {
-			filteredTemplates = append(filteredTemplates, template)
-			continue
+		all, err := records.load()
+		if err != nil {
+			c.logger.WithError(err).Error("error while getting records for leaf:", "records", records.name)
+			return
 		}
-		for _, groupId := range template.Groups {
-			for _, userGroupId := range user.Groups {
-				if groupId == userGroupId {
-					filteredTemplates = append(filteredTemplates, template)
-					goto nextTemplate
-				}
-			}
+		if templates, ok := all.(*[]*model.Template); ok {
+			session.systemScripts = leafSystemScripts(user, *templates)
 		}
-	nextTemplate:
-	}
-	session.SendMessage(leafmsg.MessageGossipTemplate, &filteredTemplates)
-
-	templateVars, err := db.GetTemplateVars()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting template vars:")
-		return
-	}
-
-	// Mask restricted template vars and trigger them to delete
-	for _, templateVar := range templateVars {
-		// Only allow vars that have empty zones or explicitly mention leaf node zone
-		allowVar := len(templateVar.Zones) == 0
-		for _, zone := range templateVar.Zones {
-			if zone == model.LeafNodeZone {
-				allowVar = true
-				break
-			}
-		}
-
-		if templateVar.Restricted || templateVar.Local || !allowVar {
-			templateVar.IsDeleted = true
-			templateVar.Value = ""
-			templateVar.Name = templateVar.Id
-			templateVar.Zones = []string{}
+		if view := leafPayload(user, session.systemScripts, all); view != nil {
+			session.SendMessage(records.msgType, view)
 		}
 	}
-	session.SendMessage(leafmsg.MessageGossipTemplateVar, &templateVars)
-
-	scripts, err := db.GetScripts()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting scripts:")
-		return
-	}
-
-	// Filter scripts by zone - only send scripts valid for leaf node
-	filteredScripts := []*model.Script{}
-	for _, script := range scripts {
-		// Skip deleted scripts
-		if script.IsDeleted {
-			continue
-		}
-
-		// Only allow scripts that have empty zones or explicitly mention leaf node zone
-		allowScript := len(script.Zones) == 0
-		for _, zone := range script.Zones {
-			if zone == model.LeafNodeZone {
-				allowScript = true
-				break
-			}
-		}
-
-		if allowScript {
-			filteredScripts = append(filteredScripts, script)
-		}
-	}
-	session.SendMessage(leafmsg.MessageGossipScript, &filteredScripts)
-
-	skills, err := db.GetSkills()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting skills:")
-		return
-	}
-
-	// Filter skills by groups - only send skills with matching groups or no groups
-	filteredSkills := []*model.Skill{}
-	for _, skill := range skills {
-		if skill.IsDeleted {
-			continue
-		}
-		if len(skill.Groups) == 0 {
-			filteredSkills = append(filteredSkills, skill)
-			continue
-		}
-		for _, groupId := range skill.Groups {
-			for _, userGroupId := range user.Groups {
-				if groupId == userGroupId {
-					filteredSkills = append(filteredSkills, skill)
-					goto nextSkill
-				}
-			}
-		}
-	nextSkill:
-	}
-	session.SendMessage(leafmsg.MessageGossipSkill, &filteredSkills)
-
-	commands, err := db.GetCommands()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting commands:")
-		return
-	}
-
-	filteredCommands := []*model.Command{}
-	for _, command := range commands {
-		if command.IsDeleted {
-			continue
-		}
-		if len(command.Groups) == 0 {
-			filteredCommands = append(filteredCommands, command)
-			continue
-		}
-		for _, groupId := range command.Groups {
-			for _, userGroupId := range user.Groups {
-				if groupId == userGroupId {
-					filteredCommands = append(filteredCommands, command)
-					goto nextCommand
-				}
-			}
-		}
-	nextCommand:
-	}
-	session.SendMessage(leafmsg.MessageGossipCommand, &filteredCommands)
-
-	stackDefs, err := db.GetStackDefinitions()
-	if err != nil {
-		c.logger.WithError(err).Error("error while getting stack definitions:")
-		return
-	}
-
-	// Filter stack definitions: only send active global defs matching user groups
-	filteredStackDefs := []*model.StackDefinition{}
-	for _, def := range stackDefs {
-		if def.IsDeleted || !def.Active || def.UserId != "" {
-			continue
-		}
-		if len(def.Groups) == 0 {
-			filteredStackDefs = append(filteredStackDefs, def)
-			continue
-		}
-		for _, groupId := range def.Groups {
-			for _, userGroupId := range user.Groups {
-				if groupId == userGroupId {
-					filteredStackDefs = append(filteredStackDefs, def)
-					goto nextStackDef
-				}
-			}
-		}
-	nextStackDef:
-	}
-	session.SendMessage(leafmsg.MessageGossipStackDefinition, &filteredStackDefs)
+	session.globalSinks = leafSeesGlobalSinks(user)
 
 	session.SendMessage(leafmsg.MessageFullSyncEnd, nil)
 }

@@ -123,7 +123,7 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 	cfg := config.GetServerConfig()
 	for _, template := range templates {
 		if localTemplate, ok := localTemplatesMap[template.Id]; ok {
-			if template.UpdatedAt.After(localTemplate.UpdatedAt) {
+			if supersedes(template.UpdatedAt, localTemplate.UpdatedAt, template.IsDeleted, localTemplate.IsDeleted) {
 				refuteDelete := false
 
 				// If the template is changing to deleted, then we need to stop and remove spaces
@@ -146,9 +146,9 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 					// If we have spaces using the template then we refute the template delete
 					if activeSpaces > 0 {
 						c.logger.Error("Template is in use by spaces, cannot delete")
-						template.IsDeleted = false
-						template.Name = localTemplate.Name
-						template.UpdatedAt = localTemplate.UpdatedAt
+						// The delete a leaf is sent has none of the template's
+						// content, so keep the local copy.
+						*template = *localTemplate
 
 						refuteDelete = true
 

@@ -142,6 +142,9 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 				userRoles = append(userRoles, role)
 			}
 		}
+	} else if err := checkRoleGrant(r.Context().Value("user").(*model.User), userRoles); err != nil {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+		return
 	}
 
 	// Check the groups are present in the system
@@ -195,6 +198,10 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 		UserId: newUserId,
 	})
 }
+
+// totpSecretMask stands in for a TOTP secret the caller may not read: it shows
+// one is set. Sent back in an update it leaves the secret as it is.
+const totpSecretMask = "********"
 
 func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 	var user *model.User
@@ -262,18 +269,19 @@ func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 		UsedTunnels:                tunnel_server.CountUserTunnels(user.Id),
 	}
 
+	// Only the user gets it, and not through a space's own credential, which
+	// has no use for their second sign-in factor.
+	if spaceId, _ := r.Context().Value("space_id").(string); user.TOTPSecret != "" && (!current || spaceId != "") {
+		userData.TOTPSecret = totpSecretMask
+	}
 	if current {
 		userData.ServicePassword = user.ServicePassword
 		userData.SSHPrivateKey = decryptSSHPrivateKey(user.SSHPrivateKey)
 	}
 
-	// A space's own credential never gets a sign-in secret: the TOTP
-	// secret is a second factor for the user's sign-in, not bound to the
-	// space, and nothing in a space uses it (the web UI's user form, which
-	// does, is driven by a sign-in session). A restricted space doesn't get
-	// its owner's credentials either, as with whoami.
+	// A restricted space doesn't get its owner's credentials either, as with
+	// whoami. Blank ones sent back in an update are left as they are.
 	if spaceId, _ := r.Context().Value("space_id").(string); spaceId != "" {
-		userData.TOTPSecret = ""
 		if space := api_utils.RequestSpace(r); space == nil || space.Restrictions.Active {
 			userData.ServicePassword = ""
 			userData.SSHPrivateKey = ""
@@ -738,6 +746,31 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	userId = user.Id // Use the resolved ID for subsequent operations
+	oldUser := *user
+
+	// The mask given in place of the secret means unchanged.
+	if request.TOTPSecret == totpSecretMask {
+		request.TOTPSecret = user.TOTPSecret
+	}
+
+	// Check roles give are present in the system, if not drop them
+	userRoles := existingRoles(request.Roles)
+	oldRoles := existingRoles(user.Roles)
+
+	// What gives a way into the account, or shuts its user out, can't be
+	// changed by someone with fewer permissions than its user.
+	if !canControlAccount(activeUser, user) &&
+		(request.Username != user.Username ||
+			request.Email != user.Email ||
+			request.Password != "" ||
+			request.TOTPSecret != user.TOTPSecret ||
+			request.SSHPublicKey != user.SSHPublicKey ||
+			request.GitHubUsername != user.GitHubUsername ||
+			request.Active != user.Active ||
+			len(addedTo(oldRoles, userRoles)) > 0 || len(addedTo(userRoles, oldRoles)) > 0) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: accountControlDenied})
+		return
+	}
 
 	user.Email = request.Email
 	user.SSHPublicKey = request.SSHPublicKey
@@ -807,12 +840,10 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Check roles give are present in the system, if not drop them
-		userRoles := []string{}
-		for _, role := range request.Roles {
-			if model.RoleExists(role) {
-				userRoles = append(userRoles, role)
-			}
+		// Roles the user already has may stay.
+		if err := checkRoleGrant(activeUser, addedTo(oldRoles, userRoles)); err != nil {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+			return
 		}
 
 		if activeUser.Id != user.Id {
@@ -862,9 +893,9 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		},
 	)
 
-	// Save
+	// Save, the user's spaces keeping their volumes
 	user.UpdatedAt = hlc.Now()
-	err = db.SaveUser(user, saveFields)
+	err = service.SaveRenamedUser(&oldUser, user, func() error { return db.SaveUser(user, saveFields) })
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
@@ -905,6 +936,11 @@ func HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// If trying to delete self then fail
 	if user.Id == toDelete.Id {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Cannot delete self"})
+		return
+	}
+
+	if !canControlAccount(user, toDelete) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: accountControlDenied})
 		return
 	}
 

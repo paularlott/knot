@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -355,5 +356,39 @@ func TestPoolRejectsBridgedKvmTemplate(t *testing.T) {
 	err := GetPoolService().Create(pool, user)
 	if err == nil || !strings.Contains(err.Error(), "bridged KVM templates cannot back pools") {
 		t.Fatalf("expected bridged KVM pool rejection, got %v", err)
+	}
+}
+
+// emptyClusterTransport is a cluster with no node to run a container on.
+type emptyClusterTransport struct{ *fakeTransport }
+
+func (emptyClusterTransport) Nodes() []*gossip.Node { return []*gossip.Node{} }
+
+// TestPoolCreateGivesReason pins that a pool whose members could not all be
+// created says why, whether that is a quota or not.
+func TestPoolCreateGivesReason(t *testing.T) {
+	restorePoolDeps(t)
+	setupPoolTestDB(t)
+	template := newPoolTestTemplate(t, "pool-test-template-reason")
+
+	user := newPoolTestUser("pool-user-reason")
+	user.MaxSpaces = 1
+	pool := model.NewPoolDefinition("reason-quota", template.Id, "", 2, user.Id)
+	pool.Active = false
+	if err := GetPoolService().Create(pool, user); err == nil || err.Error() != "only 1 of 2 spaces were created: space quota exceeded" {
+		t.Errorf("over quota: %v", err)
+	}
+
+	// A container template with no node to run it on.
+	template.Platform = model.PlatformDocker
+	if err := database.GetInstance().SaveTemplate(template, nil); err != nil {
+		t.Fatal(err)
+	}
+	SetTransport(emptyClusterTransport{&fakeTransport{}})
+	user = newPoolTestUser("pool-user-reason")
+	pool = model.NewPoolDefinition("reason-node", template.Id, "", 1, user.Id)
+	pool.Active = false
+	if err := GetPoolService().Create(pool, user); err == nil || err.Error() != "no spaces could be created: no nodes available with required runtime" {
+		t.Errorf("no node: %v", err)
 	}
 }

@@ -30,6 +30,7 @@ Copy `.env.example` to `.env`. The knobs:
 | `KNOT_TEST_ZONE` | zone name for test servers |
 | `KNOT_TEST_POSTGRES` | DSN of a PostgreSQL server; when set, every server runs on its own fresh database there instead of BadgerDB |
 | `KNOT_TEST_MYSQL` | the same for MySQL or MariaDB, e.g. `mysql://root:secret@127.0.0.1:3306` |
+| `KNOT_TEST_REDIS` | the same for Redis or Valkey, e.g. `redis://:secret@127.0.0.1:6379/0` (no username or TLS, which knot has no settings for); every server gets its own key prefix, `knot_it_<server>_<random>:`, and only the keys with it are removed at the end |
 | `KNOT_TEST_KEEP` | `1` = keep servers/data dirs for debugging |
 | `KNOT_TEST_VERBOSE_SERVER` | `1` = stream server logs into the test output |
 | `KNOT_TEST_NO_BUILD` | `1` = skip `task build`, use existing `bin/knot` |
@@ -108,6 +109,7 @@ resources → events → ports → logs → clustering.
 |---|---|
 | `TestSpaceLifecycle` | create/start, update description and custom fields, stop, start, restart — with `echo` proving liveness after each step |
 | `TestSpaceUserIsolation` | user1 cannot read, list, or run commands in another user's space |
+| `TestSpaceRenameKeepsVolumes` | a renamed space keeps the volume and folder named after it, a new space with its old name gets its own, and deleting both leaves nothing behind |
 | `TestSpaceStacks` | two spaces in one stack start, stop together, and `DeleteStack` removes both |
 | `TestSpaceFiles` | write/read, ranged read, grep, find, sed, search/replace edit, symlink (checked via `readlink`), delete |
 | `TestSpaceRunCommandBehaviour` | commands run through a shell (pipes work), stdout+stderr are combined, they run as the space user in its home, failures report errors |

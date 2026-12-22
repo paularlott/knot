@@ -59,8 +59,8 @@ func (db *PostgresDriver) spaceRenameBlocked(space *model.Space) string {
 // so that one at a time repairs names.
 const spaceNameRepairLock = 0x6b6e6f74 // "knot"
 
-// liveSpaceName matches the rows, as s, of live spaces and their alt names. A
-// deleted space's alt name rows aren't marked, and stay once its own is gone.
+// liveSpaceName matches the rows, as s, of live spaces and their alt names. The
+// alt name rows earlier versions left for deleted spaces aren't marked.
 const liveSpaceName = `NOT s.is_deleted AND (s.parent_space_id = '' OR EXISTS (SELECT 1 FROM spaces p WHERE p.space_id = s.parent_space_id AND NOT p.is_deleted))`
 
 // repairSpaceNames finds names of a user that differ only by case, which

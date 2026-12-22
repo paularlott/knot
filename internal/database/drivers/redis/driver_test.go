@@ -1,6 +1,7 @@
 package driver_redis
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -199,7 +200,7 @@ func TestDriverTokenFlow(t *testing.T) {
 	if err := db.DeleteToken(token); err != nil {
 		t.Fatalf("DeleteToken: %v", err)
 	}
-	if got, err = db.GetToken("tok-1"); got != nil || err != nil {
+	if got, err = db.GetToken("tok-1"); got != nil || !errors.Is(err, errNotFound) {
 		t.Fatalf("deleted token should be gone: %v %v", got, err)
 	}
 }
@@ -242,7 +243,7 @@ func TestDriverSkillFlow(t *testing.T) {
 	if err := db.DeleteSkill(skill); err != nil {
 		t.Fatalf("DeleteSkill: %v", err)
 	}
-	if got, err = db.GetSkill("skill-1"); got != nil || err != nil {
+	if got, err = db.GetSkill("skill-1"); got != nil || !errors.Is(err, errNotFound) {
 		t.Fatalf("deleted skill should be gone: %v %v", got, err)
 	}
 }
@@ -273,7 +274,7 @@ func TestDriverConversationFlow(t *testing.T) {
 	if err := db.DeleteConversation(conv); err != nil {
 		t.Fatalf("DeleteConversation: %v", err)
 	}
-	if got, err = db.GetConversation("u1", "conv-1"); got != nil || err != nil {
+	if got, err = db.GetConversation("u1", "conv-1"); got != nil || !errors.Is(err, errNotFound) {
 		t.Fatalf("deleted conversation should be gone: %v %v", got, err)
 	}
 }

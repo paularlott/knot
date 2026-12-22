@@ -182,3 +182,52 @@ func TestStartRefusalsStackSiblings(t *testing.T) {
 		t.Fatal("skipped after a stack sibling was removed")
 	}
 }
+
+// A job spec can refer to the owner's details (.user.*), so a refusal is tried
+// again when the owner changes, and one of another user's is not.
+func TestStartRefusalsOwner(t *testing.T) {
+	prev := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}})
+	t.Cleanup(func() { config.SetServerConfig(prev) })
+	db := database.GetInstance()
+
+	owner := &model.User{Id: "refusal-owner", Username: "refusal-owner", Email: "refusal-owner@test.local", UpdatedAt: hlc.Now()}
+	other := &model.User{Id: "refusal-other-user", Username: "refusal-other-user", Email: "refusal-other-user@test.local", UpdatedAt: hlc.Now()}
+	save := func(u *model.User) {
+		t.Helper()
+		if err := db.SaveUser(u, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(owner)
+	save(other)
+	t.Cleanup(func() { db.DeleteUser(owner); db.DeleteUser(other) })
+
+	tpl := &model.Template{
+		Id: "refusal-owner-tpl", Platform: model.PlatformDocker, UpdatedAt: hlc.Now(),
+		Job: "image: x\nrestrictions:\n  ssh_key: ${{ if .user.timezone }}true${{ else }}unset${{ end }}\n",
+	}
+	space := &model.Space{Id: "refusal-owner-space", UserId: owner.Id, UpdatedAt: hlc.Now()}
+
+	var r StartRefusals
+	if !IsStartRefused(CheckStartRestrictions(space, tpl, owner)) {
+		t.Fatal("not refused")
+	}
+	r.Record(space, tpl, "1@1")
+
+	other.UpdatedAt = hlc.Now()
+	save(other)
+	if !r.Skip(space, tpl, "1@1") {
+		t.Fatal("tried again after another user changed")
+	}
+
+	owner.Timezone = "Europe/London"
+	owner.UpdatedAt = hlc.Now()
+	save(owner)
+	if err := CheckStartRestrictions(space, tpl, owner); err != nil {
+		t.Fatalf("still refused: %v", err)
+	}
+	if r.Skip(space, tpl, "1@1") {
+		t.Fatal("skipped after the owner changed")
+	}
+}

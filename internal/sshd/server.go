@@ -80,6 +80,7 @@ func ListenAndServe(port int, privateKeyPEM string) {
 		},
 		HostSigners:      []ssh.Signer{signer},
 		PublicKeyHandler: publicKeyHandler,
+		ConnCallback:     trackConnection,
 		Handler:          defaultHandler,
 		ChannelHandlers: map[string]ssh.ChannelHandler{
 			"session":      ssh.DefaultSessionHandler,

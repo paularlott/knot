@@ -30,9 +30,9 @@ require (
 	github.com/paularlott/cli v0.10.3
 	github.com/paularlott/gossip v0.31.1
 	github.com/paularlott/jsonrpc v0.4.0
-	github.com/paularlott/lmchatkit v0.14.1
+	github.com/paularlott/lmchatkit v0.14.2
 	github.com/paularlott/logger v0.4.0
-	github.com/paularlott/mcp v0.41.0
+	github.com/paularlott/mcp v0.42.0
 	github.com/paularlott/scriptling v0.46.2
 	github.com/pkg/sftp v1.13.13
 	github.com/shamaton/msgpack/v3 v3.3.0

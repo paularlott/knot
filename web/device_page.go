@@ -18,6 +18,7 @@ import (
 // shows, and with ?user_code= (typed, or from the link the CLI opened) the
 // confirmation that approves it.
 func HandleDevicePage(w http.ResponseWriter, r *http.Request) {
+	denyFraming(w)
 	user, data := getCommonTemplateData(r)
 
 	typed := r.URL.Query().Get("user_code")

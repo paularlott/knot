@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -366,7 +365,7 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 		spec.CapAdd = append(spec.CapAdd, "CAP_AUDIT_WRITE")
 	}
 	if err := container.ValidateManagedVolumeBinds(spec.Volumes, space.VolumeData); err != nil {
-		return err
+		return &service.StartRefusedError{Reason: err.Error()}
 	}
 	spec.Volumes = container.ResolveManagedPathBinds(spec.Volumes, space.VolumeData)
 
@@ -743,8 +742,6 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 
 	c.Logger.Debug("checking for required volumes")
 
-	db := database.GetInstance()
-
 	initialVolumeData := make(map[string]model.SpaceVolume)
 	for k, v := range space.VolumeData {
 		initialVolumeData[k] = v
@@ -761,8 +758,9 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 			}
 		}
 		if volumesChanged {
-			space.UpdatedAt = hlc.Now()
-			db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"})
+			if err := service.SaveSpaceVolumes(space); err != nil {
+				c.Logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
+			}
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
 			}
@@ -770,11 +768,19 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 		}
 	}()
 
+	if err := service.RecoverSpaceVolumes(space, template, user, variables); err != nil {
+		return err
+	}
+
 	for volName, spec := range vi.Volumes {
 		c.Logger.Debug("checking volume", "name", volName)
-		if _, ok := space.VolumeData[volName]; !ok {
-			c.Logger.Debug("creating volume", "name", volName)
-			name, err := c.volumeCreate(context.Background(), volName, spec)
+		if _, ok := space.VolumeData[volName]; !ok && !container.AdoptVolume(space, volName, model.SpaceVolume{Id: volName, Namespace: "_docker"}, vi.Volumes) {
+			realName, err := container.NewVolumeName(space, volName, volName)
+			if err != nil {
+				return err
+			}
+			c.Logger.Debug("creating volume", "name", volName, "real_name", realName)
+			name, err := c.volumeCreate(context.Background(), realName, spec)
 			if err != nil {
 				return err
 			}
@@ -784,38 +790,41 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 
 	requiredPaths := make(map[string]bool)
 	for _, path := range vi.Paths {
-		c.Logger.Debug("checking path", "path", path)
 		requiredPaths[path] = true
-		data, ok := space.VolumeData[path]
-		if !ok || data.Type != container.ManagedPathType {
-			c.Logger.Debug("creating path", "path", path)
-			resolved, err := container.CreateManagedPath(path)
-			if err != nil {
-				return err
-			}
-			space.VolumeData[path] = model.SpaceVolume{Id: resolved, Namespace: "_path", Type: container.ManagedPathType}
-		} else {
-			resolved, err := container.ResolveManagedPath(path)
-			if err != nil {
-				return err
-			}
-			if _, err := os.Stat(resolved); os.IsNotExist(err) {
-				c.Logger.Debug("recreating missing path", "path", path)
-				if err := os.MkdirAll(resolved, 0755); err != nil {
-					return err
-				}
-			}
+	}
+	for _, path := range vi.Paths {
+		c.Logger.Debug("checking path", "path", path)
+		if err := container.EnsureManagedPath(space, path, requiredPaths); err != nil {
+			return err
 		}
 	}
 
 	var cleanupErr error
+	stays := func(key string) bool {
+		if space.VolumeData[key].Type == container.ManagedPathType {
+			return requiredPaths[key] || model.IsKept(key)
+		}
+		_, ok := vi.Volumes[key]
+		return ok || model.IsKept(key)
+	}
 	for volName, data := range space.VolumeData {
-		if data.Type == container.ManagedPathType {
-			if requiredPaths[volName] {
-				continue
+		if stays(volName) {
+			continue
+		}
+		mine, inside, err := service.ClaimVolume(space, volName, stays)
+		if err != nil {
+			c.Logger.WithError(err).Error("checking for other users of volume", "name", volName)
+			if cleanupErr == nil {
+				cleanupErr = err
 			}
+			continue
+		}
+		if !mine {
+			continue
+		}
+		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
 				c.Logger.WithError(err).Error("deleting managed path", "path", volName)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -828,7 +837,7 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 
 		if _, ok := vi.Volumes[volName]; !ok {
 			c.Logger.Debug("deleting volume", "name", volName)
-			if err := c.volumeRemove(context.Background(), volName); err != nil {
+			if err := c.volumeRemove(context.Background(), data.RealName(volName)); err != nil {
 				c.Logger.WithError(err).Error("deleting volume", "name", volName)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -844,8 +853,6 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 }
 
 func (c *DockerClient) DeleteSpaceVolumes(space *model.Space) error {
-	db := database.GetInstance()
-
 	c.Logger.Debug("deleting volumes")
 
 	if len(space.VolumeData) == 0 {
@@ -854,8 +861,9 @@ func (c *DockerClient) DeleteSpaceVolumes(space *model.Space) error {
 	}
 
 	defer func() {
-		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"VolumeData", "UpdatedAt"})
+		if err := service.SaveSpaceVolumes(space); err != nil {
+			c.Logger.WithError(err).Error("saving the volumes of space", "space_id", space.Id)
+		}
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -864,9 +872,20 @@ func (c *DockerClient) DeleteSpaceVolumes(space *model.Space) error {
 
 	var firstErr error
 	for volName, data := range space.VolumeData {
+		mine, inside, err := service.ClaimVolume(space, volName, nil)
+		if err != nil {
+			c.Logger.WithError(err).Error("checking for other users of volume", "name", volName)
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		if !mine {
+			continue
+		}
 		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
 				c.Logger.WithError(err).Error("deleting managed path", "path", volName)
 				if firstErr == nil {
 					firstErr = err
@@ -878,7 +897,7 @@ func (c *DockerClient) DeleteSpaceVolumes(space *model.Space) error {
 		}
 
 		c.Logger.Debug("deleting volume", "name", volName)
-		if err := c.volumeRemove(context.Background(), volName); err != nil {
+		if err := c.volumeRemove(context.Background(), data.RealName(volName)); err != nil {
 			c.Logger.WithError(err).Error("deleting volume", "name", volName)
 			if firstErr == nil {
 				firstErr = err
@@ -935,7 +954,7 @@ func (c *DockerClient) CleanupSpaceArtifacts(space *model.Space) error {
 		}
 
 		c.Logger.Debug("cleaning migrated space volume", "space_id", space.Id, "volume", volName)
-		if err := c.volumeRemove(ctx, volName); err != nil {
+		if err := c.volumeRemove(ctx, data.RealName(volName)); err != nil {
 			return err
 		}
 	}

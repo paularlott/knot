@@ -46,6 +46,9 @@ type Config struct {
 	// MySQLDSN is PostgresDSN for a MySQL or MariaDB server, e.g.
 	// mysql://root:secret@127.0.0.1:3306.
 	MySQLDSN string
+	// RedisDSN is PostgresDSN for a Redis or Valkey server, where each
+	// server gets its own key prefix, e.g. redis://:secret@127.0.0.1:6379/0.
+	RedisDSN string
 
 	// DockerHost is the resolved docker endpoint for the daemon in use
 	// (DOCKER_HOST env or the active docker context). Passed to the server
@@ -105,6 +108,7 @@ func LoadConfig() *Config {
 		SpaceReadyTimeoutSeconds: envInt("KNOT_TEST_SPACE_READY_TIMEOUT", 600),
 		PostgresDSN:              envOr("KNOT_TEST_POSTGRES", ""),
 		MySQLDSN:                 envOr("KNOT_TEST_MYSQL", ""),
+		RedisDSN:                 envOr("KNOT_TEST_REDIS", ""),
 	}
 
 	if cfg.Runtime == "docker" {

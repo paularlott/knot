@@ -13,6 +13,9 @@ import (
 )
 
 func (db *BadgerDbDriver) SaveUser(user *model.User, updateFields []string) error {
+	db.userMux.Lock()
+	defer db.userMux.Unlock()
+
 	var err error
 
 	err = db.connection.Update(func(txn *badger.Txn) error {
@@ -129,6 +132,9 @@ func (db *BadgerDbDriver) SaveUser(user *model.User, updateFields []string) erro
 }
 
 func (db *BadgerDbDriver) DeleteUser(user *model.User) error {
+	db.userMux.Lock()
+	defer db.userMux.Unlock()
+
 	err := db.connection.Update(func(txn *badger.Txn) error {
 		// Cascade delete user scripts
 		scripts, err := db.GetScripts()

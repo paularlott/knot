@@ -370,11 +370,20 @@ window.stackListComponent = function (userId, zone, permissionManageStackDefinit
             });
           }
           if (forwards.length > 0) {
-            await fetch(`/space-io/${s.id}/port/apply`, {
+            const portRes = await fetch(`/space-io/${s.id}/port/apply`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ forwards }),
             });
+            if (portRes.status === 401) {
+              window.location.href = "/logout";
+              return;
+            }
+            if (!portRes.ok) {
+              throw new Error(
+                await window.knotErrorMessage(`set the port forwards of "${prefix}-${s.key}"`, portRes),
+              );
+            }
           }
         }
 

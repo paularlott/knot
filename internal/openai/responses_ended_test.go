@@ -375,3 +375,62 @@ func TestResponsesDuringShutdown(t *testing.T) {
 	ShutdownResponseWorker()
 	wg.Wait()
 }
+
+// Responses created with the queue full are processed once there is room,
+// unless ended first, and only once each.
+func TestQueueFull(t *testing.T) {
+	s, owner, client, sent := endedEnv(t)
+	client.started = make(chan context.Context, 1000)
+	var ids []string
+	create := func() string {
+		rec := createResponse(s, owner, true)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("create gave %d %s", rec.Code, rec.Body)
+		}
+		return createdId(t, rec)
+	}
+	for range cap(globalResponseWorkerPool.Load().queue) + 5 {
+		ids = append(ids, create())
+	}
+	ended := map[string]ending{}
+	for _, e := range endings() {
+		id := create()
+		e.end(t, s, owner, id)
+		ended[id] = e
+	}
+
+	startPool(t)
+	close(client.release)
+	for _, id := range ids {
+		waitStatus(t, id, model.StatusCompleted)
+	}
+	waitIdle(t)
+	if n := len(client.started); n != len(ids) {
+		t.Errorf("%d responses processed, want %d", n, len(ids))
+	}
+	for id, e := range ended {
+		checkEnded(t, e, id, sent)
+	}
+}
+
+// One still waiting for room when the pool stops is left for recovery.
+func TestQueueFullAtShutdown(t *testing.T) {
+	s, owner, client, _ := endedEnv(t)
+	var id string
+	for range cap(globalResponseWorkerPool.Load().queue) + 1 {
+		created := createdId(t, createResponse(s, owner, true))
+		t.Cleanup(func() { database.GetInstance().DeleteResponse(&model.Response{Id: created}) })
+		id = created
+	}
+	ShutdownResponseWorker()
+	if r := loadResponse(t, id); r.Status != model.StatusPending || len(client.started) != 0 {
+		t.Errorf("stored as %s, %d processed", r.Status, len(client.started))
+	}
+	found := false
+	for _, r := range incompleteResponses() {
+		found = found || r.Id == id
+	}
+	if !found {
+		t.Error("not found for recovery")
+	}
+}

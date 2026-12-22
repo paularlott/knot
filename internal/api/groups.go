@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/apiclient"
@@ -50,6 +51,27 @@ func HandleGetGroups(w http.ResponseWriter, r *http.Request) {
 	rest.WriteResponse(http.StatusOK, w, r, data)
 }
 
+// refuseTakenGroupName answers the request and returns true if name, in any
+// case, is another live group's. current is the group being updated, nil for
+// a new one: it may keep its own name, even one another group shares.
+func refuseTakenGroupName(w http.ResponseWriter, r *http.Request, name string, current *model.Group) bool {
+	if current != nil && strings.EqualFold(strings.TrimSpace(current.Name), name) {
+		return false
+	}
+	groups, err := database.GetInstance().GetGroups()
+	if err != nil {
+		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+		return true
+	}
+	for _, g := range groups {
+		if !g.IsDeleted && (current == nil || g.Id != current.Id) && strings.EqualFold(strings.TrimSpace(g.Name), name) {
+			rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: fmt.Sprintf("Group with name %q already exists", name)})
+			return true
+		}
+	}
+	return false
+}
+
 func HandleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	groupId := r.PathValue("group_id")
 
@@ -65,6 +87,7 @@ func HandleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	request.Name = strings.TrimSpace(request.Name)
 	if !validate.Required(request.Name) || !validate.MaxLength(request.Name, 64) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Invalid user group name"})
 		return
@@ -92,6 +115,10 @@ func HandleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	group, err := db.GetGroup(groupId)
 	if err != nil {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	if refuseTakenGroupName(w, r, request.Name, group) {
 		return
 	}
 
@@ -139,6 +166,7 @@ func HandleCreateGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	request.Name = strings.TrimSpace(request.Name)
 	if !validate.Required(request.Name) || !validate.MaxLength(request.Name, 64) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Invalid user group name"})
 		return
@@ -157,6 +185,10 @@ func HandleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	if !validate.IsPositiveNumber(int(request.MaxTunnels)) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Invalid tunnel limit"})
+		return
+	}
+
+	if refuseTakenGroupName(w, r, request.Name, nil) {
 		return
 	}
 

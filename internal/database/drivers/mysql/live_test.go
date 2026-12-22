@@ -122,3 +122,94 @@ func TestLiveSpaceNameInUse(t *testing.T) {
 		}
 	}
 }
+
+// deletedSpace returns the space as it is saved when deleted, still with its
+// alt names, as other servers may send it.
+func deletedSpace(id string, altNames ...string) *model.Space {
+	space := &model.Space{Id: id, UserId: "u1", Name: id, IsDeleted: true, StartedAt: time.Now(), CreatedAt: time.Now(), UpdatedAt: hlc.Now()}
+	for _, alt := range altNames {
+		space.AltNames = append(space.AltNames, model.AltNameEntry{Name: alt, Port: 8080})
+	}
+	return space
+}
+
+// However a space is deleted its alt names are free at once, and stay so when
+// its deleted record is saved again.
+func TestLiveDeletedSpaceFreesAltNames(t *testing.T) {
+	tests := map[string]func(db *MySQLDriver) error{
+		"marked deleted": func(db *MySQLDriver) error {
+			return db.SaveSpace(deletedSpace("s1", "web", "api"), []string{"IsDeleted", "Name", "DependsOn", "UpdatedAt"})
+		},
+		"full save": func(db *MySQLDriver) error {
+			return db.SaveSpace(deletedSpace("s1", "web", "api"), nil)
+		},
+		"removed": func(db *MySQLDriver) error {
+			return db.DeleteSpace(deletedSpace("s1"))
+		},
+	}
+	for name, deleteSpace := range tests {
+		t.Run(name, func(t *testing.T) {
+			db := newLiveDriver(t)
+			if err := saveLiveSpace(db, "s1", "app", "web", "api"); err != nil {
+				t.Fatalf("SaveSpace: %v", err)
+			}
+			if err := deleteSpace(db); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+			if s, err := db.GetSpaceByName("u1", "web"); err == nil {
+				t.Errorf("alt name still leads to %s", s.Id)
+			}
+			if err := saveLiveSpace(db, "s2", "web", "api"); err != nil {
+				t.Fatalf("names of the deleted space refused: %v", err)
+			}
+
+			// The deleted record arrives from another server, then a save made
+			// from a copy of the space read before it was deleted
+			if err := db.SaveSpace(deletedSpace("s1", "web", "other"), nil); err != nil {
+				t.Fatalf("full save of the deleted space: %v", err)
+			}
+			late := deletedSpace("s1", "other")
+			late.IsDeleted = false
+			if err := db.SaveSpace(late, []string{"AltNames", "UpdatedAt"}); err != nil {
+				t.Fatalf("late save: %v", err)
+			}
+			if s, err := db.GetSpace("s1"); err != nil || !s.IsDeleted || len(s.AltNames) != 0 {
+				t.Errorf("deleted space: %+v %v", s, err)
+			}
+			if err := saveLiveSpace(db, "s3", "other"); err != nil {
+				t.Errorf("name of the deleted space refused: %v", err)
+			}
+			for _, name := range []string{"web", "api"} {
+				if s, err := db.GetSpaceByName("u1", name); err != nil || s.Id != "s2" {
+					t.Errorf("GetSpaceByName %s: %+v %v", name, s, err)
+				}
+			}
+		})
+	}
+}
+
+// Alt name rows earlier versions left, for deleted spaces and those since
+// cleaned up, are removed at start. Other spaces keep theirs.
+func TestLiveStartFreesDeadAltNames(t *testing.T) {
+	db := newLiveDriver(t)
+	for id, names := range map[string][]string{"s1": {"app", "web"}, "s2": {"app2", "api"}, "s3": {"app3", "live"}} {
+		if err := saveLiveSpace(db, id, names[0], names[1:]...); err != nil {
+			t.Fatalf("SaveSpace: %v", err)
+		}
+	}
+	for _, stmt := range []string{"UPDATE spaces SET is_deleted = 1, name = 's1' WHERE space_id = 's1'", "DELETE FROM spaces WHERE space_id = 's2'"} {
+		if _, err := db.connection.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := db.initialize(); err != nil {
+		t.Fatalf("initialize: %v", err)
+	}
+	if s, err := db.GetSpaceByName("u1", "live"); err != nil || s.Id != "s3" {
+		t.Errorf("live space lost its alt name: %+v %v", s, err)
+	}
+	if err := saveLiveSpace(db, "s4", "web", "api"); err != nil {
+		t.Errorf("names left by deleted spaces refused: %v", err)
+	}
+}

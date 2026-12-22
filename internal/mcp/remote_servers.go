@@ -2,17 +2,24 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
+	"github.com/paularlott/knot/internal/util/netguard"
 
 	"github.com/paularlott/lmchatkit"
 	"github.com/paularlott/mcp"
+	"github.com/paularlott/mcp/pool"
 )
 
 // Compile-time checks: remoteServerProvider is used as all three of these.
@@ -24,18 +31,24 @@ var (
 
 // remoteServerManager caches MCP clients per server config, keyed by server ID.
 // stdio clients spawn a subprocess; HTTP clients open a connection. Both are
-// expensive to create so we cache them. The cache is periodically pruned of
-// clients whose configs no longer exist or are disabled.
+// expensive to create so we cache them. The cache is pruned every
+// pruneInterval of clients that should no longer be running.
 type remoteServerManager struct {
-	mu      sync.RWMutex
-	clients map[string]*cachedClient // server config ID -> client
+	mu        sync.Mutex
+	clients   map[string]*cachedClient // server config ID -> client
+	pruneOnce sync.Once
 }
 
 type cachedClient struct {
-	client   *mcp.Client
-	serverId string
-	lastUsed time.Time
+	client     *mcp.Client
+	connection string // connectionKey of the config it was made from
 }
+
+const pruneInterval = 30 * time.Second
+
+// ErrCommandNeedsAdmin is returned for a server that runs a command when its
+// owner may not have one.
+var ErrCommandNeedsAdmin = errors.New("this MCP server runs a command on the knot server, so its owner must be an admin")
 
 var remoteManager = &remoteServerManager{
 	clients: make(map[string]*cachedClient),
@@ -336,22 +349,43 @@ func (p *remoteServerProvider) ReadResourceFromSource(ctx context.Context, sourc
 	return nil, mcp.ErrUnknownResource
 }
 
-func (m *remoteServerManager) getOrCreateClient(server *model.MCPServer) (*mcp.Client, error) {
-	m.mu.RLock()
-	if cc, ok := m.clients[server.Id]; ok {
-		m.mu.RUnlock()
-		cc.lastUsed = time.Now()
-		return cc.client, nil
+// checkMayRun returns an error for a server that runs a command when its
+// owner isn't an admin, however the server came to be there. On a leaf node,
+// which is its user's own machine, anyone's may.
+func checkMayRun(server *model.MCPServer) error {
+	if server.Command == "" || config.GetServerConfig().LeafNode {
+		return nil
 	}
-	m.mu.RUnlock()
+	owner, err := database.GetInstance().GetUser(server.UserId)
+	if err != nil || owner == nil || owner.IsDeleted || !owner.IsAdmin() {
+		return ErrCommandNeedsAdmin
+	}
+	return nil
+}
+
+// connectionKey is everything about a server its client is made from: when it
+// changes, a cached client is out of date.
+func connectionKey(s *model.MCPServer) string {
+	return fmt.Sprintf("%q", []any{s.Namespace, s.URL, s.Command, s.Args, s.Env, s.AuthType, s.Token,
+		s.OAuthClientID, s.OAuthTokenURL, s.OAuthAccessToken, s.OAuthRefreshToken})
+}
+
+// getOrCreateClient is the one way to a client for a user's server.
+func (m *remoteServerManager) getOrCreateClient(server *model.MCPServer) (*mcp.Client, error) {
+	allowed := checkMayRun(server)
+	key := connectionKey(server)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
-	// Double-check after acquiring write lock
 	if cc, ok := m.clients[server.Id]; ok {
-		cc.lastUsed = time.Now()
-		return cc.client, nil
+		if allowed == nil && cc.connection == key {
+			return cc.client, nil
+		}
+		m.drop(server.Id)
+	}
+	if allowed != nil {
+		return nil, allowed
 	}
 
 	client, err := createClient(server)
@@ -359,14 +393,59 @@ func (m *remoteServerManager) getOrCreateClient(server *model.MCPServer) (*mcp.C
 		return nil, err
 	}
 
-	m.clients[server.Id] = &cachedClient{
-		client:   client,
-		serverId: server.Id,
-		lastUsed: time.Now(),
-	}
+	m.clients[server.Id] = &cachedClient{client: client, connection: key}
+	m.pruneOnce.Do(func() {
+		go func() {
+			for range time.Tick(pruneInterval) {
+				m.prune()
+			}
+		}()
+	})
 
 	return client, nil
 }
+
+// drop forgets a client and closes it, which stops a stdio server's process.
+// The caller holds the lock; closing can wait on the network, so it doesn't.
+func (m *remoteServerManager) drop(id string) {
+	client := m.clients[id].client
+	delete(m.clients, id)
+	go client.Close()
+}
+
+// prune drops the clients of servers that were deleted, disabled or changed,
+// here or on another node, and of those whose owner may no longer run them.
+func (m *remoteServerManager) prune() {
+	m.mu.Lock()
+	cached := maps.Clone(m.clients)
+	m.mu.Unlock()
+
+	for id, cc := range cached {
+		server, err := database.GetInstance().GetMCPServer(id)
+		if err == nil && server != nil && !server.IsDeleted && server.Enabled &&
+			connectionKey(server) == cc.connection && checkMayRun(server) == nil {
+			continue
+		}
+		m.mu.Lock()
+		if m.clients[id] == cc {
+			m.drop(id)
+		}
+		m.mu.Unlock()
+	}
+}
+
+// userServerPool is the connections to users' servers: the mcp library's own
+// pool settings, kept from cloud metadata services. Servers in the server's
+// configuration use the library's pool.
+var userServerPool = sync.OnceValue(func() pool.HTTPPool {
+	settings := pool.GetPoolConfig()
+	p := pool.NewPool(&settings)
+	netguard.Guard(p.GetHTTPClient().Transport.(*http.Transport), net.Dialer{})
+	return p
+})
+
+// userTokenClient sends the token requests of users' servers.
+var userTokenClient = &http.Client{Transport: netguard.DefaultTransport()}
 
 func createClient(server *model.MCPServer) (*mcp.Client, error) {
 	// stdio server
@@ -389,12 +468,12 @@ func createClient(server *model.MCPServer) (*mcp.Client, error) {
 		// it is reached at. knot stores tokens obtained elsewhere and runs no
 		// discovery of its own, so the URL is the resource it knows.
 		auth = mcp.NewOAuth2RefreshTokenAuth(server.OAuthTokenURL, server.OAuthClientID, server.OAuthAccessToken, server.OAuthRefreshToken,
-			mcp.WithResource(normalizedURL))
+			mcp.WithResource(normalizedURL), mcp.WithHTTPClient(userTokenClient))
 	} else if server.Token != "" {
 		auth = mcp.NewBearerTokenAuth(server.Token)
 	}
 
-	client := mcp.NewClient(normalizedURL, auth, server.Namespace)
+	client := mcp.NewClientWithPool(normalizedURL, auth, server.Namespace, userServerPool())
 
 	// Notifications are always enabled — list_changed events keep tool caches fresh.
 	client.EnableNotifications()

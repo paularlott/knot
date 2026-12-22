@@ -11,9 +11,12 @@ import (
 )
 
 func (db *BadgerDbDriver) SaveTemplateVar(templateVar *model.TemplateVar) error {
+	// Clone the templateVar to avoid modifying the original
+	templateVarClone := *templateVar
+	templateVarClone.Value = templateVar.GetValueEncrypted()
+
 	err := db.connection.Update(func(txn *badger.Txn) error {
-		templateVar.Value = templateVar.GetValueEncrypted()
-		data, err := json.Marshal(templateVar)
+		data, err := json.Marshal(&templateVarClone)
 		if err != nil {
 			return err
 		}

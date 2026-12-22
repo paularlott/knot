@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sync"
@@ -47,6 +48,7 @@ func proxyAgentPort(w http.ResponseWriter, r *http.Request, agentSession *agent_
 	}
 
 	conn := wsconn.New(ws)
+	defer context.AfterFunc(r.Context(), func() { conn.Close() })()
 
 	// copy data between code server and server
 	var once sync.Once

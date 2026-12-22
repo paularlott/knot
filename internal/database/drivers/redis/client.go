@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/valkey-io/valkey-go"
@@ -13,6 +14,18 @@ import (
 func convertRedisError(err error) error {
 	if errors.Is(err, valkey.Nil) {
 		return nil
+	}
+	return err
+}
+
+// errNotFound is wrapped by the error for a record that doesn't exist.
+var errNotFound = errors.New("not found")
+
+// notFoundError maps a missing-key reply to an error saying what wasn't found,
+// as the other drivers return, so callers needn't check for a nil record.
+func notFoundError(err error, what string) error {
+	if errors.Is(err, valkey.Nil) {
+		return fmt.Errorf("%s %w", what, errNotFound)
 	}
 	return err
 }

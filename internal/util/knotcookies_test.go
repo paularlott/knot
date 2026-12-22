@@ -34,3 +34,21 @@ func TestStripKnotCookies(t *testing.T) {
 		})
 	}
 }
+
+func TestStripKnotSetCookies(t *testing.T) {
+	h := http.Header{}
+	for _, v := range []string{
+		"app=1; Path=/",
+		"__KNOT_WEBUI_SESSION=x; Domain=example.com",
+		" __KNOT_WEBUI_SESSION =x",
+		"=__KNOT_WEBUI_SESSION=x; Domain=example.com",
+		"__Host-__KNOT_VNC=x; Path=/; Secure",
+		"other=__KNOT_; Domain=example.com",
+	} {
+		h.Add("Set-Cookie", v)
+	}
+	StripKnotSetCookies(h)
+	if got := h.Values("Set-Cookie"); len(got) != 2 || got[0] != "app=1; Path=/" || got[1] != "other=__KNOT_; Domain=example.com" {
+		t.Errorf("Set-Cookie = %q", got)
+	}
+}

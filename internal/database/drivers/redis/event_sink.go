@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -37,7 +38,7 @@ func (db *RedisDbDriver) GetEventSink(id string) (*model.EventSink, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sEventSinks:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "event sink")
 	}
 
 	err = json.Unmarshal([]byte(v), sink)
@@ -54,6 +55,9 @@ func (db *RedisDbDriver) GetEventSinks() ([]*model.EventSink, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sEventSinks:*", db.prefix))
 	for iter.Next(context.Background()) {
 		sink, err := db.GetEventSink(iter.Val()[len(fmt.Sprintf("%sEventSinks:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

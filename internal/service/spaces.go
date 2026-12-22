@@ -216,6 +216,9 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 		return fmt.Errorf("no permission to manage or use spaces")
 	}
 
+	spaceVolumesMux.Lock()
+	defer spaceVolumesMux.Unlock()
+
 	// Get existing space to check ownership and zone
 	existing, err := s.GetSpace(space.Id, user)
 	if err != nil {
@@ -248,6 +251,15 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 	space.UpdatedAt = hlc.Now()
 
 	if err := s.ValidateDependencies(space); err != nil {
+		return err
+	}
+
+	// The volumes are the ones stored, as a start may have made some since
+	// space was read, unless it moves to another node. They follow its name.
+	if space.NodeId != existing.NodeId {
+		existing.VolumeData = space.VolumeData
+	}
+	if space.VolumeData, err = RenamedVolumeData(existing, space); err != nil {
 		return err
 	}
 

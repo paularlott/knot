@@ -21,8 +21,20 @@ function shortName(name, max) {
   return `${name.slice(0, keep).replace(/-+$/, "")}-${nameHash(name)}`;
 }
 
-export function hostLabel(user, name, port) {
+// userPart is a username as the label holds it: one with a dot, which would
+// add a label, becomes "0-", up to 24 characters of it with hyphens for the
+// dots, a hyphen and its hash.
+function userPart(user) {
   user = String(user).toLowerCase();
+  if (!user.includes(".")) {
+    return user;
+  }
+  const name = user.split(/[.-]+/).filter(Boolean).join("-").slice(0, 24).replace(/-+$/, "");
+  return `0-${name}-${nameHash(user)}`;
+}
+
+export function hostLabel(user, name, port) {
+  user = userPart(user);
   name = String(name).toLowerCase();
   port = String(port).toLowerCase();
   const full = `${user}--${name}--${port}`;
@@ -34,7 +46,7 @@ export function hostLabel(user, name, port) {
 
 // The label of the host for a space's default web port: <user>--<name>.
 export function defaultHostLabel(user, name) {
-  user = String(user).toLowerCase();
+  user = userPart(user);
   name = String(name).toLowerCase();
   const full = `${user}--${name}`;
   if (full.length <= maxLabel) {
@@ -69,6 +81,14 @@ export function webHostLabels(user, name, port, perUser) {
   return port ? hostLabel(user, name, port) : defaultHostLabel(user, name);
 }
 
+// The URL of a label's host under the wildcard domain: at the domain's port,
+// as the server makes it, or at this page's when it has none.
+function webHostURL(label, domain) {
+  const { protocol, port } = window.location;
+  const host = `${label}.${domain.replace(/^\*?\.?/, "")}`;
+  return `${protocol}//${host}${port && !/:\d+$/.test(host) ? `:${port}` : ""}`;
+}
+
 export const popup = {
   openTerminal(spaceId) {
     const timestamp = new Date().getTime();
@@ -97,14 +117,25 @@ export const popup = {
     return false;
   },
 
-  openCodeServer(spaceId) {
+  openCodeServer(spaceId, domain, username, spaceName) {
+    if (!domain) {
+      window.knotToast("Code-server needs a wildcard domain, and this server doesn't have one set.", 'error');
+      return false;
+    }
+    const url = webHostURL(hostLabel(username, spaceName, "code"), domain);
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
-    window.open(`/proxy/spaces/${spaceId}/code-server/`, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
+
+    window.open(url, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
     return false;
   },
 
+  // The space reports its tunnel's name, so only a name goes in the address.
   openVSCodeDev(tunnelName) {
+    if (!/^[\w-]+$/.test(tunnelName)) {
+      window.knotToast("The space reported a VS Code tunnel name that isn't valid.", 'error');
+      return false;
+    }
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
     window.open(`https://vscode.dev/tunnel/${tunnelName}`, 'vscodedev', `width=${maxWidth},height=${maxHeight}`);
@@ -112,20 +143,18 @@ export const popup = {
   },
 
   openVNC(spaceId, domain, username, spaceName) {
-    const subdomain = `${window.location.protocol}//${hostLabel(username, spaceName, "vnc")}`;
+    const url = webHostURL(hostLabel(username, spaceName, "vnc"), domain);
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
-    const portSuffix = window.location.port ? `:${window.location.port}` : '';
 
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_vnc`, `width=${maxWidth},height=${maxHeight}`);
+    window.open(url, `spaces_${spaceId}_vnc`, `width=${maxWidth},height=${maxHeight}`);
     return false;
   },
 
   // Open a space's web port, or its default web port when port is empty.
   openPortWindow(spaceId, domain, username, spaceName, port, perUser) {
-    const subdomain = `${window.location.protocol}//${webHostLabels(username, spaceName, port, perUser)}`;
-    const portSuffix = window.location.port ? `:${window.location.port}` : '';
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_http_port_${port || "default"}`);
+    const url = webHostURL(webHostLabels(username, spaceName, port, perUser), domain);
+    window.open(url, `spaces_${spaceId}_http_port_${port || "default"}`);
     return false;
   },
 

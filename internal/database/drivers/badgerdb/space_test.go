@@ -3,6 +3,7 @@ package driver_badgerdb
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/dgraph-io/badger/v4"
@@ -298,4 +299,67 @@ func TestPoolByNameIgnoresCase(t *testing.T) {
 	if pool, err := db.GetPoolDefinitionByName("u1", "agents"); err == nil {
 		t.Fatalf("deleted pool: %+v, want an error", pool)
 	}
+}
+
+// Of spaces saved at the same moment only one gets a name, whether as its own
+// name or an alt name.
+func TestSpaceNameSavedTogether(t *testing.T) {
+	db := newNameTestDriver(t)
+	const savers = 8
+	for round := range 50 {
+		name := fmt.Sprintf("app%d", round)
+		start := make(chan struct{})
+		errs := make([]error, savers)
+		var wg sync.WaitGroup
+		for i := range savers {
+			wg.Go(func() {
+				id := fmt.Sprintf("s%d-%d", round, i)
+				<-start
+				if i%2 == 0 {
+					errs[i] = saveNamed(db, id, "u1", name, nil)
+				} else {
+					errs[i] = saveNamed(db, id, "u1", id, nil, name)
+				}
+			})
+		}
+		close(start)
+		wg.Wait()
+
+		saved := 0
+		for _, err := range errs {
+			if err == nil {
+				saved++
+			}
+		}
+		if saved != 1 {
+			t.Fatalf("%d spaces saved with the name %s, want 1", saved, name)
+		}
+	}
+}
+
+// Saves, owner changes, which delete within a save, and deletes at the same
+// time all finish, and leave each name with the space that has it.
+func TestSpaceSavesAndDeletesTogether(t *testing.T) {
+	db := newNameTestDriver(t)
+	var wg sync.WaitGroup
+	for i := range 8 {
+		wg.Go(func() {
+			id := fmt.Sprintf("s%d", i)
+			for range 50 {
+				saveNamed(db, id, "u0", "app", nil)
+				saveNamed(db, id, "u1", "app", nil)
+				if space, err := db.GetSpace(id); err == nil {
+					db.DeleteSpace(space)
+				}
+			}
+			saveNamed(db, id, "u1", "app", nil)
+		})
+	}
+	wg.Wait()
+
+	spaces, err := db.GetSpaces()
+	if err != nil || len(spaces) != 1 {
+		t.Fatalf("%d spaces with the same name, want 1 (%v)", len(spaces), err)
+	}
+	wantNamed(t, db, "u1", "app", spaces[0].Id)
 }

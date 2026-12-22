@@ -44,13 +44,10 @@ func HandleGetPool(w http.ResponseWriter, r *http.Request) {
 
 func HandleCreatePool(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*model.User)
-	request := apiclient.PoolRequest{}
+	request := apiclient.PoolRequest{DesiredCount: 1} // kept when desired_count is left out
 	if err := rest.DecodeRequestBody(w, r, &request); err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
-	}
-	if request.DesiredCount < 1 {
-		request.DesiredCount = 1
 	}
 	pool := model.NewPoolDefinition(request.Name, request.TemplateId, request.StartupScriptId, request.DesiredCount, user.Id)
 	pool.Active = request.Active
@@ -94,6 +91,11 @@ func HandleUpdatePool(w http.ResponseWriter, r *http.Request) {
 	// one is accepted as unchanged.
 	if request.TemplateId != nil && *request.TemplateId != "" && *request.TemplateId != pool.TemplateId {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: service.PoolTemplateFixedMessage})
+		return
+	}
+	// So is its name, which its members' names are made from.
+	if request.Name != nil && *request.Name != "" && *request.Name != pool.Name {
+		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: service.PoolNameFixedMessage})
 		return
 	}
 

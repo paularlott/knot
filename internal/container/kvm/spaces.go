@@ -91,7 +91,10 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 	if domain == "" {
 		domain = fmt.Sprintf("%s-%s", user.Username, space.Name)
 	}
-	domain = sanitizeDomainName(domain)
+	domain, err = spaceDomain(space, sanitizeDomainName(domain))
+	if err != nil {
+		return err
+	}
 
 	// Per-space directories sit directly under the images path
 	// (<images>/<domain>), so reserve the names the images path itself uses.
@@ -366,6 +369,33 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 	}()
 
 	return nil
+}
+
+// spaceDomain returns the domain for space, whose template now names it domain.
+// A space keeps the machine it has when it is renamed, and a new one never gets
+// the machine a renamed space has kept.
+func spaceDomain(space *model.Space, domain string) (string, error) {
+	if space.ContainerId == domain {
+		return domain, nil
+	}
+	if current := space.ContainerId; current != "" && current == sanitizeDomainName(current) {
+		if _, err := os.Stat(filepath.Join(imagesDir(), current, "disk.qcow2")); err == nil {
+			return current, nil
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+	}
+
+	spaces, err := database.GetInstance().GetSpaces()
+	if err != nil {
+		return "", fmt.Errorf("failed to check the machines of other spaces: %w", err)
+	}
+	for _, other := range spaces {
+		if other.Id != space.Id && !other.IsDeleted && other.NodeId == space.NodeId && other.ContainerId == domain {
+			return domain + "-" + space.Id, nil
+		}
+	}
+	return domain, nil
 }
 
 func (c *KVMClient) DeleteSpaceJob(space *model.Space, onStopped func()) error {

@@ -296,6 +296,9 @@ func streamKind(ctx context.Context, kind, limitUser, ownerId, limitTemplate str
 					return err
 				}
 				for _, s := range spaces {
+					if s.UserId != u.Id {
+						continue // shared with them, and backed up with its owner
+					}
 					space, err := db.GetSpace(s.Id)
 					if err != nil {
 						return err

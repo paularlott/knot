@@ -200,6 +200,8 @@ func TestHostLabelScriptForms(t *testing.T) {
 		{"bob", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan"},
 		{strings.Repeat("u", 30), "A-name-of-sixty-four-characters-which-is-the-most-a-name-may-be"},
 		{"carol", strings.Repeat("x", 39) + "-" + strings.Repeat("y", 30)},
+		{"John.Smith", "Web-App"},
+		{"john.-smith", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan"},
 	}
 	eval := func(code string) string {
 		t.Helper()

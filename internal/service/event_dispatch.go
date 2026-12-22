@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -16,12 +17,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/methods"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/util/netguard"
 	"github.com/paularlott/scriptling/conversion"
 	"github.com/paularlott/scriptling/object"
 )
@@ -123,15 +126,16 @@ func GetEventDispatcher() *EventDispatcher {
 			subscriptions:     make(map[string][]*JSONRPCSubscription),
 			pendingDeliveries: make(map[string]int),
 			httpClient: &http.Client{
-				Timeout: WebhookTimeout,
+				Timeout:   WebhookTimeout,
+				Transport: netguard.DefaultTransport(),
 			},
 			insecureClient: &http.Client{
 				Timeout: WebhookTimeout,
-				Transport: &http.Transport{
+				Transport: netguard.Guard(&http.Transport{
 					TLSClientConfig: &tls.Config{
 						InsecureSkipVerify: true,
 					},
-				},
+				}, net.Dialer{}),
 			},
 		}
 
@@ -420,6 +424,10 @@ func (d *EventDispatcher) deliverScript(task *deliveryTask) error {
 		return fmt.Errorf("failed to load user for script execution: %w", err)
 	}
 
+	if !sinkMayRunScript(task.sink, script, user) {
+		return fmt.Errorf("no permission to run the sink script")
+	}
+
 	params := make(map[string]object.Object)
 	if task.envelope.Payload != nil {
 		for k, v := range task.envelope.Payload {
@@ -436,6 +444,22 @@ func (d *EventDispatcher) deliverScript(task *deliveryTask) error {
 	}
 
 	return nil
+}
+
+// sinkMayRunScript reports whether a sink may still run its script. A user's
+// sink runs what the user may run. A global sink runs as the user each event
+// is about, who needs no permission for the script: it runs global scripts,
+// and a personal one only while its owner may manage global sinks.
+func sinkMayRunScript(sink *model.EventSink, script *model.Script, user *model.User) bool {
+	if !sink.IsGlobalSink() {
+		return CanUserExecuteScript(user, script)
+	}
+	if !script.IsUserScript() {
+		return true
+	}
+	owner, err := database.GetInstance().GetUser(script.UserId)
+	return err == nil && owner != nil && !owner.IsDeleted &&
+		(config.GetServerConfig().LeafNode || owner.HasPermission(model.PermissionManageGlobalEvents))
 }
 
 func inFlightKey(eventId, sinkId string) string {

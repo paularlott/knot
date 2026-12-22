@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -49,7 +50,7 @@ func (db *RedisDbDriver) GetScript(id string) (*model.Script, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sScripts:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "script")
 	}
 
 	err = json.Unmarshal([]byte(v), &script)
@@ -66,6 +67,9 @@ func (db *RedisDbDriver) GetScripts() ([]*model.Script, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sScripts:*", db.prefix))
 	for iter.Next(context.Background()) {
 		script, err := db.GetScript(iter.Val()[len(fmt.Sprintf("%sScripts:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}

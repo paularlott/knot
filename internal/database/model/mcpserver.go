@@ -62,10 +62,9 @@ func (s *MCPServer) IsUserServer() bool {
 }
 
 // IsToolEnabled checks if a specific tool is enabled for this server.
-// A tool is enabled unless it appears in the DisabledTools list.
+// A tool is enabled unless it appears in the DisabledTools list, where tools
+// disabled before v0.49.0 have the namespace in front of their name.
 func (s *MCPServer) IsToolEnabled(toolName string) bool {
-	if len(s.DisabledTools) > 0 && slices.Contains(s.DisabledTools, toolName) {
-		return false
-	}
-	return true
+	return !slices.Contains(s.DisabledTools, toolName) &&
+		!slices.Contains(s.DisabledTools, s.Namespace+"__"+toolName)
 }

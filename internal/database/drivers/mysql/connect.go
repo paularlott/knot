@@ -149,6 +149,7 @@ func (db *MySQLDriver) Connect() error {
 			if err != nil {
 				db.logger.WithError(err).Error("failed to delete old spaces")
 			}
+			db.removeDeadAltNames()
 
 			// Remove old templates
 			_, err = db.connection.Exec("DELETE FROM templates WHERE is_deleted > 0 AND updated_at < ?", beforeHLC)

@@ -179,19 +179,10 @@ window.knotConfirm = function knotConfirm(opts) {
 
 const TOAST_KINDS = { success: 'success', error: 'error', info: 'info' };
 
-function escapeHtml(s) {
-  return String(s == null ? '' : s)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#39;');
-}
-
 window.knotToast = function knotToast(message, kind = 'success') {
   const type = TOAST_KINDS[kind] || 'info';
   window.dispatchEvent(new CustomEvent('show-alert', {
-    detail: { type, msg: escapeHtml(message) },
+    detail: { type, msg: String(message ?? '') },
   }));
 };
 

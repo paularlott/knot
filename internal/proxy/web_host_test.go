@@ -21,6 +21,7 @@ func TestParseWebHost(t *testing.T) {
 		{"alice--web--8080.knot.example.com", false, webHost{User: "alice", Name: "web", Port: "8080"}, true},
 		{"Alice--Web--8080.Knot.Example.com:8443", true, webHost{User: "alice", Name: "web", Port: "8080"}, true},
 		{"alice--web--vnc.knot.example.com", true, webHost{User: "alice", Name: "web", Port: "vnc"}, true},
+		{"alice--web--code.knot.example.com", true, webHost{User: "alice", Name: "web", Port: "code"}, true},
 		{"alice--web.knot.example.com", false, webHost{User: "alice", Name: "web"}, true},
 		{"alice--web.knot.example.com", true, webHost{User: "alice", Name: "web"}, true},
 		{hostlabel.DefaultLabel("bob", long) + ".knot.example.com", false, webHost{User: "bob", Name: strings.TrimPrefix(hostlabel.DefaultLabel("bob", long), "bob--")}, true},
@@ -36,6 +37,7 @@ func TestParseWebHost(t *testing.T) {
 
 		// Not web hosts.
 		{"web--vnc.alice.knot.example.com", true, webHost{}, false},
+		{"web--code.alice.knot.example.com", true, webHost{}, false},
 		{"web--8080--1.alice.knot.example.com", true, webHost{}, false},
 		{"a.web.alice.knot.example.com", true, webHost{}, false},
 		{"alice.knot.example.com", false, webHost{}, false},
@@ -63,16 +65,16 @@ func TestParseWebHost(t *testing.T) {
 
 // With per-user hosts on, a three-part first label under a user's
 // subdomain is not taken for web VNC.
-func TestIsVNCSubdomainPerUser(t *testing.T) {
+func TestIsSignInSubdomainPerUser(t *testing.T) {
 	prev := config.GetServerConfig()
 	config.SetServerConfig(&config.ServerConfig{WildcardDomain: "*.knot.example.com", UserSubdomains: config.UserSubdomainsOn})
 	t.Cleanup(func() { config.SetServerConfig(prev) })
 
-	if !isVNCSubdomain("alice--box--vnc.knot.example.com") {
+	if !isSignInSubdomain("alice--box--vnc.knot.example.com") {
 		t.Error("the flat VNC host was not taken for VNC")
 	}
 	for _, host := range []string{"alice--box--vnc.bob.knot.example.com", "box--vnc.alice.knot.example.com", "alice--box--vnc.evil.com"} {
-		if isVNCSubdomain(host) {
+		if isSignInSubdomain(host) {
 			t.Errorf("%s was taken for VNC", host)
 		}
 	}

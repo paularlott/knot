@@ -519,14 +519,14 @@ func (template *Template) IsValidForZone(zone string) bool {
 
 	// Check for negated zones first
 	for _, z := range template.Zones {
-		if z[0] == '!' && z[1:] == zone {
+		if len(z) > 0 && z[0] == '!' && z[1:] == zone {
 			return false
 		}
 	}
 
 	// Check for positive zones
 	for _, z := range template.Zones {
-		if z[0] != '!' && z == zone {
+		if len(z) > 0 && z[0] != '!' && z == zone {
 			return true
 		}
 	}

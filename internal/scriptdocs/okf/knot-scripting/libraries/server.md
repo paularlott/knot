@@ -55,12 +55,12 @@ print(info['wildcard_domain'])
 
 ## host_label(user, name, port)
 
-The first label of the host a space's web port is reached at, before the wildcard domain: `<user>--<name>--<port>`, lowercased. DNS allows at most 63 characters there, so when the label would be longer, the name is cut short and ends with a hyphen and an 8-character hash of the full name, which knot routes by. The web interface and events build the same host.
+The first label of the host a space's web port is reached at, before the wildcard domain: `<user>--<name>--<port>`, lowercased. DNS allows at most 63 characters there, so when the label would be longer, the name is cut short and ends with a hyphen and an 8-character hash of the full name, which knot routes by. A username with a dot becomes one without, ending in a hash of it: `john.smith` is `0-john-smith-f10b01a9`. The web interface and events build the same host.
 
 **Parameters:**
 - `user` (string): The username of the space's owner
 - `name` (string): The space's name, one of its alt names, or a pool's name
-- `port` (int or string): The port number, or `"vnc"` for web VNC
+- `port` (int or string): The port number, `"vnc"` for web VNC, or `"code"` for code-server
 
 **Returns:** `string` - The label, such as `alice--web-app--8080`
 
@@ -125,7 +125,7 @@ List the servers of the cluster, as the Cluster Info page shows them. Needs the 
 **Returns:** `list` of dicts sorted by address, each containing:
 - `id` (string): Node ID
 - `address` (string): Advertised cluster address
-- `state` (string): Gossip state, e.g. `alive`, `suspect`, `dead`
+- `state` (string): The node's state. In a cluster, e.g. `Alive`, `Suspect` or `Dead`; a server that isn't in a cluster returns `alive`
 - `zone` (string), `hostname` (string)
 - `allocated_spaces` (int): Spaces assigned to the node
 - `running_spaces` (int): Those of them deployed

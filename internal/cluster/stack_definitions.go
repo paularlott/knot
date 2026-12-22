@@ -20,7 +20,7 @@ func (c *Cluster) handleStackDefinitionFullSync(sender *gossip.Node, packet *gos
 	}
 
 	db := database.GetInstance()
-	existingDefs, err := db.GetStackDefinitions()
+	existingDefs, err := db.GetStackDefinitionsWithDeleted()
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func (c *Cluster) GossipStackDefinition(stackDef *model.StackDefinition) {
 func (c *Cluster) DoStackDefinitionFullSync(node *gossip.Node) error {
 	if c.gossipCluster != nil {
 		db := database.GetInstance()
-		defs, err := db.GetStackDefinitions()
+		defs, err := db.GetStackDefinitionsWithDeleted()
 		if err != nil {
 			return err
 		}
@@ -94,7 +94,7 @@ func (c *Cluster) mergeStackDefinitions(defs []*model.StackDefinition) error {
 	defer c.stackDefinitionMergeMux.Unlock()
 
 	db := database.GetInstance()
-	localDefs, err := db.GetStackDefinitions()
+	localDefs, err := db.GetStackDefinitionsWithDeleted()
 	if err != nil {
 		return err
 	}
@@ -106,7 +106,7 @@ func (c *Cluster) mergeStackDefinitions(defs []*model.StackDefinition) error {
 
 	for _, def := range defs {
 		if localDef, ok := localDefsMap[def.Id]; ok {
-			if def.UpdatedAt.After(localDef.UpdatedAt) {
+			if supersedes(def.UpdatedAt, localDef.UpdatedAt, def.IsDeleted, localDef.IsDeleted) {
 				if err := db.SaveStackDefinition(def, nil); err != nil {
 					c.logger.Error("Failed to update stack definition", "error", err, "name", def.Name)
 				}
@@ -137,16 +137,16 @@ func (c *Cluster) gossipStackDefinitions() {
 	}
 
 	db := database.GetInstance()
-	defs, err := db.GetStackDefinitions()
+	defs, err := db.GetStackDefinitionsWithDeleted()
 	if err != nil {
 		c.logger.WithError(err).Error("Failed to get stack definitions")
 		return
 	}
 
-	// Filter to only active, global definitions for leaf nodes
+	// Filter to only active definitions for leaf nodes
 	activeDefs := []*model.StackDefinition{}
 	for _, def := range defs {
-		if def.Active && def.UserId == "" {
+		if def.Active {
 			activeDefs = append(activeDefs, def)
 		}
 	}

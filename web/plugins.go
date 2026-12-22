@@ -18,6 +18,7 @@ import (
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/plugins"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/scriptling/conversion"
 )
 
@@ -179,6 +180,13 @@ func HandlePluginPage(w http.ResponseWriter, r *http.Request) {
 	plugin, page, handler := resolvePluginDispatch(registry, pluginName, requestPath)
 	if plugin == nil {
 		http.NotFound(w, r)
+		return
+	}
+
+	// Handlers are for pages to fetch, and may change something whatever the
+	// method, so other sites' pages can't call them.
+	if handler != "" && !util.SameOrigin(r) {
+		http.Error(w, "cross-origin request refused", http.StatusForbidden)
 		return
 	}
 

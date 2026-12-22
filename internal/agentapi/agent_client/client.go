@@ -103,6 +103,12 @@ type AgentClient struct {
 	methodMu     sync.RWMutex
 	methodServer *methodServerProcess
 
+	// methodRegMu is held over each change to what the servers have registered
+	// and to lastReg, so that they agree: a server that connects while methods
+	// are being registered is sent them afterwards, by republishMethods. Take
+	// it before methodMu, lastRegMu and serverListMutex.
+	methodRegMu sync.Mutex
+
 	// lastReg is the most recently successful method registration. It's
 	// re-published to the knot servers whenever the agent (re)connects, so a
 	// knot-server restart doesn't lose the space's methods.

@@ -215,7 +215,7 @@ var PermissionNames = []PermissionName{
 	{PermissionManageGlobalSlashCommands, "Slash Commands", "Manage Global Slash Commands", "Create and edit global slash commands."},
 	{PermissionManageOwnSlashCommands, "Slash Commands", "Manage Own Slash Commands", "Create and edit your own slash commands."},
 
-	{PermissionManageMCPServers, "AI Tools", "Manage MCP Servers", "Register and configure MCP servers."},
+	{PermissionManageMCPServers, "AI Tools", "Manage MCP Servers", "List, switch off and delete other users' MCP servers. Everyone manages their own."},
 	{PermissionRunAIScripts, "AI Tools", "Run AI Scripts", "Let the AI assistant write and run scripts against the API as you. Scripts that make changes need your approval."},
 
 	{PermissionManageStackDefinitions, "Stacks", "Manage Global Stack Definitions", "Create, edit, and delete global (system) stack definitions."},

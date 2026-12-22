@@ -45,9 +45,9 @@ github.com/paularlott/cli,https://github.com/paularlott/cli/blob/v0.10.3/LICENSE
 github.com/paularlott/gossip,https://github.com/paularlott/gossip/blob/v0.31.1/LICENSE.txt,MIT
 github.com/paularlott/gossiper/client,Unknown,Unknown
 github.com/paularlott/jsonrpc,https://github.com/paularlott/jsonrpc/blob/v0.4.0/LICENSE.txt,MIT
-github.com/paularlott/lmchatkit,https://github.com/paularlott/lmchatkit/blob/v0.14.1/LICENSE.txt,MIT
+github.com/paularlott/lmchatkit,https://github.com/paularlott/lmchatkit/blob/v0.14.2/LICENSE.txt,MIT
 github.com/paularlott/logger,https://github.com/paularlott/logger/blob/v0.4.0/LICENSE.txt,MIT
-github.com/paularlott/mcp,https://github.com/paularlott/mcp/blob/v0.41.0/LICENSE.txt,MIT
+github.com/paularlott/mcp,https://github.com/paularlott/mcp/blob/v0.42.0/LICENSE.txt,MIT
 github.com/paularlott/scriptling,https://github.com/paularlott/scriptling/blob/v0.46.2/LICENSE.txt,MIT
 github.com/paularlott/snapshotkv,https://github.com/paularlott/snapshotkv/blob/v0.6.0/LICENSE.txt,MIT
 github.com/philhofer/fwd,https://github.com/philhofer/fwd/blob/v1.2.1/LICENSE.md,MIT

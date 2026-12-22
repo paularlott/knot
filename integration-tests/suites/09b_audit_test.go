@@ -12,6 +12,9 @@ import (
 
 func TestAuditLogRecordsActivity(t *testing.T) {
 	harness.Feature(t, "audit-log")
+	if cfg.RedisDSN != "" && cfg.PostgresDSN == "" && cfg.MySQLDSN == "" {
+		t.Skip("Redis keeps no audit log")
+	}
 
 	// Generate a distinctive audited action: create a space record without
 	// starting it (no container needed; also stays within the pro build's

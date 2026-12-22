@@ -3,6 +3,7 @@ package driver_redis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 
@@ -47,7 +48,7 @@ func (db *RedisDbDriver) GetSkill(id string) (*model.Skill, error) {
 
 	v, err := db.get(context.Background(), fmt.Sprintf("%sSkills:%s", db.prefix, id))
 	if err != nil {
-		return nil, convertRedisError(err)
+		return nil, notFoundError(err, "skill")
 	}
 
 	err = json.Unmarshal([]byte(v), &skill)
@@ -64,6 +65,9 @@ func (db *RedisDbDriver) GetSkills() ([]*model.Skill, error) {
 	iter := db.scan(context.Background(), fmt.Sprintf("%sSkills:*", db.prefix))
 	for iter.Next(context.Background()) {
 		skill, err := db.GetSkill(iter.Val()[len(fmt.Sprintf("%sSkills:", db.prefix)):])
+		if errors.Is(err, errNotFound) {
+			continue // deleted or expired since the scan
+		}
 		if err != nil {
 			return nil, err
 		}
