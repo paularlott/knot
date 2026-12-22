@@ -303,6 +303,9 @@ func (s *PoolService) Create(pool *model.PoolDefinition, user *model.User) error
 	if err := s.validate(pool); err != nil {
 		return err
 	}
+	if !CanUserUseScriptId(user, pool.StartupScriptId) {
+		return ErrStartupScriptDenied
+	}
 	db := database.GetInstance()
 	if _, err := db.GetPoolDefinitionByName(user.Id, pool.Name); err == nil {
 		return fmt.Errorf("pool name already exists")
@@ -1161,6 +1164,9 @@ func (s *PoolService) Delete(pool *model.PoolDefinition, user *model.User) error
 func (s *PoolService) UpdateStartupScript(pool *model.PoolDefinition, scriptId string, user *model.User) error {
 	if pool.Active {
 		return fmt.Errorf("stop the pool before changing the startup script")
+	}
+	if !CanUserUseScriptId(user, scriptId) {
+		return ErrStartupScriptDenied
 	}
 	pool.StartupScriptId = scriptId
 	pool.UpdatedUserId = user.Id

@@ -59,6 +59,11 @@ func HandleExecuteScriptStream(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if isContent && !user.HasPermission(model.PermissionExecuteScripts) && !user.HasPermission(model.PermissionExecuteOwnScripts) {
+		http.Error(w, "No permission to execute scripts", http.StatusForbidden)
+		return
+	}
+
 	var scriptContent string
 	var scriptId string
 

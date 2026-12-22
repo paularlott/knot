@@ -684,7 +684,7 @@ export const knotLibraries = [
       {
         "name": "list",
         "signature": "list(user_id)",
-        "description": "List remote MCP servers, sorted by namespace: id, user_id, namespace, url, command, args, env (\"KEY=value\" entries), enabled, tool_visibility (\"native\" or \"discoverable\"), disabled_tools, remote_search. user_id lists another user's servers (needs manage MCP servers)",
+        "description": "List remote MCP servers, sorted by namespace: id, user_id, namespace, url, command, args, env (\"KEY=value\" entries), enabled, tool_visibility (\"native\" or \"discoverable\"), disabled_tools, remote_search. user_id lists another user's servers, without args, env and secrets (needs manage MCP servers)",
         "returns": "list of dicts"
       },
       {
@@ -696,7 +696,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(namespace, url, command, args, env, auth_type, token, oauth_client_id, oauth_token_url, oauth_access_token, oauth_refresh_token, enabled, tool_visibility, remote_search)",
-        "description": "Add a remote MCP server for the current user and return its ID: url for HTTP(S), or command (with args and env) for stdio. namespace must be unique among your servers and not contain \"__\". Needs manage MCP servers",
+        "description": "Add a remote MCP server for the current user and return its ID: url for HTTP(S), or command (with args and env) for stdio. namespace must be unique among your servers and not contain \"__\". Only an admin, or any user on a leaf node, can give a command",
         "returns": "string"
       },
       {

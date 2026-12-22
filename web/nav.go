@@ -142,7 +142,6 @@ func buildNav(user *model.User, cfg *config.ServerConfig, auditAvailable bool) [
 	manageEvents := user.HasPermission(model.PermissionManageEvents) || user.HasPermission(model.PermissionManageGlobalEvents)
 	manageSkills := user.HasPermission(model.PermissionManageGlobalSkills) || user.HasPermission(model.PermissionManageOwnSkills)
 	manageCommands := user.HasPermission(model.PermissionManageGlobalSlashCommands) || user.HasPermission(model.PermissionManageOwnSlashCommands)
-	manageMCP := user.HasPermission(model.PermissionManageMCPServers)
 	manageStacks := user.HasPermission(model.PermissionManageStackDefinitions) ||
 		user.HasPermission(model.PermissionManageOwnStackDefinitions) ||
 		user.HasPermission(model.PermissionUseStackDefinitions)
@@ -198,9 +197,7 @@ func buildNav(user *model.User, cfg *config.ServerConfig, auditAvailable bool) [
 	if manageCommands {
 		build = append(build, nav("/commands", "Slash Commands", iconCommands))
 	}
-	if manageMCP || leaf {
-		build = append(build, nav("/mcp-servers", "MCP Servers", iconMCP))
-	}
+	build = append(build, nav("/mcp-servers", "MCP Servers", iconMCP))
 
 	if manageUsers && !leaf {
 		admin = append(admin, nav("/users", "Users", iconUsers))

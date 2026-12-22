@@ -474,6 +474,11 @@ func HandleCreateSpace(w http.ResponseWriter, r *http.Request) {
 		shell = user.PreferredShell
 	}
 
+	if err := checkStartupScript(request.StartupScriptId, user, r.Context().Value("user").(*model.User)); err != nil {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+
 	// Create the space
 	space := model.NewSpace(request.Name, request.Description, user.Id, request.TemplateId, shell, &request.AltNames, "", request.IconURL, customFields)
 	space.NodeId = nodeId
@@ -898,6 +903,19 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 
 	// Remove any blank alt names, any that match the primary name, and any duplicates
 	request.AltNames = removeBlankAndDuplicates(request.AltNames, request.Name)
+
+	// A startup script already set may stay, so that the space can still be
+	// edited; it is checked again before it runs.
+	if request.StartupScriptId != space.StartupScriptId {
+		owner := spaceOwner(space)
+		if owner == nil {
+			owner = user
+		}
+		if err := checkStartupScript(request.StartupScriptId, owner, user); err != nil {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+			return
+		}
+	}
 
 	// Convert custom fields
 	var customFields []model.SpaceCustomField
@@ -1329,8 +1347,9 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	// If user doesn't own the space and doesn't have transfer permission then 404
-	if space.UserId != user.Id && !user.HasPermission(model.PermissionTransferSpaces) {
+	// The route asks for the transfer permission; another user's space also
+	// needs the manage permission, else 404
+	if space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
@@ -1496,6 +1515,11 @@ func HandleSpaceAddShare(w http.ResponseWriter, r *http.Request) {
 
 	user := r.Context().Value("user").(*model.User)
 	spaceId := r.PathValue("space_id")
+
+	if !config.GetServerConfig().LeafNode && !user.HasPermission(model.PermissionShareSpaces) && !user.HasPermission(model.PermissionManageSpaces) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to share spaces"})
+		return
+	}
 
 	request := apiclient.SpaceShareUpdateRequest{}
 	err = rest.DecodeRequestBody(w, r, &request)

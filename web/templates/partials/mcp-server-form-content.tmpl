@@ -24,11 +24,13 @@
                   name="transport"
                   :value="transport === 'HTTP(S)' ? 'http' : 'stdio'"
                   x-model="transportType"
+                  :disabled="transport === 'Stdio' && !canRunCommands"
                   class="sr-only peer"
                 >
                 <div class="select-none cursor-pointer px-2 sm:px-4 py-2 rounded-lg text-sm font-medium
                   peer-checked:bg-blue-600 peer-checked:text-white
                   peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-blue-600
+                  peer-disabled:opacity-50 peer-disabled:cursor-not-allowed
                   transition-colors duration-200 ease-in-out
                   text-gray-700 dark:text-gray-200 peer-checked:dark:text-white
                   hover:bg-gray-200 hover:text-gray-700 hover:peer-checked:bg-blue-600 hover:peer-checked:text-white hover:dark:bg-gray-600 hover:dark:text-white hover:dark:peer-checked:bg-blue-600">
@@ -37,6 +39,7 @@
               </label>
             </template>
           </div>
+          <div x-show="!canRunCommands" x-cloak class="description">Only an admin can use Stdio, as it runs a command on the knot server.</div>
         </div>
       </div>
     </fieldset>
@@ -91,7 +94,7 @@
 
     <!-- Stdio Fields -->
     <template x-if="transportType === 'stdio'">
-      <fieldset class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
+      <fieldset :disabled="!canRunCommands" class="rounded-lg p-4 border border-gray-200 dark:border-gray-700">
         <legend class="text-sm font-medium text-gray-900 dark:text-white px-2">Stdio Process</legend>
         <div class="space-y-6">
           <div>

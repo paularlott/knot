@@ -175,6 +175,10 @@ func HandleCreateStackDefinition(w http.ResponseWriter, r *http.Request) {
 			StartupScriptId: s.StartupScript,
 			DependsOn:       s.DependsOn,
 		}
+		if !service.CanUserUseScriptId(user, s.StartupScript) {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: service.ErrStartupScriptDenied.Error()})
+			return
+		}
 		for _, cf := range s.CustomFields {
 			comp.CustomFields = append(comp.CustomFields, model.StackCustomField{Name: cf.Name, Value: cf.Value})
 		}
@@ -278,6 +282,12 @@ func HandleUpdateStackDefinition(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Startup scripts the definition already has may stay.
+	existingScripts := make(map[string]bool, len(def.Components))
+	for _, comp := range def.Components {
+		existingScripts[comp.StartupScriptId] = true
+	}
+
 	// Convert request spaces to model components
 	components := make([]model.StackComponent, 0, len(request.Spaces))
 	for _, s := range request.Spaces {
@@ -288,6 +298,10 @@ func HandleUpdateStackDefinition(w http.ResponseWriter, r *http.Request) {
 			Shell:           s.Shell,
 			StartupScriptId: s.StartupScript,
 			DependsOn:       s.DependsOn,
+		}
+		if !existingScripts[s.StartupScript] && !service.CanUserUseScriptId(user, s.StartupScript) {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: service.ErrStartupScriptDenied.Error()})
+			return
 		}
 		for _, cf := range s.CustomFields {
 			comp.CustomFields = append(comp.CustomFields, model.StackCustomField{Name: cf.Name, Value: cf.Value})

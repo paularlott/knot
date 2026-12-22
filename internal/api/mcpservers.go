@@ -4,6 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -25,9 +27,8 @@ func HandleGetMCPServers(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*model.User)
 	filterUserId := user.Id
 
-	// Users with manage permission can view other users' servers
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode && user.HasPermission(model.PermissionManageMCPServers) {
+	// Those who manage them can list other users' servers, without secrets
+	if user.HasPermission(model.PermissionManageMCPServers) {
 		if q := r.URL.Query().Get("user_id"); q != "" {
 			filterUserId = q
 		}
@@ -47,6 +48,9 @@ func HandleGetMCPServers(w http.ResponseWriter, r *http.Request) {
 		}
 		if filterUserId != "" && s.UserId != filterUserId {
 			continue
+		}
+		if s.UserId != user.Id {
+			s = withoutMCPServerSecrets(s)
 		}
 		result = append(result, toMCPServerInfo(s))
 	}
@@ -78,15 +82,39 @@ func HandleGetMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
+	if server.UserId != user.Id {
+		if !user.HasPermission(model.PermissionManageMCPServers) {
 			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to view this MCP server"})
 			return
 		}
+		server = withoutMCPServerSecrets(server)
 	}
 
 	rest.WriteResponse(http.StatusOK, w, r, toMCPServerDetails(server))
+}
+
+// withoutMCPServerSecrets returns a copy of another user's MCP server with
+// everything that may hold a credential removed, for someone who manages them to look at.
+func withoutMCPServerSecrets(s *model.MCPServer) *model.MCPServer {
+	c := *s
+	c.Args = nil
+	c.Env = nil
+	c.Token = ""
+	c.OAuthClientID = ""
+	c.OAuthTokenURL = ""
+	c.OAuthAccessToken = ""
+	c.OAuthRefreshToken = ""
+	c.URL = urlOrigin(s.URL)
+	return &c
+}
+
+// urlOrigin returns a URL's scheme and host: the rest can carry a key.
+func urlOrigin(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 // validateMCPServerNamespace checks a user MCP server's namespace: required,
@@ -102,6 +130,15 @@ func validateMCPServerNamespace(namespace string) error {
 		return errors.New("Namespace must not start or end with spaces")
 	}
 	return mcp.ValidateNamespace(namespace)
+}
+
+const commandNeedsAdmin = "Only an admin can set the command of an MCP server, as it runs on the knot server"
+
+// mayUseCommands reports whether a user may have MCP servers that run a
+// command: an admin, or anyone on a leaf node, their own machine. The same
+// is checked of the server's owner whenever it runs.
+func mayUseCommands(user *model.User) bool {
+	return config.GetServerConfig().LeafNode || user.IsAdmin()
 }
 
 func HandleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
@@ -127,9 +164,8 @@ func HandleCreateMCPServer(w http.ResponseWriter, r *http.Request) {
 	// MCP servers are always per-user — assign to the current user.
 	ownerUserId := user.Id
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode && !user.HasPermission(model.PermissionManageMCPServers) {
-		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to create MCP servers"})
+	if request.Command != "" && !mayUseCommands(user) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: commandNeedsAdmin})
 		return
 	}
 
@@ -203,22 +239,26 @@ func HandleUpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to edit this MCP server"})
-			return
-		}
-		if !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to edit MCP servers"})
-			return
-		}
+	if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to edit this MCP server"})
+		return
 	}
 
 	request := apiclient.MCPServerUpdateRequest{}
 	err = rest.DecodeRequestBody(w, r, &request)
 	if err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+
+	// Another user's server can be switched off, and nothing else changed.
+	if server.UserId != user.Id {
+		if request.Enabled {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "Only its owner can change this MCP server: you can disable or delete it"})
+			return
+		}
+		server.Enabled = false
+		saveMCPServerUpdate(w, r, user, server)
 		return
 	}
 
@@ -240,6 +280,14 @@ func HandleUpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	// Someone who may not use commands can still edit the rest of a server
+	// that has one.
+	if request.Command != "" && !mayUseCommands(user) &&
+		(request.Command != server.Command || !slices.Equal(request.Args, server.Args) || !slices.Equal(request.Env, server.Env)) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: commandNeedsAdmin})
+		return
+	}
+
 	server.Namespace = request.Namespace
 	server.URL = strings.TrimSuffix(request.URL, "/")
 	server.Command = request.Command
@@ -257,11 +305,16 @@ func HandleUpdateMCPServer(w http.ResponseWriter, r *http.Request) {
 		server.ToolVisibility = "native"
 	}
 	server.RemoteSearch = request.RemoteSearch
+	saveMCPServerUpdate(w, r, user, server)
+}
+
+// saveMCPServerUpdate saves a changed MCP server, tells the cluster and the
+// clients, audits it and answers the request.
+func saveMCPServerUpdate(w http.ResponseWriter, r *http.Request, user *model.User, server *model.MCPServer) {
 	server.UpdatedUserId = user.Id
 	server.UpdatedAt = hlc.Now()
 
-	err = db.SaveMCPServer(server, nil)
-	if err != nil {
+	if err := database.GetInstance().SaveMCPServer(server, nil); err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
@@ -299,16 +352,9 @@ func HandleDeleteMCPServer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to delete this MCP server"})
-			return
-		}
-		if !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to delete MCP servers"})
-			return
-		}
+	if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to delete this MCP server"})
+		return
 	}
 
 	namespace := server.Namespace
@@ -356,16 +402,9 @@ func HandleToggleMCPServerTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to modify this MCP server"})
-			return
-		}
-		if !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to modify MCP servers"})
-			return
-		}
+	if server.UserId != user.Id {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to modify this MCP server"})
+		return
 	}
 
 	request := apiclient.MCPServerToggleToolRequest{}
@@ -427,12 +466,10 @@ func HandleListMCPServerTools(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to view this MCP server"})
-			return
-		}
+	// Asking the server connects to it with its owner's credentials.
+	if server.UserId != user.Id {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to view this MCP server"})
+		return
 	}
 
 	tools, err := internalmcp.ListRemoteServerTools(server)
@@ -493,12 +530,10 @@ func HandleGetMCPServerProtocol(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	cfg := config.GetServerConfig()
-	if !cfg.LeafNode {
-		if server.UserId != user.Id && !user.HasPermission(model.PermissionManageMCPServers) {
-			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to view this MCP server"})
-			return
-		}
+	// Asking the server connects to it with its owner's credentials.
+	if server.UserId != user.Id {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "No permission to view this MCP server"})
+		return
 	}
 
 	version, err := internalmcp.GetRemoteServerProtocolVersion(server)

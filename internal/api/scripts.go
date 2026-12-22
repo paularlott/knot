@@ -624,6 +624,9 @@ func HandleGetScriptLibsZip(w http.ResponseWriter, r *http.Request) {
 		if script.UserId != "" && script.UserId != user.Id {
 			continue
 		}
+		if script.UserId == "" && len(script.Groups) > 0 && !user.HasPermission(model.PermissionManageScripts) && !user.HasAnyGroup(&script.Groups) {
+			continue
+		}
 		if existing, ok := libs[script.Name]; ok && script.UserId == "" && existing.UserId != "" {
 			continue
 		}

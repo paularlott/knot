@@ -50,6 +50,16 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetServerConfig()
 	leaf := cfg.LeafNode
 
+	// visible reports whether a global or personal item is listed: the
+	// user's own, and global ones in their groups, or all for a manager of
+	// the global ones.
+	visible := func(ownerId string, groups []string, managesGlobal bool) bool {
+		if ownerId != "" {
+			return ownerId == user.Id
+		}
+		return managesGlobal || leaf || len(groups) == 0 || user.HasAnyGroup(&groups)
+	}
+
 	// --- Spaces: the current user's own + shared spaces (personal palette). ---
 	if user.HasPermission(model.PermissionUseSpaces) || user.HasPermission(model.PermissionManageSpaces) || leaf {
 		spaces, _ := db.GetSpacesForUser(user.Id)
@@ -129,7 +139,7 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 		user.HasPermission(model.PermissionUseStackDefinitions) {
 		if list, err := db.GetStackDefinitions(); err == nil {
 			for _, s := range list {
-				if s.IsDeleted || !match(s.Name) {
+				if s.IsDeleted || !match(s.Name) || !visible(s.UserId, s.Groups, user.HasPermission(model.PermissionManageStackDefinitions)) {
 					continue
 				}
 				out.Stacks = append(out.Stacks, apiclient.SearchHit{Id: s.Id, Name: s.Name, Description: s.Description})
@@ -144,7 +154,7 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if user.HasPermission(model.PermissionManageScripts) || user.HasPermission(model.PermissionManageOwnScripts) {
 		if list, err := db.GetScripts(); err == nil {
 			for _, s := range list {
-				if s.IsDeleted || !match(s.Name) {
+				if s.IsDeleted || !match(s.Name) || !visible(s.UserId, s.Groups, user.HasPermission(model.PermissionManageScripts)) {
 					continue
 				}
 				out.Scripts = append(out.Scripts, apiclient.SearchHit{Id: s.Id, Name: s.Name, Description: s.Description})
@@ -159,7 +169,7 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if user.HasPermission(model.PermissionManageGlobalSkills) || user.HasPermission(model.PermissionManageOwnSkills) {
 		if list, err := db.GetSkills(); err == nil {
 			for _, s := range list {
-				if s.IsDeleted || !match(s.Name) {
+				if s.IsDeleted || !match(s.Name) || !visible(s.UserId, s.Groups, user.HasPermission(model.PermissionManageGlobalSkills)) {
 					continue
 				}
 				out.Skills = append(out.Skills, apiclient.SearchHit{Id: s.Id, Name: s.Name, Description: s.Description})
@@ -174,7 +184,7 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if user.HasPermission(model.PermissionManageGlobalSlashCommands) || user.HasPermission(model.PermissionManageOwnSlashCommands) {
 		if list, err := db.GetCommands(); err == nil {
 			for _, c := range list {
-				if c.IsDeleted || !match(c.Name) {
+				if c.IsDeleted || !match(c.Name) || !visible(c.UserId, c.Groups, user.HasPermission(model.PermissionManageGlobalSlashCommands)) {
 					continue
 				}
 				out.Commands = append(out.Commands, apiclient.SearchHit{Id: c.Id, Name: c.Name, Description: c.Description})
@@ -186,16 +196,14 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// --- MCP Servers (own) ---
-	if user.HasPermission(model.PermissionManageMCPServers) || leaf {
-		if list, err := db.GetMCPServersByUser(user.Id); err == nil {
-			for _, m := range list {
-				if m.IsDeleted || !match(m.Namespace) {
-					continue
-				}
-				out.MCPServers = append(out.MCPServers, apiclient.SearchHit{Id: m.Id, Name: m.Namespace})
-				if len(out.MCPServers) >= searchLimitPerType {
-					break
-				}
+	if list, err := db.GetMCPServersByUser(user.Id); err == nil {
+		for _, m := range list {
+			if m.IsDeleted || !match(m.Namespace) {
+				continue
+			}
+			out.MCPServers = append(out.MCPServers, apiclient.SearchHit{Id: m.Id, Name: m.Namespace})
+			if len(out.MCPServers) >= searchLimitPerType {
+				break
 			}
 		}
 	}
@@ -204,7 +212,7 @@ func HandleSearch(w http.ResponseWriter, r *http.Request) {
 	if user.HasPermission(model.PermissionManageEvents) || user.HasPermission(model.PermissionManageGlobalEvents) {
 		if list, err := db.GetEventSinks(); err == nil {
 			for _, e := range list {
-				if e.IsDeleted || !match(e.Name) {
+				if e.IsDeleted || !match(e.Name) || (e.UserId != user.Id && !(e.IsGlobalSink() && user.HasPermission(model.PermissionManageGlobalEvents))) {
 					continue
 				}
 				out.EventSinks = append(out.EventSinks, apiclient.SearchHit{Id: e.Id, Name: e.Name, Description: e.Description})

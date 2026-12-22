@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/paularlott/knot/internal/config"
@@ -49,6 +50,24 @@ func ResolveScriptByName(name string, userId string) (*model.Script, error) {
 	}
 
 	return nil, fmt.Errorf("script not found")
+}
+
+// ErrStartupScriptDenied is returned when a startup script is set that the
+// space's owner, or the user setting it, may not run.
+var ErrStartupScriptDenied = errors.New("no permission to use this startup script")
+
+// CanUserUseScriptId reports whether a user may run the script with the given
+// ID. No script, or one that no longer exists, is not refused: there is
+// nothing to run.
+func CanUserUseScriptId(user *model.User, scriptId string) bool {
+	if scriptId == "" {
+		return true
+	}
+	script, err := database.GetInstance().GetScript(scriptId)
+	if err != nil || script == nil || script.IsDeleted {
+		return true
+	}
+	return CanUserExecuteScript(user, script)
 }
 
 // CanUserExecuteScript checks if a user has permission to execute a script

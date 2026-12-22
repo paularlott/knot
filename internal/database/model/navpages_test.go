@@ -72,9 +72,9 @@ func TestVisibleNavPages_NoPermissions(t *testing.T) {
 	cfg := &config.ServerConfig{}
 
 	got := pageURLs(VisibleNavPages(u, cfg, true, false))
-	// Only API Tokens is unconditional (!HideAPITokens); everything else is
+	// API Tokens (!HideAPITokens) and MCP Servers are unconditional; everything else is
 	// permission-gated. Spaces requires useSpaces/manageSpaces which nobody lacks.
-	want := []string{"/api-tokens"}
+	want := []string{"/api-tokens", "/mcp-servers"}
 	assertPageEqual(t, want, got)
 }
 

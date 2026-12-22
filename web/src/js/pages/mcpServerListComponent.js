@@ -1,7 +1,7 @@
 import { sortable } from '../components/sortable.js';
 import Alpine from "alpinejs";
 
-window.mcpServerListComponent = function (userId, isLeafNode) {
+window.mcpServerListComponent = function (userId, canRunCommands) {
   return {
     ...sortable('mcp-servers', {
       name: (s) => s.namespace,
@@ -13,7 +13,7 @@ window.mcpServerListComponent = function (userId, isLeafNode) {
     servers: [],
     searchTerm: "",
     currentUserId: userId || "",
-    isLeafNode: isLeafNode || false,
+    canRunCommands: canRunCommands || false,
     confirmDelete(s) {
       window.knotConfirm({
         danger: true,
@@ -106,11 +106,6 @@ window.mcpServerListComponent = function (userId, isLeafNode) {
 
     canEdit(server) {
       return true;
-    },
-
-    canDelete(server) {
-      if (this.isLeafNode) return false;
-      return this.isLeafNode ? false : true;
     },
 
     async openTools(server) {

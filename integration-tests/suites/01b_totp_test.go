@@ -74,12 +74,14 @@ func TestTOTPSecondFactor(t *testing.T) {
 	}
 	secret := resp.TOTPSecret
 
-	// The admin can see the minted secret on the user record.
+	// The admin can see that a secret is set, but not the secret.
 	user, err := adminUser.Client.GetUser(ctx, userId)
 	if err != nil {
 		t.Fatalf("get totp user: %v", err)
 	}
-	mustEqual(t, "stored secret", user.TOTPSecret, secret)
+	if user.TOTPSecret == "" || user.TOTPSecret == secret {
+		t.Fatalf("another user's TOTP secret should be masked, got %q", user.TOTPSecret)
+	}
 
 	awaitStableSlice(t)
 

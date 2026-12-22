@@ -261,6 +261,11 @@ func HandleDeleteUserPasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if !canControlAccount(actor, user) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: accountControlDenied})
+		return
+	}
+
 	pk, ok := passkey.Remove(user, r.PathValue("passkey_id"))
 	if !ok {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "passkey not found"})

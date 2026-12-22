@@ -142,6 +142,9 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 				userRoles = append(userRoles, role)
 			}
 		}
+	} else if err := checkRoleGrant(r.Context().Value("user").(*model.User), userRoles); err != nil {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+		return
 	}
 
 	// Check the groups are present in the system
@@ -195,6 +198,10 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 		UserId: newUserId,
 	})
 }
+
+// totpSecretMask stands in for another user's TOTP secret: it shows one is
+// set. Sent back in an update it leaves the secret as it is.
+const totpSecretMask = "********"
 
 func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 	var user *model.User
@@ -262,6 +269,9 @@ func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 		UsedTunnels:                tunnel_server.CountUserTunnels(user.Id),
 	}
 
+	if !current && user.TOTPSecret != "" {
+		userData.TOTPSecret = totpSecretMask
+	}
 	if current {
 		userData.ServicePassword = user.ServicePassword
 		userData.SSHPrivateKey = decryptSSHPrivateKey(user.SSHPrivateKey)
@@ -727,6 +737,30 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	userId = user.Id // Use the resolved ID for subsequent operations
 	oldUser := *user
 
+	// The mask given in place of another user's secret means unchanged.
+	if request.TOTPSecret == totpSecretMask {
+		request.TOTPSecret = user.TOTPSecret
+	}
+
+	// Check roles give are present in the system, if not drop them
+	userRoles := existingRoles(request.Roles)
+	oldRoles := existingRoles(user.Roles)
+
+	// What gives a way into the account, or shuts its user out, can't be
+	// changed by someone with fewer permissions than its user.
+	if !canControlAccount(activeUser, user) &&
+		(request.Username != user.Username ||
+			request.Email != user.Email ||
+			request.Password != "" ||
+			request.TOTPSecret != user.TOTPSecret ||
+			request.SSHPublicKey != user.SSHPublicKey ||
+			request.GitHubUsername != user.GitHubUsername ||
+			request.Active != user.Active ||
+			len(addedTo(oldRoles, userRoles)) > 0 || len(addedTo(userRoles, oldRoles)) > 0) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: accountControlDenied})
+		return
+	}
+
 	user.Email = request.Email
 	user.SSHPublicKey = request.SSHPublicKey
 	user.GitHubUsername = request.GitHubUsername
@@ -795,12 +829,10 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
-		// Check roles give are present in the system, if not drop them
-		userRoles := []string{}
-		for _, role := range request.Roles {
-			if model.RoleExists(role) {
-				userRoles = append(userRoles, role)
-			}
+		// Roles the user already has may stay.
+		if err := checkRoleGrant(activeUser, addedTo(oldRoles, userRoles)); err != nil {
+			rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: err.Error()})
+			return
 		}
 
 		if activeUser.Id != user.Id {
@@ -893,6 +925,11 @@ func HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	// If trying to delete self then fail
 	if user.Id == toDelete.Id {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "Cannot delete self"})
+		return
+	}
+
+	if !canControlAccount(user, toDelete) {
+		rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: accountControlDenied})
 		return
 	}
 

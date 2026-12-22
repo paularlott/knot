@@ -719,7 +719,8 @@ paths:
         - Users
       summary: Create User
       description: |
-        Create a new user.
+        Create a new user. A caller who isn't an admin can only give roles whose
+        permissions they hold themselves.
 
         Only admin users can create users.
       operationId: createUser
@@ -837,7 +838,13 @@ paths:
       tags:
         - Users
       summary: Update User
-      description: Update the user data.
+      description: |
+        Update the user data.
+
+        A caller who isn't an admin can only add roles whose permissions they
+        hold themselves. If the user is an admin, or has a permission the caller
+        lacks, the username, email, password, TOTP secret, SSH key, GitHub
+        username, roles and active state must be left as they are.
       operationId: updateUser
       parameters:
         - name: user_id
@@ -869,7 +876,7 @@ paths:
 
     delete:
       summary: Delete User
-      description: Delete a user, a user can't delete themselves.
+      description: Delete a user, a user can't delete themselves. Only an admin can delete an admin, or a user with a permission the caller lacks.
       tags:
         - Users
       operationId: deleteUser
@@ -1053,7 +1060,7 @@ paths:
       tags:
         - Users
       summary: Remove User Passkey
-      description: Remove one of a user's passkeys; it can no longer sign in.
+      description: Remove one of a user's passkeys; it can no longer sign in. Only an admin can remove one of an admin, or of a user with a permission the caller lacks.
       operationId: deleteUserPasskey
       parameters:
         - name: user_id
@@ -1365,7 +1372,7 @@ paths:
       description: |
         Keyword search across the entity types the current user may see. Matching is a case-insensitive substring match on each entity's primary name (or namespace for MCP servers, or username for users).
 
-        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own (all in-zone for space admins); admin entities (templates, variables, volumes, users, groups, roles, stacks, event sinks) appear only with the relevant manage permission; personal entities (scripts, skills, slash commands, MCP servers, tokens) are scoped to the caller; leaf nodes get the reduced sidebar set (no users/groups/roles).
+        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own (all in-zone for space admins); admin entities (templates, variables, volumes, users, groups, roles) appear only with the relevant manage permission; scripts, skills, slash commands, stacks and event sinks are the caller's own plus the global ones they may see; MCP servers and tokens are the caller's own; leaf nodes get the reduced sidebar set (no users/groups/roles).
       operationId: search
       parameters:
         - name: q
@@ -1620,7 +1627,7 @@ paths:
 
     post:
       summary: Create a role
-      description: Create a new role.
+      description: Create a new role. A caller who isn't an admin can only add permissions they hold themselves.
       operationId: createRole
       tags:
         - Roles
@@ -1650,7 +1657,7 @@ paths:
   /api/roles/{role_id}:
     put:
       summary: Update a Role
-      description: Update a role.
+      description: Update a role. A caller who isn't an admin can only add permissions they hold themselves; ones the role already has may stay.
       operationId: updateRole
       tags:
         - Roles
@@ -4501,7 +4508,7 @@ paths:
   /api/spaces/{space_id}/transfer:
     post:
       summary: Transfer a Space
-      description: Transfer a space to another user.
+      description: Transfer a space to another user. Needs the Transfer Spaces permission, and also Manage Spaces for a space that is not the caller's own.
       operationId: transferSpace
       tags:
         - Spaces
@@ -4545,7 +4552,7 @@ paths:
   /api/spaces/{space_id}/share:
     post:
       summary: Share a Space
-      description: Share a space with another user.
+      description: Share a space with another user. Needs the Share Spaces or Manage Spaces permission.
       operationId: shareSpace
       tags:
         - Spaces
@@ -7042,8 +7049,8 @@ paths:
         - Scripts
       summary: Get Script Library Package
       description: |
-        Returns the requesting user's `lib` type scripts (their own plus global
-        libraries, user overriding global on name collisions) packaged as a
+        Returns the requesting user's `lib` type scripts (their own plus the
+        global libraries open to their groups, user overriding global on name collisions) packaged as a
         scriptling library zip: `manifest.toml` plus `lib/<name>.py` entries.
         Agents fetch and cache this package and re-serve it to in-space
         Scriptling as `/packages/libs.zip`. Supports ETag / If-None-Match
@@ -7261,7 +7268,7 @@ paths:
 
         Supports two modes:
         1. By script name - provide `script` query parameter
-        2. Inline content - set `content=true` and send script content as first WebSocket message
+        2. Inline content - set `content=true` and send script content as first WebSocket message; needs a permission to execute scripts
 
         The WebSocket connection provides bidirectional communication:
         - Server sends script output as binary messages
@@ -8855,17 +8862,16 @@ paths:
     get:
       summary: List MCP Servers
       description: |
-        Get a list of MCP server configurations accessible to the user.
-        Non-admin users see only their own servers. Users with the
-        `manage_mcp_servers` permission can view all servers or filter by user.
-        On leaf nodes, permission checks are bypassed.
+        List the user's own MCP servers, or with `user_id` another user's, which
+        needs the `manage_mcp_servers` permission. Another user's servers come
+        without args and env, and with only the scheme and host of the URL.
       tags:
         - MCP Servers
       operationId: listMCPServers
       parameters:
         - name: user_id
           in: query
-          description: Filter by user ID. Use "current" for the current user. Only admins can query other users.
+          description: The user whose servers to list. Ignored without the `manage_mcp_servers` permission.
           required: false
           schema:
             type: string
@@ -8894,8 +8900,9 @@ paths:
       summary: Create MCP Server
       description: |
         Create a new per-user MCP server configuration. Supports HTTP(S) URL-based
-        servers or stdio servers launched as subprocesses. Requires the
-        `manage_mcp_servers` permission (bypassed on leaf nodes).
+        servers or stdio servers launched as subprocesses. Any user can add a
+        URL-based server; only an admin, or any user on a leaf node, can add one
+        with a `command`.
       tags:
         - MCP Servers
       operationId: createMCPServer
@@ -8937,7 +8944,10 @@ paths:
   /api/mcp-servers/{mcp_server_id}:
     get:
       summary: Get MCP Server
-      description: Get details of a specific MCP server configuration by ID.
+      description: |
+        Get details of a specific MCP server configuration by ID. Another user's
+        needs the `manage_mcp_servers` permission, and comes without args, env,
+        tokens and OAuth settings, and with only the scheme and host of the URL.
       tags:
         - MCP Servers
       operationId: getMCPServer
@@ -8969,7 +8979,12 @@ paths:
       security: [BearerAuth: []]
     put:
       summary: Update MCP Server
-      description: Update an existing MCP server configuration. Cannot update managed servers.
+      description: |
+        Update an MCP server configuration of the user's own. Only an admin, or
+        any user on a leaf node, can set or change `command`, `args` or `env`; a
+        server with a command runs only while its owner is an admin, or on a leaf
+        node. With the `manage_mcp_servers` permission another user's server can
+        be switched off: `enabled` must be false, and the other fields are ignored.
       tags:
         - MCP Servers
       operationId: updateMCPServer
@@ -9009,7 +9024,7 @@ paths:
       security: [BearerAuth: []]
     delete:
       summary: Delete MCP Server
-      description: Soft delete an MCP server configuration. Cannot delete managed servers.
+      description: Soft delete an MCP server configuration. Another user's needs the `manage_mcp_servers` permission.
       tags:
         - MCP Servers
       operationId: deleteMCPServer
@@ -9042,7 +9057,7 @@ paths:
       description: |
         Enable or disable a specific tool within an MCP server configuration.
         Disabled tools are not listed or callable. This updates the
-        `disabled_tools` list on the server config.
+        `disabled_tools` list on the server config. The server must be the user's own.
       tags:
         - MCP Servers
       operationId: toggleMCPServerTool
@@ -9088,7 +9103,7 @@ paths:
   /api/mcp-servers/{mcp_server_id}/tools:
     get:
       summary: List MCP Server Tools
-      description: Connect to an MCP server and list the tools it offers, disabled ones included. Requires the manage MCP servers permission for a server that is not the user's own.
+      description: Connect to an MCP server and list the tools it offers, disabled ones included. The server must be the user's own.
       tags:
         - MCP Servers
       operationId: listMCPServerTools
@@ -9147,7 +9162,7 @@ paths:
   /api/mcp-servers/{mcp_server_id}/protocol:
     get:
       summary: Get MCP Server Protocol
-      description: Connect to an MCP server and return the protocol version agreed with it. Requires the manage MCP servers permission for a server that is not the user's own.
+      description: Connect to an MCP server and return the protocol version agreed with it. The server must be the user's own.
       tags:
         - MCP Servers
       operationId: getMCPServerProtocol
@@ -9306,7 +9321,7 @@ components:
           description: Override shell
         startup_script_id:
           type: string
-          description: Startup script ID
+          description: Startup script ID. The caller must be allowed to execute it.
         depends_on:
           type: array
           items:
@@ -9524,6 +9539,7 @@ components:
           $ref: "#/components/schemas/WebhookConfig"
         script_id:
           type: string
+          description: The script a script sink runs. The caller must be allowed to execute it.
         active:
           type: boolean
 
@@ -9547,6 +9563,7 @@ components:
           $ref: "#/components/schemas/WebhookConfig"
         script_id:
           type: string
+          description: The script a script sink runs. The caller must be allowed to execute it.
         active:
           type: boolean
 
@@ -10814,7 +10831,7 @@ components:
         startup_script_id:
           type: string
           format: uuid
-          description: The ID of a user script to run after the system startup script.
+          description: The ID of a user script to run after the system startup script. The space's owner, and the caller, must be allowed to execute it; it is skipped when the owner no longer is.
         depends_on:
           type: array
           items:
@@ -12805,7 +12822,7 @@ components:
           description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
-          description: The TOTP secret for the user.
+          description: The TOTP secret for the user. The mask returned by Get a User leaves it as it is; empty resets it.
 
     UserInfo:
       type: object
@@ -13202,7 +13219,7 @@ components:
           description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
-          description: The TOTP secret for the user.
+          description: The user's TOTP secret, given only to the user. Others get a fixed mask when one is set.
         number_spaces:
           type: integer
           description: The number of spaces the user has
@@ -14711,7 +14728,7 @@ components:
         startup_script_id:
           type: string
           format: uuid
-          description: Optional startup script for pool members.
+          description: Optional startup script for pool members. The caller must be allowed to execute it.
         desired_count:
           type: integer
           minimum: 1
@@ -14798,7 +14815,7 @@ components:
         startup_script_id:
           type: string
           format: uuid
-          description: Startup script for pool members; empty clears it. Refused with 409 while the pool is active. Omit to leave unchanged.
+          description: Startup script for pool members; empty clears it. The caller must be allowed to execute it. Refused with 409 while the pool is active. Omit to leave unchanged.
 
     PoolUtilization:
       type: object
