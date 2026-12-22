@@ -3,6 +3,7 @@
 package suites
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/paularlott/knot/apiclient"
@@ -83,6 +84,38 @@ func TestPortForwarding(t *testing.T) {
 	}
 	if !throttled {
 		t.Fatalf("throttle not reflected in port list: %+v", ports.Forwards)
+	}
+
+	// Each throttle replaces the last: a timeout, then blocking all traffic,
+	// then none.
+	for _, throttle := range []apiclient.PortThrottleRequest{
+		{LocalPort: 8022, TimeoutMs: 5000},
+		{LocalPort: 8022, Down: true},
+		{LocalPort: 8022, Reset: true},
+	} {
+		if code, err := user1.Client.ThrottlePort(ctx, from, &throttle); err != nil {
+			t.Fatalf("throttle port %+v: %v (status %d)", throttle, err, code)
+		}
+		ports, _, err := user1.Client.ListPorts(ctx, from)
+		if err != nil {
+			t.Fatalf("list ports after throttle: %v", err)
+		}
+		listed := false
+		for _, f := range ports.Forwards {
+			if f.LocalPort == 8022 {
+				listed = f.LatencyMs == 0 && f.TimeoutMs == throttle.TimeoutMs && f.Down == throttle.Down
+			}
+		}
+		if !listed {
+			t.Fatalf("throttle %+v not reflected in port list: %+v", throttle, ports.Forwards)
+		}
+		if throttle.Down {
+			out := harness.RunCommand(t, user1.Client, from, 60,
+				"timeout 10 bash -c 'exec 3<>/dev/tcp/127.0.0.1/8022; head -c 16 <&3' || true")
+			if strings.Contains(out, "SSH") {
+				t.Fatalf("sshd banner came through a forward that is down: %q", out)
+			}
+		}
 	}
 
 	// Stop the forward.

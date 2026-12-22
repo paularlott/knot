@@ -118,7 +118,7 @@ export const knotLibraries = [
       {
         "name": "emit",
         "signature": "emit(event_type, payload)",
-        "description": "Emit a custom event from this space. The 'custom.' prefix is added automatically.",
+        "description": "Emit a custom event and return True; the 'custom.' prefix is added automatically. From any script or process in a space, restricted or not, it goes through the space's agent and carries the space; elsewhere it goes to the server through knot.apiclient as your own event, with no space. Raises when it isn't delivered, with the reason given, such as the server's refusal in a restricted space whose template does not enable events. Not available in sink scripts.",
         "returns": "bool"
       },
       {
@@ -166,19 +166,19 @@ export const knotLibraries = [
       {
         "name": "ts",
         "signature": "ts()",
-        "description": "Get the event HLC timestamp string (sink scripts only)",
+        "description": "Get when the event was raised, an RFC 3339 string in UTC (sink scripts only)",
         "returns": "string"
       },
       {
         "name": "space",
         "signature": "space()",
-        "description": "Get the source space dict (sink scripts only)",
+        "description": "Get the source space: id, name, default_url (its default web port's URL) and urls (as space_urls() returns); name and URLs are empty for an event with no space (sink scripts only)",
         "returns": "dict"
       },
       {
         "name": "space_urls",
         "signature": "space_urls()",
-        "description": "Space urls",
+        "description": "Get the URLs of the web ports the source space's template declares, by port name (sink scripts only)",
         "returns": "dict<str, str>"
       },
       {
@@ -1220,8 +1220,8 @@ export const knotLibraries = [
       {
         "name": "call",
         "signature": "call(plugin, handler, params, method)",
-        "description": "Call a plugin's [[tool.knot.handlers]]-declared handler as the requesting user. params become the query string (GET, the default) or a JSON body (POST). Returns the handler's JSON answer as a dict; raises on a refused gate (permission denied), an undeclared handler, or an unknown plugin.",
-        "returns": "dict"
+        "description": "Call a plugin's [[tool.knot.handlers]]-declared handler as the requesting user. params become the query string (GET, the default) or a JSON body (POST). Returns the handler's JSON answer, whatever it is (usually a dict); raises on a refused gate (permission denied), an undeclared handler, or an unknown plugin.",
+        "returns": "Any"
       }
     ]
   },
@@ -1311,7 +1311,7 @@ export const knotLibraries = [
             "name": "lease",
             "signature": "lease",
             "description": "Lease ",
-            "returns": "dict"
+            "returns": "dict<str,> | None"
           },
           {
             "name": "__init__",
@@ -1720,19 +1720,19 @@ export const knotLibraries = [
       {
         "name": "restrict",
         "signature": "restrict(name, buckets, files, no_secrets, lock, secrets_allow, secrets_deny, set_buckets)",
-        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. set_buckets=True makes buckets the space's bucket list, replacing the one it has, so buckets can be added back or made writable again (None or empty: no buckets); this is how the owner grants a restricted space its buckets, and it is refused from inside a space. Returns the restrictions, as restrictions() does.",
+        "description": "Restrict what a space's own credential can do; from inside a space restrictions only tighten. name defaults to the space this runs in. buckets keeps only the named buckets, each \"name\" or \"name:ro\"; files is \"ro\", \"none\" or \"\"; no_secrets switches personal secrets off and secrets_allow / secrets_deny limit them by prefix such as \"op://vault/\" (Knot Pro); lock locks the space's processes out of everything but file storage and personal secrets. set_buckets=True makes buckets the space's bucket list, replacing the one it has, so buckets can be added back or made writable again (None or empty: no buckets); this is how the owner grants a restricted space its buckets, and only the owner may, from outside the space. A space whose template restricts it cannot call restrict() from inside. Returns the restrictions, as restrictions() does.",
         "returns": "dict"
       },
       {
         "name": "restrictions",
         "signature": "restrictions(name)",
-        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets, plus, for a space whose template has a restrictions block, template_restrictions: {allow, user_secrets, ssh_key, events, update_custom_fields}, what its template allows it, where allow lists the host:port entries reachable through the egress proxy.",
+        "description": "Get a space's restrictions (name defaults to the space this runs in): restricted, no_secrets, locked, files, limit_buckets, buckets ({name, read_only}), limit_secrets, secrets_allow, secrets_deny, template_no_files and template_no_secrets, plus, for a space whose template has a restrictions block, template_restrictions: {allow, user_secrets, ssh_key, events, update_custom_fields}, what its template allows it, where allow lists the host:port entries reachable through the egress proxy. Inside such a space give its own name or ID: the default can't be looked up there.",
         "returns": "dict"
       },
       {
         "name": "clear_restrictions",
         "signature": "clear_restrictions(name)",
-        "description": "Lift all of a space's restrictions. Refused from inside a space.",
+        "description": "Lift all of a space's restrictions, and return what is left (what its template sets stays). Only the space's owner may; refused from inside a space.",
         "returns": "dict"
       },
       {
@@ -1828,7 +1828,7 @@ export const knotLibraries = [
       {
         "name": "delete_file",
         "signature": "delete_file(name, file_path, recursive, workdir)",
-        "description": "Delete file",
+        "description": "Delete a file or directory in a running space and return the number of entries removed (0 when there was nothing there). A directory that isn't empty needs recursive=True",
         "returns": "int"
       },
       {
@@ -1954,7 +1954,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(definition_name, prefix, stack_name)",
-        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}",
+        "description": "Create spaces from a stack definition (by name or ID), named {prefix}-{component}. Returns {\"spaces\": {component_name: space_id, ...}}. If any step fails, the spaces it already created are deleted and the error is raised again, naming any that could not be deleted",
         "returns": "dict<str, dict<str, str>>"
       },
       {
@@ -2026,7 +2026,7 @@ export const knotLibraries = [
       {
         "name": "build_spec",
         "signature": "build_spec(platform, spec, original_job, original_volumes)",
-        "description": "Build native job and volume text from a unified spec (image, environment, ports, storage, memory, cpus, restrictions). Same conversion as the UI spec wizard. Patch into originals to preserve hand-written content. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\" or \"kvm\". restrictions, {network: {allow}, ssh_key, user_secrets, events, update_custom_fields}, makes the template's spaces restricted (docker, podman, apple, container and kvm): no network device, and almost none of the knot API from inside. allow lists the \"host:port\" or \"*.domain:port\" destinations the space may reach through knot's egress proxy (none: only the knot server); ssh_key gives the space its owner's SSH private key, user_secrets lets it read its owner's personal secrets (Knot Pro), events lets it raise custom events (which can run the owner's event scripts on the server), and update_custom_fields lists the custom fields it may update itself. Every key is optional and off by default, so {} is a restricted space with everything off; omit restrictions, or pass None, for an ordinary space. A restricted container spec cannot also set ports, network, dns or add_host; for kvm the network block is dropped. For kvm the spec takes image (a cloud image name, URL or node path), hostname, name, environment, memory, cpus, disk (the VM disk's virtual size, e.g. \"20G\"), host_devices (PCI, USB or vendor:product device ids) and kvm_network, {mode: \"nat\" or \"bridged\", bridge, cidr, ip_range_start, ip_range_end, gateway} (nat takes only bridge, the libvirt network); an ordinary kvm template needs kvm_network, a restricted one has none.",
+        "description": "Build native job and volume text from a unified spec (image, environment, ports, storage, memory, cpus, restrictions). Same conversion as the UI spec wizard. Patch into originals to preserve hand-written content. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\" or \"kvm\". restrictions, {network: {allow}, ssh_key, user_secrets, events, update_custom_fields}, makes the template's spaces restricted (docker, podman, apple, container and kvm): no network device, and almost none of the knot API from inside. allow lists the \"host:port\" or \"*.domain:port\" destinations the space may reach through knot's egress proxy (none: only the knot server); ssh_key gives the space its owner's SSH private key, user_secrets lets it read its owner's personal secrets (Knot Pro), events lets it raise custom events (which can run the owner's event scripts on the server), and update_custom_fields lists the custom fields it may update itself. Every key is optional and off by default, so {} is a restricted space with everything off; omit restrictions, or pass None, for an ordinary space. A restricted container spec cannot also set ports, network, dns or extra_hosts; for kvm the network block is dropped. For kvm the spec takes image (a cloud image name, URL or node path), hostname, name, environment, memory, cpus, disk (the VM disk's virtual size, e.g. \"20G\"), host_devices (PCI, USB or vendor:product device ids) and kvm_network, {mode: \"nat\" or \"bridged\", bridge, cidr, ip_range_start, ip_range_end, gateway} (nat takes only bridge, the libvirt network); an ordinary kvm template needs kvm_network, a restricted one has none.",
         "returns": "dict<str, str>"
       },
       {
@@ -2044,7 +2044,7 @@ export const knotLibraries = [
       {
         "name": "update",
         "signature": "update(template_id, name, job, description, platform, volumes, active, compute_units, storage_units, with_terminal, with_vscode_tunnel, with_code_server, with_ssh, with_run_command, allow_node_migration, schedule_enabled, with_vnc, icon_url, groups, zones, paths, disable_user_activity, disable_file_storage, disable_user_secrets, health_check_type, health_check_config, health_check_skip_ssl_verify, health_check_timeout, health_check_interval, health_check_max_failures, health_check_auto_restart, ports, jobs, max_uptime, max_uptime_unit, idle_timeout, idle_timeout_unit, port_forwards, custom_fields, schedule)",
-        "description": "Update template properties, including health_check_type, health_check_auto_restart, max_uptime, idle_timeout, ports, jobs and port_forwards. Omitted properties are left unchanged. disable_file_storage and disable_user_secrets switch file storage and personal secrets (Knot Pro) off for the template's spaces; disable_user_activity stops user activity collection (Knot Pro). max_uptime / idle_timeout units are one of \"minute\", \"hour\", \"day\"; \"disabled\" (or a 0 value for idle) turns the stop off. custom_fields, when given, replaces the template's custom fields (same shape as create); omitted leaves them unchanged. schedule, when given, replaces all seven days (same shape as create).",
+        "description": "Update template properties, including health_check_type, health_check_auto_restart, max_uptime, idle_timeout, ports, jobs and port_forwards. Omitted properties are left unchanged. disable_file_storage and disable_user_secrets switch file storage and personal secrets (Knot Pro) off for the template's spaces; disable_user_activity stops user activity collection (Knot Pro). max_uptime / idle_timeout units are one of \"minute\", \"hour\", \"day\"; \"disabled\" (or a 0 value for idle) turns the stop off. custom_fields, when given, replaces the template's custom fields (same shape as create); omitted leaves them unchanged. schedule, when given, replaces all seven days (same shape as create). Whether a template is restricted is fixed when it is created: a job that would add or remove the restrictions block is refused, though what the block allows may change.",
         "returns": "bool"
       },
       {

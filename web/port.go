@@ -410,6 +410,8 @@ func HandlePortThrottle(w http.ResponseWriter, r *http.Request) {
 		LatencyMs:   request.LatencyMs,
 		JitterMs:    request.JitterMs,
 		BandwidthKB: request.BandwidthKB,
+		TimeoutMs:   request.TimeoutMs,
+		Down:        request.Down,
 		Reset:       request.Reset,
 	})
 	if err != nil {

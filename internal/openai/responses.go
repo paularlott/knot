@@ -209,10 +209,10 @@ func (s *Service) HandleCreateResponse(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownResponse reports whether response belongs to the caller: a stored
-// response is only ever its creator's.
+// response is only ever its creator's, until it is deleted.
 func ownResponse(r *http.Request, response *model.Response) bool {
 	user, _ := r.Context().Value("user").(*model.User)
-	return response != nil && user != nil && response.UserId == user.Id
+	return response != nil && !response.IsDeleted && user != nil && response.UserId == user.Id
 }
 
 // Handles GET /v1/responses/{response_id}

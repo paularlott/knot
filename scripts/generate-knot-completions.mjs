@@ -38,6 +38,14 @@ function moduleName(stubPath) {
   return rel.split("/").join(".");
 }
 
+// Drop the positional-only marker "/": the editor inserts signatures as code.
+// Quoted strings are matched first so a "/" inside a default is left alone.
+function dropSlash(params) {
+  return params
+    .replace(/("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|(?:^|,)\s*\/\s*(?=,|$)/g, (_, str) => str || "")
+    .trim();
+}
+
 function parseStub(content) {
   const functions = [];
 
@@ -62,7 +70,7 @@ function parseStub(content) {
 
     functions.push({
       name: match[1],
-      params: match[2].replace(/\s+/g, " ").trim(),
+      params: dropSlash(match[2].replace(/\s+/g, " ").trim()),
       returns: match[3].trim(),
       docstring,
     });
@@ -100,7 +108,7 @@ function parseStub(content) {
     while ((mm = methodRegex.exec(body)) !== null) {
       const after = body.slice(mm.index + mm[0].length, mm.index + mm[0].length + 4000);
       const dm = after.match(/^\s*"""([\s\S]*?)"""/);
-      methods.push({ name: mm[1], params: mm[2].replace(/\s+/g, " ").trim(), returns: mm[3].trim(), docstring: dm ? dm[1].trim() : "" });
+      methods.push({ name: mm[1], params: dropSlash(mm[2].replace(/\s+/g, " ").trim()), returns: mm[3].trim(), docstring: dm ? dm[1].trim() : "" });
     }
     classes.push({ name: classMatch[1], docstring: classDocMatch ? classDocMatch[1].trim() : "", methods });
   }

@@ -138,6 +138,12 @@ var PortThrottleCmd = &cli.Command{
 			if request.BandwidthKB > 0 {
 				parts = append(parts, fmt.Sprintf("bandwidth=%dKB/s", request.BandwidthKB))
 			}
+			if request.TimeoutMs > 0 {
+				parts = append(parts, fmt.Sprintf("timeout=%dms", request.TimeoutMs))
+			}
+			if request.Down {
+				parts = append(parts, "down")
+			}
 			if len(parts) == 0 {
 				parts = []string{"no limits set"}
 			}

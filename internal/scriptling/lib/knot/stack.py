@@ -326,7 +326,8 @@ def create(definition_name, prefix, stack_name=None):
     """Create spaces from a stack definition.
 
     Creates each space with the name {prefix}-{name}, sets the stack field,
-    resolves dependencies, and applies port forwards.
+    resolves dependencies, and applies port forwards. If any step fails, the
+    spaces this call created are deleted again and the error is raised.
 
     Args:
         definition_name: Definition name or ID
@@ -338,12 +339,34 @@ def create(definition_name, prefix, stack_name=None):
         - spaces: Dict mapping space names to space IDs
 
     Raises:
-        Exception if not configured or on API error
+        Exception if not configured or on API error; its message names any
+        space that could not be deleted again
     """
     if stack_name is None:
         stack_name = prefix
 
     defn = get_def(definition_name)
+    created = []
+    try:
+        return _create_spaces(defn, prefix, stack_name, created)
+    except Exception as e:
+        # Delete by ID, never by stack name: the stack may have had other
+        # spaces before. Last created first, so a space usually goes before
+        # those it depends on; the server allows any order.
+        left = []
+        for space_name, space_id in reversed(created):
+            try:
+                space_lib.delete(space_id)
+            except Exception as delete_error:
+                left.append(f"{space_name} ({space_id}): {delete_error}")
+        if left:
+            raise Exception(f"{e}; could not delete the spaces already created: " + ", ".join(left))
+        raise e
+
+
+def _create_spaces(defn, prefix, stack_name, created):
+    """Do the work of create(), adding each space made to created as a
+    (name, ID) pair."""
     spaces = defn.get("spaces") or []
     space_map = {}
 
@@ -367,6 +390,7 @@ def create(definition_name, prefix, stack_name=None):
             custom_fields=custom_fields,
             startup_script_id=comp.get("startup_script_id", comp.get("startup_script", "")),
         )
+        created.append((space_name, space_id))
         space_map[comp_name] = space_id
 
     # Pass 2: Set dependencies

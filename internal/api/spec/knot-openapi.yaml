@@ -235,7 +235,7 @@ paths:
       tags:
         - OpenAI
       summary: Get Response
-      description: Get a response by its ID.
+      description: Get one of your own responses by its ID. Another user's response, or a deleted one, gives 404.
       operationId: getResponse
       parameters:
         - name: response_id
@@ -265,7 +265,7 @@ paths:
       tags:
         - OpenAI
       summary: Delete Response
-      description: Delete a response.
+      description: Delete one of your own responses. Another user's response, or one already deleted, gives 404.
       operationId: deleteResponse
       parameters:
         - name: response_id
@@ -308,7 +308,7 @@ paths:
       tags:
         - OpenAI
       summary: Cancel Response
-      description: Cancel a response that is pending or in progress; any other is refused with 400.
+      description: Cancel one of your own responses that is pending or in progress; one in any other state is refused with 400. Another user's response, or a deleted one, gives 404.
       operationId: cancelResponse
       parameters:
         - name: response_id
@@ -5529,7 +5529,7 @@ paths:
   /space-io/{space_id}/port/throttle:
     post:
       summary: Throttle a port forward
-      description: Apply latency, jitter, and/or bandwidth limits to an existing port forward. Pass reset=true to clear all limits.
+      description: Apply latency, jitter and bandwidth limits and a connection timeout to an existing port forward, or block all its traffic (down). The settings given replace the current ones; a field left out is cleared. Pass reset=true to clear them all.
       operationId: portThrottle
       tags:
         - Spaces
@@ -9609,7 +9609,7 @@ components:
         previous_response_id:
           type: string
           format: uuid
-          description: A completed response to continue from
+          description: A completed response of your own to continue from
         background:
           type: boolean
           default: false
