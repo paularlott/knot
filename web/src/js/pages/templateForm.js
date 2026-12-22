@@ -2165,6 +2165,11 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
         this.requestCloseVolumeDetails();
       } else if (sw.templateEditor.show) {
         this.closeTemplateEditor();
+      } else if (sw.imageDropdownOpen) {
+        sw.imageDropdownOpen = false;
+        this.$refs.baseImageButton?.focus();
+      } else if (sw.capPicker.cap_add.open) {
+        sw.capPicker.cap_add.open = false;
       } else {
         sw.show = false;
       }

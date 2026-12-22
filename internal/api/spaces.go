@@ -77,6 +77,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 	// Build a json array of space data to return to the client
 	cfg := config.GetServerConfig()
 	db := database.GetInstance()
+	localNodeId := api_utils.LocalNodeId()
 	for _, space := range spaces {
 
 		var templateName string
@@ -130,22 +131,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 			s.AltNames = []model.AltNameEntry{}
 		}
 
-		// Get node hostname if node_id is set
-		if space.NodeId != "" {
-			transport := service.GetTransport()
-			if transport != nil {
-				node := transport.GetNodeByIDString(space.NodeId)
-				if node != nil {
-					s.NodeHostname = node.Metadata.GetString("hostname")
-				}
-				if s.NodeHostname == "" {
-					s.NodeHostname = "Offline Remote Node"
-				}
-			} else {
-				// Leaf mode - all nodes are local
-				s.NodeHostname = cfg.Hostname
-			}
-		}
+		s.NodeHostname = api_utils.NodeHostname(space.NodeId, localNodeId)
 
 		s.Stack = space.Stack
 		s.StackPrefix = space.StackPrefix

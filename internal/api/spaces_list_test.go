@@ -8,9 +8,14 @@ import (
 	"testing"
 
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
+
+	"github.com/google/uuid"
+	"github.com/paularlott/gossip"
 )
 
 // Non-admin space listing: an omitted user_id means the requester — the CLI
@@ -80,5 +85,138 @@ func TestHandleGetSpacesImplicitSelfForNonAdmin(t *testing.T) {
 	// resolve, which the response builder treats as an error.)
 	if n := list(t, managerUser, "?user_id="+owner.Id); n != 1 {
 		t.Errorf("admin, explicit user_id: %d spaces, want 1", n)
+	}
+}
+
+// peerTransport knows one node of a cluster, or none without a cluster.
+type peerTransport struct {
+	nopTransport
+	node *gossip.Node
+}
+
+func (t peerTransport) GetNodeByIDString(id string) *gossip.Node {
+	if t.node != nil && t.node.ID.String() == id {
+		return t.node
+	}
+	return nil
+}
+
+// A server without a cluster finds no nodes, not even itself: its own spaces
+// are on its hostname, while a node that can't be found is offline. The list
+// and the single get agree, for spaces and volumes.
+func TestNodeHostname(t *testing.T) {
+	setupDataAccessAudit(t)
+	config.GetServerConfig().Hostname = "this-host"
+
+	db := database.GetInstance()
+	prevNodeId, _ := db.GetCfgValue("node_id")
+	if err := db.SaveCfgValue(&model.CfgValue{Name: "node_id", Value: "local-node"}); err != nil {
+		t.Fatalf("SaveCfgValue: %v", err)
+	}
+	t.Cleanup(func() {
+		if prevNodeId != nil {
+			db.SaveCfgValue(prevNodeId)
+		}
+	})
+
+	role := &model.Role{Id: "role-nodes", Name: "nodes", Permissions: []uint16{model.PermissionUseSpaces}}
+	model.SetRoleCache([]*model.Role{role})
+	t.Cleanup(func() { model.SetRoleCache(nil) })
+	owner := &model.User{Id: "u-nodes", Username: "nodes", Email: "nodes@test.local", Roles: []string{role.Id}}
+	if err := db.SaveUser(owner, nil); err != nil {
+		t.Fatalf("SaveUser: %v", err)
+	}
+	t.Cleanup(func() { db.DeleteUser(owner) })
+	template := &model.Template{Id: "tmpl-nodes", Name: "nodes", Platform: model.PlatformManual}
+	if err := db.SaveTemplate(template, nil); err != nil {
+		t.Fatalf("SaveTemplate: %v", err)
+	}
+	t.Cleanup(func() { db.DeleteTemplate(template) })
+	space := model.NewSpace("nodes", "", owner.Id, template.Id, "bash", &[]model.AltNameEntry{}, "", "", nil)
+	t.Cleanup(func() { db.DeleteSpace(space) })
+	volume := model.NewVolume("nodes", "", owner.Id, model.PlatformDocker)
+	t.Cleanup(func() { db.DeleteVolume(volume) })
+
+	peer := &gossip.Node{ID: gossip.NodeID(uuid.New())}
+	peer.Metadata = gossip.NewMetadata().SetString("hostname", "peer-host")
+
+	tests := []struct {
+		name   string
+		node   *gossip.Node
+		nodeId string
+		want   string
+	}{
+		{"own node without a cluster", nil, "local-node", "this-host"},
+		{"unknown node without a cluster", nil, "other-node", "Offline Remote Node"},
+		{"peer in the cluster", peer, peer.ID.String(), "peer-host"},
+		{"offline node in the cluster", peer, "other-node", "Offline Remote Node"},
+		{"no node", nil, "", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			service.SetTransport(peerTransport{node: tt.node}) // put back by setupDataAccessAudit
+			space.NodeId = tt.nodeId
+			if err := db.SaveSpace(space, nil); err != nil {
+				t.Fatalf("SaveSpace: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodGet, "/api/spaces", nil)
+			req = req.WithContext(context.WithValue(req.Context(), "user", owner))
+			rec := httptest.NewRecorder()
+			HandleGetSpaces(rec, req)
+
+			var out apiclient.SpaceInfoList
+			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || len(out.Spaces) != 1 {
+				t.Fatalf("status %d, %d spaces, %v", rec.Code, len(out.Spaces), err)
+			}
+			if got := out.Spaces[0].NodeHostname; got != tt.want {
+				t.Errorf("list: node_hostname = %q, want %q", got, tt.want)
+			}
+
+			single, err := api_utils.GetSpaceDetails(space.Id, owner)
+			if err != nil {
+				t.Fatalf("GetSpaceDetails: %v", err)
+			}
+			if single.NodeHostname != tt.want {
+				t.Errorf("single: node_hostname = %q, want %q", single.NodeHostname, tt.want)
+			}
+
+			volume.NodeId = tt.nodeId
+			if err := db.SaveVolume(volume, nil); err != nil {
+				t.Fatalf("SaveVolume: %v", err)
+			}
+
+			rec = httptest.NewRecorder()
+			HandleGetVolumes(rec, httptest.NewRequest(http.MethodGet, "/api/volumes", nil))
+			var volumes apiclient.VolumeInfoList
+			if err := json.Unmarshal(rec.Body.Bytes(), &volumes); err != nil {
+				t.Fatalf("volumes: status %d, %v", rec.Code, err)
+			}
+			found := false
+			for _, v := range volumes.Volumes {
+				if v.Id != volume.Id {
+					continue
+				}
+				found = true
+				if v.NodeHostname != tt.want {
+					t.Errorf("volume list: node_hostname = %q, want %q", v.NodeHostname, tt.want)
+				}
+			}
+			if !found {
+				t.Error("volume not listed")
+			}
+
+			req = httptest.NewRequest(http.MethodGet, "/api/volumes/"+volume.Id, nil)
+			req.SetPathValue("volume_id", volume.Id)
+			rec = httptest.NewRecorder()
+			HandleGetVolume(rec, req)
+			var singleVolume apiclient.VolumeDefinition
+			if err := json.Unmarshal(rec.Body.Bytes(), &singleVolume); err != nil || rec.Code != http.StatusOK {
+				t.Fatalf("volume: status %d, %v", rec.Code, err)
+			}
+			if singleVolume.NodeHostname != tt.want {
+				t.Errorf("volume single: node_hostname = %q, want %q", singleVolume.NodeHostname, tt.want)
+			}
+		})
 	}
 }

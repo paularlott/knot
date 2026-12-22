@@ -302,6 +302,42 @@
         </div>
         {{ end }}
 
+        {{ if and .isProfile .totpEnabled }}
+        <!-- Modal: show the user their own authenticator secret -->
+        <div x-cloak x-show="showTOTP" x-transition.opacity.duration.200ms x-trap.inert.noscroll="showTOTP" @keydown.esc.window="showTOTP = false" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="showTOTPTitle" aria-describedby="showTOTPDesc">
+          <div x-show="showTOTP" x-transition:enter="transition ease-out duration-200 delay-100 motion-reduce:transition-opacity" x-transition:enter-start="scale-95 opacity-0" x-transition:enter-end="scale-100 opacity-100" class="ui-modal-panel">
+            <div class="ui-modal-header">
+              <div class="ui-modal-icon">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" class="size-6" aria-hidden="true">
+                  <path fill-rule="evenodd" d="M10 2a4.75 4.75 0 0 0-4.75 4.75v1.03A2.75 2.75 0 0 0 3 10.5v4.75A2.75 2.75 0 0 0 5.75 18h8.5A2.75 2.75 0 0 0 17 15.25V10.5a2.75 2.75 0 0 0-2.25-2.72V6.75A4.75 4.75 0 0 0 10 2Zm-3.25 5.75V6.75a3.25 3.25 0 0 1 6.5 0v1H6.75Z" clip-rule="evenodd" />
+                </svg>
+              </div>
+              <div>
+                <h3 id="showTOTPTitle" class="ui-modal-title">Your authenticator secret</h3>
+                <p id="showTOTPDesc" class="mt-1 text-sm text-gray-600 dark:text-gray-400">Scan the QR code with your authenticator app, or enter the secret by hand.</p>
+              </div>
+              <button type="button" @click="showTOTP = false" aria-label="close dialog" class="ui-modal-close">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.4" class="w-5 h-5">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/>
+                </svg>
+              </button>
+            </div>
+            <div class="ui-modal-body">
+              <template x-if="showTOTP">
+                <img :src="'/qrcode/' + formData.totp_secret" alt="QR code containing your authenticator secret" class="mx-auto h-48 w-48 rounded-2xl bg-white p-3 shadow-sm">
+              </template>
+              <p class="mt-4 text-center text-sm text-gray-600 dark:text-gray-400" id="show-totp-secret-label">Secret</p>
+              <div class="mt-1 rounded-2xl border border-dashed border-gray-300 bg-slate-50 px-4 py-3 text-center font-jbmono text-sm font-medium tracking-wide text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-100" aria-labelledby="show-totp-secret-label">
+                <strong x-text="formData.totp_secret"></strong>
+              </div>
+            </div>
+            <div class="ui-modal-footer">
+              <button type="button" @click="showTOTP = false" class="ui-button-secondary">Close</button>
+            </div>
+          </div>
+        </div>
+        {{ end }}
+
       </form>
   </div>
 </div>

@@ -42,17 +42,19 @@ function spaceStatusKey(s) {
   return "stopped";
 }
 
-// Debounce function to limit rapid calls
-function debounce(func, wait) {
-  let timeout;
-  return function executedFunction(...args) {
-    const context = this;
-    const later = () => {
-      clearTimeout(timeout);
-      func.apply(context, args);
-    };
-    clearTimeout(timeout);
-    timeout = setTimeout(later, wait);
+// Collect the ids passed in rapid calls, then call func once with all of them,
+// wait ms after the first
+function collectIds(func, wait) {
+  const ids = new Set();
+  return function collectId(id) {
+    if (!ids.size) {
+      setTimeout(() => {
+        const collected = [...ids];
+        ids.clear();
+        func.call(this, collected);
+      }, wait);
+    }
+    ids.add(id);
   };
 }
 
@@ -94,9 +96,14 @@ window.spacesListComponent = function (
     visibleSpaces: 0,
     refreshHandle: null,
     uptimeHandle: null,
-    // Debounced version of getSpaces for SSE events (500ms debounce)
-    debouncedGetSpaces: debounce(function (spaceId) {
-      this.getSpaces(spaceId);
+    // Refresh the spaces changed by SSE events (collected for 500ms): one by
+    // one for a handful, else the list
+    queueGetSpace: collectIds(function (spaceIds) {
+      if (spaceIds.length > 5) {
+        this.getSpaces();
+      } else {
+        spaceIds.forEach((spaceId) => this.getSpaces(spaceId));
+      }
     }, 500),
     chooseUser: {
       toUserId: "",
@@ -397,7 +404,7 @@ window.spacesListComponent = function (
             sharedWithUserIds.includes(this.forUserId) ||
             previousUserIds.includes(this.forUserId)
           ) {
-            this.debouncedGetSpaces(payload?.id);
+            this.queueGetSpace(payload?.id);
           }
         });
 

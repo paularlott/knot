@@ -47,6 +47,7 @@
                   :placeholder="formData.platform === 'kvm' ? 'ubuntu-24.04 (from the node\u0027s cloud images), a URL or a path' : 'registry.example.com/image:tag'"
                   :aria-label="formData.platform === 'kvm' ? 'VM base image' : 'Container image'">
                 <button type="button"
+                  x-ref="baseImageButton"
                   x-show="formData.platform !== 'kvm'"
                   @click="specWizard.imageDropdownOpen = !specWizard.imageDropdownOpen; if (specWizard.imageDropdownOpen) { specWizard.imageActiveIndex = 0; $nextTick(() => $refs.baseImageSearch.focus()) }"
                   class="absolute right-1 top-1 bottom-1 px-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
@@ -188,11 +189,11 @@
               <label for="sw-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
                 x-text="formData.platform === 'nomad' ? 'Job Name' : formData.platform === 'kvm' ? 'Domain Name' : 'Container Name'">Name</label>
               <input id="sw-name" type="text" class="form-field" x-model="specWizard.spec.name"
-                :placeholder="formData.platform === 'nomad' ? 'job \u0022&lt;name&gt;\u0022 { ... }' : formData.platform === 'kvm' ? '${{ .user.username }}-${{ .space.name }}' : 'container_name'">
+                :placeholder="formData.platform === 'nomad' ? 'job \u0022&lt;name&gt;\u0022 { ... }' : formData.platform === 'kvm' ? '${{ "{{ .user.username }}" }}-${{ "{{ .space.name }}" }}' : 'container_name'">
             </div>
           </div>
-          <p class="description mb-3" x-show="formData.platform !== 'kvm'">Name (<span x-text="formData.platform === 'nomad' ? 'the Nomad job label' : 'container_name'"></span>) is separate from Hostname. Both are commonly <code>${{ .user.username }}-${{ .space.name }}</code> / <code>${{ .space.name }}</code>.</p>
-          <p class="description mb-3" x-show="formData.platform === 'kvm'" x-cloak>Name is the libvirt domain name; Hostname is the VM's hostname. Leave blank to default to <code>${{ .user.username }}-${{ .space.name }}</code> / <code>${{ .space.name }}</code>.</p>
+          <p class="description mb-3" x-show="formData.platform !== 'kvm'">Name (<span x-text="formData.platform === 'nomad' ? 'the Nomad job label' : 'container_name'"></span>) is separate from Hostname. Both are commonly <code>${{ "{{ .user.username }}" }}-${{ "{{ .space.name }}" }}</code> / <code>${{ "{{ .space.name }}" }}</code>.</p>
+          <p class="description mb-3" x-show="formData.platform === 'kvm'" x-cloak>Name is the libvirt domain name; Hostname is the VM's hostname. Leave blank to default to <code>${{ "{{ .user.username }}" }}-${{ "{{ .space.name }}" }}</code> / <code>${{ "{{ .space.name }}" }}</code>.</p>
           <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" for="sw-memory">Memory</label>
