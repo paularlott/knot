@@ -311,6 +311,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				return
 			}
 
+			dropInvalidPorts(state.HttpPorts)
+
 			// Get the session and update the state
 			if session != nil {
 				// Check if state actually changed

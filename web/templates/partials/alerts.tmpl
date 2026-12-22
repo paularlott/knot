@@ -1,5 +1,6 @@
 {{ define "alerts" }}
-{{/* Toasts, raised with the window event show-alert {type, msg}: type is
+{{/* Toasts, raised with the window event show-alert {type, msg}: msg is plain
+     text (it may name things a space or another user chose) and type is
      success, info, warning or error. Success and info notes leave after 8s,
      but wait while pointed at or focused so they can be read; warnings and
      errors stay until closed, so nothing that needs acting on slips away.
@@ -18,9 +19,8 @@
          while (this.toasts.length > 4) this.remove(this.toasts[0].id);
          this.arm(t);
          if (window.knotAnnounce) {
-           const text = new DOMParser().parseFromString('<p>' + t.msg + '</p>', 'text/html').body.textContent;
            const prefix = { success: '', info: '', warning: 'Warning: ', error: 'Error: ' }[type];
-           window.knotAnnounce(prefix + text, { assertive: this.sticky(t) });
+           window.knotAnnounce(prefix + t.msg, { assertive: this.sticky(t) });
          }
        },
        sticky(t) { return t.type === 'error' || t.type === 'warning'; },
@@ -66,7 +66,7 @@
       </div>
       <div class="ms-3 me-2 self-center text-sm font-normal break-words min-w-0">
         <span class="sr-only" x-text="{ success: 'Success:', info: 'Note:', warning: 'Warning:', error: 'Error:' }[t.type]"></span>
-        <span x-html="t.msg"></span>
+        <span x-text="t.msg"></span>
       </div>
       <button @click="remove(t.id)" type="button" class="ms-auto -mx-1.5 -my-1.5 shrink-0 text-gray-600 hover:text-gray-900 rounded-lg p-1.5 hover:bg-gray-100 inline-flex items-center justify-center h-8 w-8 dark:text-gray-300 dark:hover:text-white dark:hover:bg-gray-700 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-600 dark:focus-visible:ring-blue-400" aria-label="Close notification">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true">

@@ -25,6 +25,21 @@ import (
 // compile or test run, which keeps at least one core near busy.
 const interactionCPUThresholdCores = 0.25
 
+// connectedTunnelName is the name in the output of code tunnel status, empty
+// when the tunnel isn't connected or has no name.
+func connectedTunnelName(output []byte) (string, error) {
+	var status map[string]interface{}
+	if err := json.Unmarshal(output, &status); err != nil {
+		return "", err
+	}
+	tunnel, _ := status["tunnel"].(map[string]interface{})
+	if tunnel["tunnel"] != "Connected" {
+		return "", nil
+	}
+	name, _ := tunnel["name"].(string)
+	return name, nil
+}
+
 func (c *AgentClient) reportState() {
 	cfg := config.GetAgentConfig()
 
@@ -129,18 +144,9 @@ func (c *AgentClient) reportState() {
 				if err != nil {
 					log.WithError(err).Error("failed to get vscode tunnel status")
 				} else {
-					// Unmarshal the JSON response
-					var tunnelStatus map[string]interface{}
-					err := json.Unmarshal(output, &tunnelStatus)
+					vscodeTunnelName, err = connectedTunnelName(output)
 					if err != nil {
 						log.WithError(err).Error("failed to unmarshal vscode tunnel status")
-					} else {
-						if tunnel, ok := tunnelStatus["tunnel"].(map[string]interface{}); ok {
-							// If tunnel is connected then get the name
-							if tunnel["tunnel"] == "Connected" {
-								vscodeTunnelName = tunnel["name"].(string)
-							}
-						}
 					}
 				}
 			}

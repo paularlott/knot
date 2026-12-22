@@ -110,3 +110,22 @@ func TestConcurrentReportEvent(t *testing.T) {
 		t.Errorf("expected %d events received, got %d", numEvents, got)
 	}
 }
+
+func TestConnectedTunnelName(t *testing.T) {
+	for output, want := range map[string]string{
+		`{"tunnel":{"name":"my-space","tunnel":"Connected"}}`:    "my-space",
+		`{"tunnel":{"name":"my-space","tunnel":"Disconnected"}}`: "",
+		`{"tunnel":{"tunnel":"Connected"}}`:                      "",
+		`{"tunnel":{"name":null,"tunnel":"Connected"}}`:          "",
+		`{"tunnel":{"name":7,"tunnel":"Connected"}}`:             "",
+		`{"tunnel":null}`: "",
+		`null`:            "",
+	} {
+		if got, err := connectedTunnelName([]byte(output)); err != nil || got != want {
+			t.Errorf("connectedTunnelName(%s) = %q, %v, want %q", output, got, err, want)
+		}
+	}
+	if _, err := connectedTunnelName([]byte("not signed in")); err == nil {
+		t.Error("output that isn't JSON gave no error")
+	}
+}
