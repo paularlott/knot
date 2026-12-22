@@ -307,7 +307,7 @@ Execute a named script in a running space.
 - `script_name` (string): Name of the script to execute
 - `args` (list, optional): Script arguments
 
-**Returns:** `dict` with `output` and `exit_code`
+**Returns:** `dict` with `output`, `error` (empty on success) and `exit_code`
 
 ---
 

@@ -30,6 +30,8 @@ The `knot.group` library manages groups and their quotas. It has no membership f
 | `update(group_id, name=None, max_spaces=None, compute_units=None, storage_units=None, max_tunnels=None, file_storage_mb=None, max_buckets=None)` | Update group properties; arguments left as `None` keep their current values (including `file_storage_mb` and `max_buckets`). Returns `True` |
 | `delete(group_id)` | Delete a group; returns `True` |
 
+Group names are unique, whatever their capital letters: `create()`, and `update()` with a new `name`, raise an error if another group has the name. Groups that already share a name keep it, and can still be updated.
+
 ---
 
 ## Usage

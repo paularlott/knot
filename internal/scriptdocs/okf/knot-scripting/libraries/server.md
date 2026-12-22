@@ -125,7 +125,7 @@ List the servers of the cluster, as the Cluster Info page shows them. Needs the 
 **Returns:** `list` of dicts sorted by address, each containing:
 - `id` (string): Node ID
 - `address` (string): Advertised cluster address
-- `state` (string): Gossip state, e.g. `alive`, `suspect`, `dead`
+- `state` (string): The node's state. In a cluster, e.g. `Alive`, `Suspect` or `Dead`; a server that isn't in a cluster returns `alive`
 - `zone` (string), `hostname` (string)
 - `allocated_spaces` (int): Spaces assigned to the node
 - `running_spaces` (int): Those of them deployed
