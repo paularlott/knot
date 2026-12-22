@@ -654,15 +654,6 @@ func backupPermission(next http.HandlerFunc, denied string) http.HandlerFunc {
 	})
 }
 
-func ApiPermissionManageMCPServers(next http.HandlerFunc) http.HandlerFunc {
-	cfg := config.GetServerConfig()
-	if cfg.LeafNode {
-		return next
-	}
-
-	return checkPermission(next, model.PermissionManageMCPServers, "No permission to manage MCP servers")
-}
-
 // TokenScopesRequired wraps a handler with token-scope enforcement. If the
 // request was authenticated via a scoped API token (i.e. the token in context
 // has a non-empty Scopes slice), the request path must be covered by at least

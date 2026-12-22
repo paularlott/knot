@@ -13219,7 +13219,7 @@ components:
           description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
-          description: The user's TOTP secret, given only to the user. Others get a fixed mask when one is set.
+          description: The user's TOTP secret, given only to the user, and not to a space's own credential. Otherwise a fixed mask when one is set.
         number_spaces:
           type: integer
           description: The number of spaces the user has

@@ -199,8 +199,8 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// totpSecretMask stands in for another user's TOTP secret: it shows one is
-// set. Sent back in an update it leaves the secret as it is.
+// totpSecretMask stands in for a TOTP secret the caller may not read: it shows
+// one is set. Sent back in an update it leaves the secret as it is.
 const totpSecretMask = "********"
 
 func HandleGetUser(w http.ResponseWriter, r *http.Request) {
@@ -269,7 +269,9 @@ func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 		UsedTunnels:                tunnel_server.CountUserTunnels(user.Id),
 	}
 
-	if !current && user.TOTPSecret != "" {
+	// Only the user gets it, and not through a space's own credential, which
+	// has no use for their second sign-in factor.
+	if spaceId, _ := r.Context().Value("space_id").(string); user.TOTPSecret != "" && (!current || spaceId != "") {
 		userData.TOTPSecret = totpSecretMask
 	}
 	if current {
@@ -737,7 +739,7 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	userId = user.Id // Use the resolved ID for subsequent operations
 	oldUser := *user
 
-	// The mask given in place of another user's secret means unchanged.
+	// The mask given in place of the secret means unchanged.
 	if request.TOTPSecret == totpSecretMask {
 		request.TOTPSecret = user.TOTPSecret
 	}

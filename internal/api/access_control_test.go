@@ -271,6 +271,54 @@ func TestOtherUsersTOTPSecretIsMasked(t *testing.T) {
 	}
 }
 
+// A space's own credential doesn't read its owner's TOTP secret, and saving
+// the user it read changes none of the sign-in secrets.
+func TestSpaceCredentialKeepsSignInSecrets(t *testing.T) {
+	db := setupAccessTest(t)
+	owner := accessUser(t, model.PermissionUseSpaces)
+	owner.ServicePassword, owner.SSHPrivateKey = "SERVICE", "PRIVATEKEY"
+	owner.SSHPublicKey, owner.GitHubUsername = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl", "someone"
+	if err := db.SaveUser(owner, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, restricted := range []bool{false, true} {
+		space := accessSpace(t, owner)
+		space.Restrictions.Active = restricted
+		if err := db.SaveSpace(space, nil); err != nil {
+			t.Fatal(err)
+		}
+		call := func(handler http.HandlerFunc, method, body string) *httptest.ResponseRecorder {
+			req := filesRequest(method, "/api/users/"+owner.Id, body, owner)
+			req.SetPathValue("user_id", owner.Id)
+			rr := httptest.NewRecorder()
+			handler(rr, req.WithContext(context.WithValue(req.Context(), "space_id", space.Id)))
+			return rr
+		}
+
+		rr := call(HandleGetUser, "GET", "")
+		wantStatus(t, "get", rr, http.StatusOK)
+		var read map[string]any
+		if err := json.Unmarshal(rr.Body.Bytes(), &read); err != nil {
+			t.Fatal(err)
+		}
+		if read["totp_secret"] != totpSecretMask {
+			t.Errorf("restricted %v: read the TOTP secret as %q", restricted, read["totp_secret"])
+		}
+
+		// As user.update() does: everything back but the two write-only
+		// secrets, which it sends blank.
+		read["service_password"], read["ssh_private_key"] = "", ""
+		body, _ := json.Marshal(read)
+		wantStatus(t, "save", call(HandleUpdateUser, "PUT", string(body)), http.StatusOK)
+		got, _ := db.GetUser(owner.Id)
+		if got.TOTPSecret != owner.TOTPSecret || got.ServicePassword != owner.ServicePassword || got.SSHPrivateKey != owner.SSHPrivateKey ||
+			got.Password != owner.Password || got.SSHPublicKey != owner.SSHPublicKey || got.GitHubUsername != owner.GitHubUsername {
+			t.Errorf("restricted %v: saving what was read changed it: %+v", restricted, got)
+		}
+	}
+}
+
 // A role manager puts only permissions they hold in a role; ones the role
 // already has may stay.
 func TestRoleManagerCannotAddPermissionsTheyLack(t *testing.T) {
