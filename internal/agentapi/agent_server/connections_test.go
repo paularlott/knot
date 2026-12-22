@@ -7,7 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -23,6 +25,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/middleware"
 	"github.com/paularlott/knot/internal/proxy"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/web"
@@ -48,7 +51,10 @@ func newConnFixture(t *testing.T) *connFixture {
 	t.Helper()
 	f := &connFixture{keysFixture: newKeysFixture(t)}
 	cfg := config.GetServerConfig()
-	cfg.WildcardDomain = "*.apps.test"
+	cfg.WildcardDomain, cfg.URL, cfg.EncryptionKey = "*.apps.test", "http://knot.test", transferKey
+	prevHasUsers := middleware.HasUsers
+	middleware.HasUsers = true
+	t.Cleanup(func() { middleware.HasUsers = prevHasUsers })
 	db := database.GetInstance()
 
 	// Everything but Manage Spaces
@@ -103,12 +109,15 @@ func newConnFixture(t *testing.T) *connFixture {
 	f.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		handlers.Add(1)
 		defer handlers.Done()
-		user, err := db.GetUser(r.Header.Get("X-Test-User"))
-		if err != nil {
-			t.Error(err)
-			return
+		// A browser has none, and is signed in by its cookies
+		if id := r.Header.Get("X-Test-User"); id != "" {
+			user, err := db.GetUser(id)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			r = r.WithContext(context.WithValue(r.Context(), "user", user))
 		}
-		r = r.WithContext(context.WithValue(r.Context(), "user", user))
 		if strings.HasSuffix(r.Host, ".apps.test") {
 			hosts.ServeHTTP(w, r)
 			return
@@ -254,13 +263,18 @@ func (f *connFixture) dial(t *testing.T, user *model.User, name, path, host, fir
 	if err != nil {
 		t.Fatalf("%s: %s: %v (%v)", user.Username, name, err, res)
 	}
-	t.Cleanup(func() { ws.Close() })
 	if first != "" {
 		if err := ws.WriteMessage(websocket.TextMessage, []byte(first)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	c := &conn{name: user.Username + ": " + name, closed: make(chan struct{})}
+	return watch(t, user.Username+": "+name, ws)
+}
+
+// watch notes when a websocket is closed.
+func watch(t *testing.T, name string, ws *websocket.Conn) *conn {
+	t.Cleanup(func() { ws.Close() })
+	c := &conn{name: name, closed: make(chan struct{})}
 	go func() {
 		defer close(c.closed)
 		for {
@@ -286,6 +300,54 @@ func (f *connFixture) hold(t *testing.T, user *model.User, name, method, path, h
 	return c
 }
 
+const codeHost = "owner--web--code.apps.test"
+
+// browser is one signed in to knot as the user, that keeps cookies by host.
+func (f *connFixture) browser(t *testing.T, user *model.User) *http.Client {
+	t.Helper()
+	session := model.NewSession(httptest.NewRequest(http.MethodGet, "/", nil), user.Id)
+	if err := database.GetSessionStorage().SaveSession(session); err != nil {
+		t.Fatal(err)
+	}
+	jar, err := cookiejar.New(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jar.SetCookies(&url.URL{Scheme: "http", Host: "knot.test"}, []*http.Cookie{{Name: model.WebSessionCookie, Value: session.Id, Path: "/"}})
+	return &http.Client{Jar: jar, Transport: &http.Transport{Dial: f.dialServer, DisableKeepAlives: true}}
+}
+
+func (f *connFixture) dialServer(string, string) (net.Conn, error) {
+	return net.Dial("tcp", f.server.Listener.Addr().String())
+}
+
+// openCodeServer opens code-server on its own host in a browser, which signs
+// it in there: a page that never finishes loading, then a websocket.
+func (f *connFixture) openCodeServer(t *testing.T, user *model.User) []*conn {
+	t.Helper()
+	browser := f.browser(t, user)
+	page, err := browser.Get("http://" + codeHost + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { page.Body.Close() })
+	if page.StatusCode != http.StatusOK || page.Request.URL.Host != codeHost {
+		t.Fatalf("%s: code-server: status %d at %s", user.Username, page.StatusCode, page.Request.URL)
+	}
+	request := &conn{name: user.Username + ": code-server request", closed: make(chan struct{})}
+	go func() {
+		defer close(request.closed)
+		io.Copy(io.Discard, page.Body)
+	}()
+
+	dialer := websocket.Dialer{NetDial: f.dialServer, Jar: browser.Jar}
+	ws, res, err := dialer.Dial("ws://"+codeHost+"/ws", http.Header{"Origin": {"http://" + codeHost}})
+	if err != nil {
+		t.Fatalf("%s: code-server websocket: %v (%v)", user.Username, err, res)
+	}
+	return []*conn{request, watch(t, user.Username+": code-server websocket", ws)}
+}
+
 const runForever = `{"command":"sleep","args":["600"],"timeout":600}`
 
 // open opens every kind of connection that someone a space is shared with can.
@@ -297,17 +359,15 @@ func (f *connFixture) open(t *testing.T, user *model.User) []*conn {
 	port := map[*model.User]string{f.owner: "8001", f.ann: "8002", f.ben: "8003"}[user]
 	conns := []*conn{
 		f.dial(t, user, "terminal", "/proxy/spaces/"+id+"/terminal/bash", "", ""),
-		f.dial(t, user, "code-server websocket", "/proxy/spaces/"+id+"/code-server/ws", "", ""),
 		f.dial(t, user, "web VNC", "/websockify", vnc, ""),
 		f.dial(t, user, "ssh", "/proxy/spaces/web/ssh/", "", ""),
 		f.dial(t, user, "port tunnel", "/tunnel/spaces/web/"+port, "", ""),
 		f.dial(t, user, "logs", "/logs/"+id+"/stream", "", ""),
 		f.dial(t, user, "run", "/space-io/"+id+"/run", "", runForever),
 		f.dial(t, user, "copy", "/space-io/"+id+"/copy", "", `{"direction":"from_space","source_path":"/x"}`),
-		f.hold(t, user, "code-server request", http.MethodGet, "/proxy/spaces/"+id+"/code-server/", "", ""),
 		f.hold(t, user, "run request", http.MethodPost, "/run/"+id, "", runForever),
 	}
-	return conns
+	return append(conns, f.openCodeServer(t, user)...)
 }
 
 // openKVM opens the console and display of a virtual machine, which are
@@ -382,6 +442,15 @@ func TestRemovedShareClosesConnections(t *testing.T) {
 		if status := f.do(t, f.ann, http.MethodGet, path, ""); status != http.StatusNotFound {
 			t.Errorf("connecting again to %s: status %d, want 404", path, status)
 		}
+	}
+
+	res, err := f.browser(t, f.ann).Get("http://" + codeHost + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotFound || res.Request.URL.Host != codeHost {
+		t.Errorf("opening code-server again: status %d at %s, want 404", res.StatusCode, res.Request.URL)
 	}
 
 	// Ben leaves by himself
