@@ -81,6 +81,14 @@ export function webHostLabels(user, name, port, perUser) {
   return port ? hostLabel(user, name, port) : defaultHostLabel(user, name);
 }
 
+// The URL of a label's host under the wildcard domain: at the domain's port,
+// as the server makes it, or at this page's when it has none.
+function webHostURL(label, domain) {
+  const { protocol, port } = window.location;
+  const host = `${label}.${domain.replace(/^\*?\.?/, "")}`;
+  return `${protocol}//${host}${port && !/:\d+$/.test(host) ? `:${port}` : ""}`;
+}
+
 export const popup = {
   openTerminal(spaceId) {
     const timestamp = new Date().getTime();
@@ -114,12 +122,11 @@ export const popup = {
       window.knotToast("Code-server needs a wildcard domain, and this server doesn't have one set.", 'error');
       return false;
     }
-    const subdomain = `${window.location.protocol}//${hostLabel(username, spaceName, "code")}`;
+    const url = webHostURL(hostLabel(username, spaceName, "code"), domain);
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
-    const portSuffix = window.location.port ? `:${window.location.port}` : '';
 
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
+    window.open(url, `spaces_${spaceId}_code_server`, `width=${maxWidth},height=${maxHeight}`);
     return false;
   },
 
@@ -136,20 +143,18 @@ export const popup = {
   },
 
   openVNC(spaceId, domain, username, spaceName) {
-    const subdomain = `${window.location.protocol}//${hostLabel(username, spaceName, "vnc")}`;
+    const url = webHostURL(hostLabel(username, spaceName, "vnc"), domain);
     const maxWidth = Math.min(window.innerWidth, 1440);
     const maxHeight = window.innerHeight;
-    const portSuffix = window.location.port ? `:${window.location.port}` : '';
 
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_vnc`, `width=${maxWidth},height=${maxHeight}`);
+    window.open(url, `spaces_${spaceId}_vnc`, `width=${maxWidth},height=${maxHeight}`);
     return false;
   },
 
   // Open a space's web port, or its default web port when port is empty.
   openPortWindow(spaceId, domain, username, spaceName, port, perUser) {
-    const subdomain = `${window.location.protocol}//${webHostLabels(username, spaceName, port, perUser)}`;
-    const portSuffix = window.location.port ? `:${window.location.port}` : '';
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_http_port_${port || "default"}`);
+    const url = webHostURL(webHostLabels(username, spaceName, port, perUser), domain);
+    window.open(url, `spaces_${spaceId}_http_port_${port || "default"}`);
     return false;
   },
 

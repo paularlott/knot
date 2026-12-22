@@ -5,12 +5,14 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/util/hostlabel"
@@ -238,6 +240,71 @@ console.log(JSON.stringify(got));
 		}
 		if url != want {
 			t.Errorf("name %d opened %s, want %s", i, url, want)
+		}
+	}
+}
+
+// The web interface opens a space's hosts at the wildcard domain's port, as
+// the server's own URLs do, and at its page's only when that has none.
+func TestPopupHostPorts(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node to check popup.js with")
+	}
+	source, err := os.ReadFile("../../web/src/js/popup.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := config.GetServerConfig()
+	t.Cleanup(func() { config.SetServerConfig(prev) })
+
+	cases := []struct {
+		Page, Domain string
+		pagePort     string // added to the server's own URLs, which don't know it
+	}{
+		{"https://knot.example.com", "*.knot.example.com", ""}, // also behind a proxy on 443
+		{"https://knot.example.com", "*.knot.example.com:8443", ""},
+		{"https://knot.example.com:3000", "*.knot.example.com:3000", ""},
+		{"https://knot.example.com:3000", "*.knot.example.com:8443", ""},
+		{"https://knot.example.com:3000", "*.knot.example.com", ":3000"},
+		{"https://knot.example.com:3000", "knot.example.com:8443", ""},
+		{"https://knot.example.com", ".knot.example.com", ""},
+	}
+	in, _ := json.Marshal(cases)
+	cmd := exec.Command(node, "--input-type=module", "-")
+	cmd.Stdin = strings.NewReader(string(source) + `
+const got = ` + string(in) + `.map(({ Page, Domain }) => {
+  const opened = [];
+  globalThis.window = { innerWidth: 1, innerHeight: 1, location: new URL(Page), open: (url) => opened.push(url) };
+  popup.openCodeServer("id", Domain, "John.Smith", "Web");
+  popup.openVNC("id", Domain, "John.Smith", "Web");
+  popup.openPortWindow("id", Domain, "John.Smith", "Web", "8080", false);
+  popup.openPortWindow("id", Domain, "John.Smith", "Web", "", false);
+  popup.openPortWindow("id", Domain, "Alice", "Web", "8080", true);
+  popup.openPortWindow("id", Domain, "Alice", "Web", "", true);
+  return opened;
+});
+console.log(JSON.stringify(got));
+`)
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("popup.js: %v", err)
+	}
+	var got [][]string
+	if err := json.Unmarshal(out, &got); err != nil || len(got) != len(cases) {
+		t.Fatalf("popup.js printed %s", out)
+	}
+	for i, c := range cases {
+		config.SetServerConfig(&config.ServerConfig{WildcardDomain: c.Domain})
+		flat := NewWebLinks(&model.User{Username: "John.Smith"})
+		perUser := NewWebLinks(&model.User{Username: "Alice"})
+		perUser.PerUser = true
+		want := []string{flat.URL("Web", "code"), flat.URL("Web", "vnc"), flat.URL("Web", "8080"), flat.URL("Web", ""), perUser.URL("Web", "8080"), perUser.URL("Web", "")}
+		for j := range want {
+			want[j] += c.pagePort
+		}
+		if !slices.Equal(got[i], want) {
+			t.Errorf("%s on %s opened\n%q, want\n%q", c.Domain, c.Page, got[i], want)
 		}
 	}
 }
