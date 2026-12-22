@@ -10,7 +10,9 @@
 // markdown) in a knot-styled modal. All wiring is delegated from the page
 // root so patched columns never re-bind.
 
-import { renderBlock, initPluginChart, resetPluginForm, chromeIcon } from './pluginBlocks.js';
+import {
+  renderBlock, initPluginChart, resetPluginForm, setAutocompleteOptions, formValues, chromeIcon,
+} from './pluginBlocks.js';
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -80,6 +82,13 @@ function normalizeConfirm(confirm) {
 function readConfirm(json) {
   if (!json) return null;
   try { return JSON.parse(json); } catch (e) { return { message: json }; }
+}
+
+// formShape identifies a form definition apart from its fields' values: a
+// refreshed filter form of the same shape is left alone, with what the user
+// has entered.
+function formShape(data) {
+  return JSON.stringify({ ...data, fields: (data.fields || []).map((field) => ({ ...field, value: undefined })) });
 }
 
 function actionChipClass(style) {
@@ -253,6 +262,14 @@ window.pluginPage = function pluginPage(url) {
 
     async fetchColumn(column, body, isRefresh) {
       body.closest('[data-col-id]')?.setAttribute('aria-busy', 'true');
+      // Fetches can overlap: a reply older than the one shown is dropped, so
+      // the panel ends on the latest parameters.
+      const seq = body._fetchSeq = (body._fetchSeq || 0) + 1;
+      const superseded = () => {
+        if (seq < (body._shownSeq || 0)) return true;
+        body._shownSeq = seq;
+        return false;
+      };
       try {
         const target = this.handlerURL(column.handler);
         const response = await this.fetchWithRetry(this.params ? `${target}?${this.params}` : target, { headers: { 'Content-Type': 'application/json' } });
@@ -268,8 +285,10 @@ window.pluginPage = function pluginPage(url) {
           console.error(`column ${column.id}: non-JSON response`, text.slice(0, 120));
           throw new Error('non-JSON response (session or server?)');
         }
+        if (superseded()) return;
         this.renderColumnData(column, data, body, isRefresh);
       } catch (e) {
+        if (superseded()) return;
         body.innerHTML = '';
         const failed = el('div', 'rounded-lg border border-red-200 dark:border-red-900 p-3 text-sm text-red-700 dark:text-red-300', 'This panel failed to load.');
         // A refresh that fails happens by itself: say so.
@@ -282,6 +301,12 @@ window.pluginPage = function pluginPage(url) {
 
     // Map a column payload to the block renderer for its type.
     renderColumnData(column, data, body, isRefresh) {
+      // A filter form is replaced only when its definition changed, and not
+      // while it is submitting: that reply refreshes it again.
+      const filter = isRefresh ? body.querySelector('form[data-plugin-auto]') : null;
+      if (filter && data && data.auto_submit && (filter._autoBusy || filter._shape === formShape(data))) return;
+      const active = filter && filter.contains(document.activeElement) ? document.activeElement : null;
+      const caret = active && active.selectionStart != null ? [active.selectionStart, active.selectionEnd] : null;
       // Capture any live chart BEFORE clearing the body: the canvas is
       // destroyed by the clear, and with it the in-place update path.
       const liveCanvas = body.querySelector('canvas');
@@ -329,6 +354,7 @@ window.pluginPage = function pluginPage(url) {
           body.appendChild(this.renderTable(column, data));
         } else if (column.type === 'form') {
           this.renderForm(column, data, body);
+          if (active && active.name) this.restoreField(body, active, caret);
         } else if (column.type === 'html' || column.type === 'markdown') {
           body.appendChild(renderBlock({ type: column.type === 'markdown' ? 'markdown' : 'html', html: data.html || String(data) }));
         } else if (column.type === 'bar' && Array.isArray(data)) {
@@ -695,7 +721,7 @@ window.pluginPage = function pluginPage(url) {
       [2000, 5000, 9000, 15000].forEach((delay) => {
         setTimeout(() => {
           if (!this.region()) return;
-          this.region().querySelectorAll('[data-col-id]').forEach((node) => {
+          this.region().querySelectorAll('[data-col-type]').forEach((node) => {
             if (targets && !targets.includes(node.dataset.colId)) return;
             const column = { id: node.dataset.colId, type: node.dataset.colType, handler: node.dataset.colHandler };
             const body = node.querySelector('[data-col-body]');
@@ -725,6 +751,7 @@ window.pluginPage = function pluginPage(url) {
         fields: data.fields,
         submit: data.submit,
         cancel: data.cancel,
+        auto_submit: data.auto_submit,
       }, {
         // dynamic_options: the column's own handler is the suggestion
         // source - the client asks it with _data=<field name> and it
@@ -735,21 +762,57 @@ window.pluginPage = function pluginPage(url) {
       if (confirmSpec) form.dataset.pluginConfirm = JSON.stringify(confirmSpec);
       form.dataset.colId = column.id;
       form.dataset.colHandler = column.handler || '';
+      if (data.auto_submit) {
+        form._shape = formShape(data);
+        form._autoSent = formValues(form).toString();
+      }
       body.appendChild(form);
+    },
+
+    // A re-rendered filter form keeps the focus, caret and text of the field
+    // the user was in.
+    restoreField(body, old, caret) {
+      const next = body.querySelector(`[name="${CSS.escape(old.name)}"]`);
+      if (!next) return;
+      if (next.tagName === 'INPUT' && old.tagName === 'INPUT') {
+        next.value = old.value;
+        if (old.dataset.acKey === undefined) delete next.dataset.acKey;
+        else next.dataset.acKey = old.dataset.acKey;
+      }
+      next.focus({ preventScroll: true });
+      if (caret && next.setSelectionRange) next.setSelectionRange(...caret);
     },
 
     async fetchDynamicOptions(column, input) {
       try {
         const target = `${this.handlerURL(column.handler)}?_data=${encodeURIComponent(input.name)}`;
         const data = await this.fetchWithRetry(target, { headers: { 'Content-Type': 'application/json' } }).then((r) => r.json());
-        let options = Array.isArray(data) ? data : data && data.options;
-        if (!Array.isArray(options)) options = [];
-        input.dataset.pbOptions = JSON.stringify(options.map((o) => (typeof o === 'object' && o !== null ? { key: o.key, text: o.text || o.key } : { key: String(o), text: String(o) })));
+        const options = Array.isArray(data) ? data : data && data.options;
+        setAutocompleteOptions(input, Array.isArray(options) ? options : []);
+        if (this.acState(input).open) this.acShow(input);
       } catch (e) { /* keep whatever fixed options the field declared */
       }
     },
 
     // ---- forms: POST to the column endpoint, handle the envelope ------
+
+    // submitAuto submits a filter form when its values differ from the last
+    // ones sent (force: even if not, for Enter). One request runs at a time:
+    // a change made meanwhile is sent when it returns, and the reply it
+    // replaces is ignored.
+    async submitAuto(form, force) {
+      const values = formValues(form).toString();
+      if (form._autoSent === values && (!force || form._autoBusy)) return;
+      form._autoSent = values;
+      if (form._autoBusy) return;
+      form._autoBusy = true;
+      let sent;
+      do {
+        sent = form._autoSent;
+        await this.submitForm(form);
+      } while (form._autoSent !== sent && form.isConnected);
+      form._autoBusy = false;
+    },
 
     async submitForm(form) {
       const columnId = form.dataset.colHandler || form.closest('[data-col-handler]')?.dataset.colHandler;
@@ -773,29 +836,32 @@ window.pluginPage = function pluginPage(url) {
       if (submitBtn) submitBtn.disabled = true;
       const wrap = form.closest('[data-col-id]') || form.closest('[data-plugin-modal]') || form.parentElement;
       wrap?.setAttribute('aria-busy', 'true');
+      const values = formValues(form);
+      const body = values.toString();
+      const superseded = () => form._autoSent !== undefined && form._autoSent !== body;
       try {
-        const body = new URLSearchParams(new FormData(form)).toString();
         const response = await this.fetchWithRetry(target, {
           method: 'POST',
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body,
         });
         const result = await response.json();
+        if (superseded()) return;
         if (result && result.rows !== undefined) {
           // Full layout returned: re-render the page.
           this.render(result);
           return;
         }
-        this.handleEnvelope(form, result);
+        this.handleEnvelope(form, result, values);
       } catch (e) {
-        this.toast('The action failed to submit.', 'error');
+        if (!superseded()) this.toast('The action failed to submit.', 'error');
       } finally {
         if (submitBtn) submitBtn.disabled = false;
         wrap?.setAttribute('aria-busy', 'false');
       }
     },
 
-    handleEnvelope(form, envelope) {
+    handleEnvelope(form, envelope, values) {
       if (!envelope || envelope.status === undefined) return;
       if (envelope.status === 'ok') {
         this.toast(envelope.message || 'Done.', 'ok');
@@ -808,7 +874,10 @@ window.pluginPage = function pluginPage(url) {
         if (popup) {
           this.closeModal();
         } else if (form) {
-          try { this.params = new URLSearchParams(new FormData(form)).toString(); } catch (e) { /* form detached */ }
+          const params = new URLSearchParams(this.params);
+          [...values.keys()].forEach((name) => params.delete(name));
+          values.forEach((value, name) => params.append(name, value));
+          this.params = params.toString();
           if (!form.dataset.pluginAuto) resetPluginForm(form);
         }
         // Refresh the columns the handler names (or all). Each node drives
@@ -816,11 +885,15 @@ window.pluginPage = function pluginPage(url) {
         // ids across rows can never cross-wire a refresh.
         const targets = envelope.refresh === true ? null : envelope.refresh;
         if (envelope.refresh) {
-          this.region().querySelectorAll('[data-col-id]').forEach((node) => {
+          this.region().querySelectorAll('[data-col-type]').forEach((node) => {
             if (!targets || targets.includes(node.dataset.colId)) {
               const body = node.querySelector('[data-col-body]');
               const column = { id: node.dataset.colId, type: node.dataset.colType, handler: node.dataset.colHandler };
-              if (column.handler) { this.showLoader(body); this.fetchColumn(column, body, true); }
+              if (column.handler) {
+                // A filter form stays in place while it is re-fetched.
+                if (!body.querySelector('form[data-plugin-auto]')) this.showLoader(body);
+                this.fetchColumn(column, body, true);
+              }
             }
           });
           this.scheduleRefreshBurst(targets);
@@ -851,7 +924,8 @@ window.pluginPage = function pluginPage(url) {
             if (!firstInvalid) firstInvalid = editor || target;
           }
         });
-        if (firstInvalid && typeof firstInvalid.focus === 'function') firstInvalid.focus();
+        // A filter form submits by itself: leave the focus where the user is.
+        if (firstInvalid && !form.dataset.pluginAuto && typeof firstInvalid.focus === 'function') firstInvalid.focus();
       }
     },
 
@@ -884,13 +958,11 @@ window.pluginPage = function pluginPage(url) {
       try { return JSON.parse(input.dataset.pbOptions || '[]'); } catch (e) { return []; }
     },
 
-    acText(option) { return typeof option === 'object' && option !== null ? (option.text || option.key) : option; },
-
     acFiltered(input) {
       const q = (input.value || '').toLowerCase();
       const options = this.acOptions(input);
       if (!q) return options;
-      return options.filter((o) => this.acText(o).toLowerCase().includes(q));
+      return options.filter((o) => o.text.toLowerCase().includes(q));
     },
 
     acList(input) {
@@ -918,9 +990,10 @@ window.pluginPage = function pluginPage(url) {
       const state = this.acState(input);
       ul.innerHTML = '';
       filtered.forEach((option, index) => {
-        const li = el('li', 'my-1 cursor-pointer nav-item text-sm' + (index === state.selected ? ' bg-blue-100 dark:bg-blue-900' : ''), this.acText(option));
+        const li = el('li', 'my-1 cursor-pointer nav-item text-sm' + (index === state.selected ? ' bg-blue-100 dark:bg-blue-900' : ''), option.text);
         li.setAttribute('role', 'option');
         li.dataset.acOption = '1';
+        li._option = option;
         li.id = `${input.id || 'ac'}-opt-${index}`;
         if (index === state.selected) {
           li.setAttribute('aria-selected', 'true');
@@ -952,8 +1025,10 @@ window.pluginPage = function pluginPage(url) {
     },
 
     acSelect(input, option) {
-      input.value = this.acText(option);
+      input.value = option.text;
+      input.dataset.acKey = option.key;
       this.acHide(input);
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     },
 
     bindRoot(region) {
@@ -961,9 +1036,13 @@ window.pluginPage = function pluginPage(url) {
         const form = event.target.closest('form[data-plugin-form]');
         if (!form) return;
         event.preventDefault();
-        // A form definition's `confirm` asks before POSTing (filter forms
-        // that submit themselves on change never ask).
-        const spec = form.dataset.pluginAuto ? null : readConfirm(form.dataset.pluginConfirm);
+        if (form.dataset.pluginAuto) {
+          this.submitAuto(form, true);
+          return;
+        }
+        // A form definition's `confirm` asks before POSTing (filter forms,
+        // above, never ask).
+        const spec = readConfirm(form.dataset.pluginConfirm);
         if (spec) {
           const submitLabel = form.querySelector('[data-submit]')?.textContent.trim()
             || (form.id && document.querySelector(`[form="${CSS.escape(form.id)}"][data-submit]`)?.textContent.trim());
@@ -978,6 +1057,13 @@ window.pluginPage = function pluginPage(url) {
         }
         this.submitForm(form);
       });
+      // Filter forms submit on change: a pick, or text once the user leaves
+      // the field or presses Enter. focusout covers the code editor, whose
+      // hidden carrier field fires no change.
+      ['change', 'focusout'].forEach((type) => region.addEventListener(type, (event) => {
+        const form = event.target.closest('form[data-plugin-auto]');
+        if (form) this.submitAuto(form);
+      }));
       region.addEventListener('click', (event) => {
         // A popup form's cancel button closes its modal — routed through
         // the modal's close button so the shared dirty guard asks before
@@ -1024,6 +1110,7 @@ window.pluginPage = function pluginPage(url) {
         const input = event.target;
         if (!input.matches || !input.matches('[data-ac-input]')) return;
         this.acState(input).selected = -1;
+        delete input.dataset.acKey;
         // Typing always (re)opens the list: the native search clear also
         // fires input without focus, and the list must recover from that.
         this.acShow(input);
@@ -1063,8 +1150,7 @@ window.pluginPage = function pluginPage(url) {
         if (!option) return;
         event.preventDefault();
         const input = option.closest('[data-ac]').querySelector('[data-ac-input]');
-        const match = this.acFiltered(input).find((o) => this.acText(o) === option.textContent);
-        this.acSelect(input, match !== undefined ? match : option.textContent);
+        this.acSelect(input, option._option);
         input.focus({ preventScroll: true });
       });
       region.addEventListener('scroll', () => {

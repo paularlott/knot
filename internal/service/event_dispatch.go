@@ -34,6 +34,11 @@ const (
 	WebhookTimeout     = 10 * time.Second
 	RetryAttempts      = 3
 	TombstoneRetention = 5 * time.Minute
+
+	// jsonrpcSinkId is the in-flight entry id for an event's method
+	// subscriptions, which are delivered without a sink. Real sink ids are
+	// UUIDs, so it never clashes with one.
+	jsonrpcSinkId = "json-rpc"
 )
 
 // Retry back-off between delivery attempts. Vars (not consts) so tests can
@@ -159,8 +164,20 @@ func (d *EventDispatcher) Dispatch(envelope *EventEnvelope) {
 		return
 	}
 
+	d.deliverEvent(envelope)
+}
+
+// deliverEvent sends an event to its sinks and to subscribed methods. It holds
+// a pending count of its own until both have reserved theirs, so the zone is
+// not told the event is done while either still has deliveries to make.
+func (d *EventDispatcher) deliverEvent(envelope *EventEnvelope) {
+	d.mu.Lock()
+	d.pendingDeliveries[envelope.EventId]++
+	d.mu.Unlock()
+
 	d.processEvent(envelope)
 	d.deliverToSubscriptions(envelope)
+	d.decrementPending(envelope.EventId)
 }
 
 // ReplayPending is called when this node becomes the zone leader. It scans
@@ -168,35 +185,26 @@ func (d *EventDispatcher) Dispatch(envelope *EventEnvelope) {
 // attempting, or retry) and re-processes them. Since all servers receive
 // every event, non-leaders have recorded these entries but never dispatched
 // them. On leadership change, the new leader picks up where the old one
-// left off. Consumers may see duplicate deliveries (at-least-once) — they
-// dedup via the event UUID.
+// left off, skipping the sinks and subscriptions it knows were completed.
+// Consumers may see duplicate deliveries (at-least-once) — they dedup via the
+// event UUID.
 func (d *EventDispatcher) ReplayPending() {
-	d.mu.RLock()
+	d.mu.Lock()
 	seen := make(map[string]bool)
-	var pending []*InFlightEntry
+	var pending []*EventEnvelope
 	for _, entry := range d.inFlight {
-		if entry.Status == "pending" || entry.Status == "attempting" || entry.Status == "retry" {
-			if !seen[entry.EventId] {
-				seen[entry.EventId] = true
-				pending = append(pending, entry)
-			}
+		if entry.Status != "pending" && entry.Status != "attempting" && entry.Status != "retry" {
+			continue
 		}
-	}
-	d.mu.RUnlock()
-
-	if len(pending) == 0 {
-		return
-	}
-
-	log.Info("replaying pending event deliveries", "count", len(pending))
-
-	for _, entry := range pending {
-		d.mu.Lock()
+		// Skip an event this node is still delivering from an earlier term
+		// as leader.
+		if seen[entry.EventId] || d.pendingDeliveries[entry.EventId] > 0 {
+			continue
+		}
+		seen[entry.EventId] = true
 		delete(d.processed, entry.EventId)
 		delete(d.jsonrpcDelivered, entry.EventId)
-		d.mu.Unlock()
-
-		envelope := &EventEnvelope{
+		pending = append(pending, &EventEnvelope{
 			EventId:   entry.EventId,
 			EventType: entry.EventType,
 			SpaceId:   entry.SpaceId,
@@ -208,9 +216,26 @@ func (d *EventDispatcher) ReplayPending() {
 				Username: entry.ActorName,
 				Kind:     entry.ActorKind,
 			},
-		}
-		d.processEvent(envelope)
+		})
 	}
+	d.mu.Unlock()
+
+	if len(pending) == 0 {
+		return
+	}
+
+	log.Info("replaying pending event deliveries", "count", len(pending))
+
+	for _, envelope := range pending {
+		d.deliverEvent(envelope)
+	}
+}
+
+// isCompleted reports whether the event's deliveries to a sink are known to
+// have finished, here or on the previous leader. Callers hold d.mu.
+func (d *EventDispatcher) isCompleted(eventId, sinkId string) bool {
+	entry, ok := d.inFlight[inFlightKey(eventId, sinkId)]
+	return ok && !entry.TombstonedAt.IsZero()
 }
 
 func (d *EventDispatcher) processEvent(envelope *EventEnvelope) {
@@ -242,6 +267,12 @@ func (d *EventDispatcher) processEvent(envelope *EventEnvelope) {
 			continue
 		}
 		if !d.isVisible(sink, envelope) {
+			continue
+		}
+		d.mu.RLock()
+		completed := d.isCompleted(envelope.EventId, sink.Id)
+		d.mu.RUnlock()
+		if completed {
 			continue
 		}
 		matched = append(matched, sink)
@@ -579,6 +610,9 @@ func (d *EventDispatcher) decrementPending(eventId string) {
 	d.mu.Unlock()
 
 	if notify {
+		// A new leader still holds the entry it recorded as a follower: close
+		// it too, or the event would be replayed again.
+		d.MarkEventDone(eventId)
 		if transport := GetTransport(); transport != nil {
 			transport.NotifyEventDone(eventId)
 		}
@@ -591,6 +625,7 @@ func (d *EventDispatcher) checkEventComplete(eventId string) {
 	if d.pendingDeliveries[eventId] <= 0 {
 		delete(d.pendingDeliveries, eventId)
 		go func() {
+			d.MarkEventDone(eventId)
 			if transport := GetTransport(); transport != nil {
 				transport.NotifyEventDone(eventId)
 			}
@@ -598,8 +633,9 @@ func (d *EventDispatcher) checkEventComplete(eventId string) {
 	}
 }
 
-// MarkEventDone tombstones all in-flight entries for an event. Called by
-// non-leaders on receipt of an EventDoneMsg from the leader.
+// MarkEventDone tombstones all in-flight entries for an event. Called by the
+// leader when the event is complete, and by non-leaders on receipt of its
+// EventDoneMsg.
 func (d *EventDispatcher) MarkEventDone(eventId string) {
 	now := time.Now().UTC()
 	d.mu.Lock()
@@ -734,7 +770,7 @@ func matchEventType(patterns []string, eventType string) bool {
 // methods, see canReceiveFrom.
 func (d *EventDispatcher) deliverToSubscriptions(envelope *EventEnvelope) {
 	d.mu.Lock()
-	if _, seen := d.jsonrpcDelivered[envelope.EventId]; seen {
+	if _, seen := d.jsonrpcDelivered[envelope.EventId]; seen || d.isCompleted(envelope.EventId, jsonrpcSinkId) {
 		d.mu.Unlock()
 		return
 	}
@@ -807,13 +843,27 @@ func (d *EventDispatcher) deliverToSubscriptions(envelope *EventEnvelope) {
 	}
 	d.mu.RUnlock()
 
+	if len(matched) == 0 {
+		return
+	}
+
+	// One in-flight entry covers all the methods. It holds a pending count of
+	// its own, released when the last method finishes.
+	d.recordInFlight(envelope, jsonrpcSinkId)
 	d.mu.Lock()
-	d.pendingDeliveries[envelope.EventId] += len(matched)
+	d.pendingDeliveries[envelope.EventId] += len(matched) + 1
 	d.mu.Unlock()
 
+	var wg sync.WaitGroup
 	for _, m := range matched {
-		go d.deliverJSONRPCWithRetry(envelope, m.sub, m.template, m.hasCustom, m.crossUser)
+		wg.Go(func() {
+			d.deliverJSONRPCWithRetry(envelope, m.sub, m.template, m.hasCustom, m.crossUser)
+		})
 	}
+	go func() {
+		wg.Wait()
+		d.markDone(envelope.EventId, jsonrpcSinkId)
+	}()
 }
 
 func isCustomEvent(eventType string) bool {
