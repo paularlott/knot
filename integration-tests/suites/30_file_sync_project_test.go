@@ -130,7 +130,7 @@ remote = "code:notes/"
 	// noticed it; one of the same name comes back with the work, the last
 	// edit included, not the starter.
 	harness.RunCommand(t, adminUser.Client, first, 30, "sh", "-c", "printf 'last\\n' > ~/src/last-minute.txt")
-	harness.DeleteSpaceAndWait(t, adminUser.Client, first)
+	harness.DeleteSpaceAndWaitGone(t, adminUser.Client, first)
 	if _, ok := read("notes/b.txt"); ok {
 		t.Error("a stopped project kept syncing")
 	}
