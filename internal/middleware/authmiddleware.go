@@ -13,10 +13,12 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/oauth2"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/util"
 	"github.com/paularlott/knot/internal/util/crypt"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/knot/internal/util/validate"
 
+	"github.com/gorilla/websocket"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/mcp"
 	"golang.org/x/net/context"
@@ -295,6 +297,12 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 				if session.IsDeleted {
 					logger.Debug("session deleted", "session_id", session.Id)
 					returnUnauthorized(w, r)
+					return
+				}
+
+				if !cookieRequestAllowed(r) {
+					logger.Warn("cross-origin request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+					rest.WriteResponse(http.StatusForbidden, w, r, ErrorResponse{Error: "cross-origin request refused"})
 					return
 				}
 
@@ -731,6 +739,19 @@ func OptionalWebAuth(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
+// cookieRequestAllowed reports whether a request may use the session cookie. A
+// browser sends the cookie whatever page asked, so one that can change
+// something, or open a websocket, must come from knot's own pages.
+func cookieRequestAllowed(r *http.Request) bool {
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		if !websocket.IsWebSocketUpgrade(r) {
+			return true
+		}
+	}
+	return util.SameOrigin(r)
+}
+
 func WebAuth(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger := log.WithGroup("auth")
@@ -771,6 +792,12 @@ func WebAuth(next http.HandlerFunc) http.HandlerFunc {
 			logger.Debug("session deleted", "session_id", session.Id, "path", r.URL.Path)
 			DeleteSessionCookie(w, r)
 			http.Redirect(w, r, "/login?redirect="+url.QueryEscape(r.URL.String()), http.StatusSeeOther)
+			return
+		}
+
+		if !cookieRequestAllowed(r) {
+			logger.Warn("cross-origin request refused", "path", r.URL.Path, "origin", r.Header.Get("Origin"))
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
 			return
 		}
 

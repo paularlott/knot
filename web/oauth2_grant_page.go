@@ -9,6 +9,7 @@ import (
 )
 
 func HandleOAuth2GrantPage(w http.ResponseWriter, r *http.Request) {
+	denyFraming(w)
 	tmpl, err := newTemplate("oauth2_grant.tmpl")
 	if err != nil {
 		log.Error(err.Error())

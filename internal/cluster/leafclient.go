@@ -154,8 +154,6 @@ func (c *Cluster) runLeafClient(originServer, originToken string) {
 	}
 
 	go func() {
-		fullSyncDone := false
-
 		cfg := config.GetServerConfig()
 		for {
 			// Lookup the origin server address and make the endpoint URL
@@ -224,15 +222,14 @@ func (c *Cluster) runLeafClient(originServer, originToken string) {
 				c.logger.Info("registered with pro origin server")
 			}
 
-			// Request a full sync
-			if !fullSyncDone {
-				err = leafmsg.WriteMessage(ws, leafmsg.MessageFullSync, nil)
-				if err != nil {
-					c.logger.WithError(err).Error("error while sending full sync request:")
-					ws.Close()
-					time.Sleep(RECONNECT_DELAY)
-					continue
-				}
+			// Request a full sync, each time as changes made while
+			// disconnected were missed
+			err = leafmsg.WriteMessage(ws, leafmsg.MessageFullSync, nil)
+			if err != nil {
+				c.logger.WithError(err).Error("error while sending full sync request:")
+				ws.Close()
+				time.Sleep(RECONNECT_DELAY)
+				continue
 			}
 
 			// Enter the message processing loop
@@ -283,7 +280,6 @@ func (c *Cluster) runLeafClient(originServer, originToken string) {
 
 				case leafmsg.MessageFullSyncEnd:
 					c.logger.Info("leaf full sync complete")
-					fullSyncDone = true
 
 				default:
 					c.logger.Error("unknown message type from origin", "type", msg.Type)

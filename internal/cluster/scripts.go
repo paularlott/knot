@@ -106,7 +106,7 @@ func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 
 	for _, script := range scripts {
 		if localScript, ok := localScriptsMap[script.Id]; ok {
-			if script.UpdatedAt.After(localScript.UpdatedAt) {
+			if supersedes(script.UpdatedAt, localScript.UpdatedAt, script.IsDeleted, localScript.IsDeleted) {
 				if err := db.SaveScript(script, nil); err != nil {
 					c.logger.Error("Failed to update script", "error", err, "name", script.Name)
 				}

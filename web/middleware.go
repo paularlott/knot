@@ -179,3 +179,10 @@ func checkPermissionStacks(next http.HandlerFunc) http.HandlerFunc {
 		next.ServeHTTP(w, r)
 	})
 }
+
+// denyFraming stops another site's page from showing this one in a frame, where
+// it could trick the visitor into clicking its approve button.
+func denyFraming(w http.ResponseWriter) {
+	w.Header().Set("X-Frame-Options", "DENY")
+	w.Header().Set("Content-Security-Policy", "frame-ancestors 'none'")
+}

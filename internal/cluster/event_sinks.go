@@ -135,7 +135,7 @@ func (c *Cluster) mergeEventSinks(sinks []*model.EventSink) error {
 
 	for _, sink := range sinks {
 		if local, ok := localMap[sink.Id]; ok {
-			if sink.UpdatedAt.After(local.UpdatedAt) {
+			if supersedes(sink.UpdatedAt, local.UpdatedAt, sink.IsDeleted, local.IsDeleted) {
 				if err := db.SaveEventSink(sink, nil); err != nil {
 					c.logger.Error("Failed to update event sink", "error", err, "name", sink.Name)
 				}

@@ -120,7 +120,7 @@ func (c *Cluster) mergeRoles(roles []*model.Role) error {
 	for _, role := range roles {
 		if localRole, ok := localRolesMap[role.Id]; ok {
 			// If the remote role is newer than the local role then use it's data
-			if role.UpdatedAt.After(localRole.UpdatedAt) {
+			if supersedes(role.UpdatedAt, localRole.UpdatedAt, role.IsDeleted, localRole.IsDeleted) {
 				if err := db.SaveRole(role); err != nil {
 					c.logger.Error("Failed to update role", "error", err, "name", role.Name)
 				}

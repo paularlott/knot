@@ -5,7 +5,6 @@ import (
 	"sync"
 
 	"github.com/paularlott/gossip"
-	"github.com/paularlott/knot/internal/cluster/leafmsg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/middleware"
@@ -53,15 +52,7 @@ func (c *Cluster) handleUserGossip(sender *gossip.Node, packet *gossip.Packet) e
 
 		// Forward to any leaf nodes
 		if len(c.leafSessions) > 0 {
-			c.leafSessionMux.RLock()
-			defer c.leafSessionMux.RUnlock()
-			for _, session := range c.leafSessions {
-				for _, user := range users {
-					if session.user.Id == user.Id {
-						session.SendMessage(leafmsg.MessageGossipUser, []*model.User{user})
-					}
-				}
-			}
+			c.sendUsersToLeafNodes(users)
 		}
 	}()
 
@@ -78,13 +69,7 @@ func (c *Cluster) GossipUser(user *model.User) {
 
 	if len(c.leafSessions) > 0 {
 		// Look for sessions related to the user only
-		c.leafSessionMux.RLock()
-		defer c.leafSessionMux.RUnlock()
-		for _, session := range c.leafSessions {
-			if session.user.Id == user.Id {
-				session.SendMessage(leafmsg.MessageGossipUser, []*model.User{user})
-			}
-		}
+		c.sendUsersToLeafNodes([]*model.User{user})
 	}
 }
 
@@ -215,17 +200,7 @@ func (c *Cluster) gossipUsers() {
 		batchSize := c.CalcLeafPayloadSize(len(users))
 		if batchSize > 0 {
 			c.logger.Debug("Users to leaf nodes", "batch_size", batchSize, "total", len(users))
-
-			c.leafSessionMux.RLock()
-			defer c.leafSessionMux.RUnlock()
-
-			for _, user := range users[:batchSize] {
-				for _, session := range c.leafSessions {
-					if session.user.Id == user.Id {
-						session.SendMessage(leafmsg.MessageGossipUser, []*model.User{user})
-					}
-				}
-			}
+			c.sendUsersToLeafNodes(users[:batchSize])
 		}
 	}
 }

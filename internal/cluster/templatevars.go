@@ -79,26 +79,7 @@ func (c *Cluster) GossipTemplateVar(templateVar *model.TemplateVar) {
 	if len(c.leafSessions) > 0 {
 		c.logger.Trace("Updating template var on leaf nodes")
 
-		// Only allow vars that have empty zones or explicitly mention leaf node zone
-		allowVar := len(templateVar.Zones) == 0
-		for _, zone := range templateVar.Zones {
-			if zone == model.LeafNodeZone {
-				allowVar = true
-				break
-			}
-		}
-
-		leafVarToGossip := varToGossip
-		if !varToGossip.IsDeleted && (varToGossip.Restricted || templateVar.Local || !allowVar) {
-			// Always create a copy for leaf nodes if we need to modify it to avoid race conditions
-			copied := *templateVar
-			copied.IsDeleted = true
-			copied.Value = ""
-			copied.Name = copied.Id
-			copied.Zones = []string{}
-			leafVarToGossip = &copied
-		}
-		c.sendToLeafNodes(leafmsg.MessageGossipTemplateVar, &[]*model.TemplateVar{leafVarToGossip})
+		c.sendToLeafNodes(leafmsg.MessageGossipTemplateVar, &[]*model.TemplateVar{templateVar})
 	}
 }
 
@@ -158,7 +139,7 @@ func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 	// Merge the template vars
 	for _, templateVar := range templateVars {
 		if localTemplateVar, ok := localTemplateVarsMap[templateVar.Id]; ok {
-			if templateVar.UpdatedAt.After(localTemplateVar.UpdatedAt) {
+			if supersedes(templateVar.UpdatedAt, localTemplateVar.UpdatedAt, templateVar.IsDeleted, localTemplateVar.IsDeleted) {
 				if err := db.SaveTemplateVar(templateVar); err != nil {
 					c.logger.Error("Failed to update template var", "error", err, "name", templateVar.Name)
 				}
@@ -227,24 +208,6 @@ func (c *Cluster) gossipTemplateVars() {
 		if batchSize > 0 {
 			c.logger.Debug("Template vars to leaf nodes", "batch_size", batchSize, "total", len(templateVars))
 			leafVars := templateVars[:batchSize]
-			for _, templateVar := range leafVars {
-				// Only allow vars that have empty zones or explicitly mention leaf node zone
-				allowVar := len(templateVar.Zones) == 0
-				for _, zone := range templateVar.Zones {
-					if zone == model.LeafNodeZone {
-						allowVar = true
-						break
-					}
-				}
-
-				if templateVar.Restricted || templateVar.Local || !allowVar {
-					templateVar.IsDeleted = true
-					templateVar.Value = ""
-					templateVar.Name = templateVar.Id
-					templateVar.Zones = []string{}
-				}
-			}
-
 			c.sendToLeafNodes(leafmsg.MessageGossipTemplateVar, &leafVars)
 		}
 	}

@@ -124,7 +124,7 @@ func (c *Cluster) mergeGroups(groups []*model.Group) error {
 	for _, group := range groups {
 		if localGroup, ok := localGroupsMap[group.Id]; ok {
 			// If the remote group is newer than the local group then use it's data
-			if group.UpdatedAt.After(localGroup.UpdatedAt) {
+			if supersedes(group.UpdatedAt, localGroup.UpdatedAt, group.IsDeleted, localGroup.IsDeleted) {
 				if err := db.SaveGroup(group); err != nil {
 					c.logger.Error("Failed to update group", "error", err, "name", group.Name)
 				}
