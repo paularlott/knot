@@ -30,5 +30,5 @@ required = false
 [[parameters]]
 name = "custom_fields"
 type = "array:string"
-description = "Optional custom field values as name=value strings, for example [\"ENV=prod\", \"ROLE=api\"]"
+description = "Optional custom field values as name=value strings, for example [\"ENV=prod\", \"ROLE=api\"]. Fields not named keep their values"
 required = false

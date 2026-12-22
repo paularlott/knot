@@ -113,17 +113,10 @@ var ServerCmd = &cli.Command{
 		},
 		&cli.StringFlag{
 			Name:         "user-subdomains",
-			Usage:        "Serve spaces' web ports at per-user hosts, <space>.<user>.<wildcard domain>: off, on (all users) or group (members of user-subdomain-group).",
+			Usage:        "Serve spaces' web ports at per-user hosts, <space>.<user>.<wildcard domain>: off, on (all users) or the name of a group (its members).",
 			ConfigPath:   []string{"server.user_subdomains"},
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_SUBDOMAINS"},
 			DefaultValue: "off",
-		},
-		&cli.StringFlag{
-			Name:         "user-subdomain-group",
-			Usage:        "The group whose members get per-user hosts when user-subdomains is group.",
-			ConfigPath:   []string{"server.user_subdomain_group"},
-			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_SUBDOMAIN_GROUP"},
-			DefaultValue: "",
 		},
 		&cli.StringFlag{
 			Name:         "encrypt",
@@ -1074,6 +1067,16 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	}
 	model.SetRoleCache(roles)
 
+	// A group user_subdomains names may be created later, or arrive from
+	// another node, so one that is not there is only worth a warning.
+	if group := cfg.UserSubdomainsGroup(); group != "" {
+		if exists, err := service.GroupNameExists(group); err != nil {
+			logger.WithError(err).Warn("could not check that the group user_subdomains names exists", "group", group)
+		} else if !exists {
+			logger.Warn("user_subdomains names a group that does not exist: nobody gets per-user hosts until it does", "group", group)
+		}
+	}
+
 	// Load MCP tools
 	if err := mcptools.LoadTools(cfg.MCPToolsPath, cfg.MCPToolsDisabled); err != nil {
 		logger.Error("Failed to load mcp-tools", "error", err)
@@ -1767,8 +1770,7 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		URL:                    cmd.GetString("url"),
 		AgentEndpoint:          cmd.GetString("agent-endpoint"),
 		WildcardDomain:         cmd.GetString("wildcard-domain"),
-		UserSubdomains:         cmd.GetString("user-subdomains"),
-		UserSubdomainGroup:     cmd.GetString("user-subdomain-group"),
+		UserSubdomains:         config.NormalizeUserSubdomains(cmd.GetString("user-subdomains")),
 		HTMLPath:               cmd.GetString("html-path"),
 		TemplatePath:           cmd.GetString("template-path"),
 		AgentPath:              cmd.GetString("agent-path"),
@@ -1990,13 +1992,6 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		if !strings.HasPrefix(serverCfg.TunnelDomain, ".") {
 			serverCfg.TunnelDomain = "." + serverCfg.TunnelDomain
 		}
-	}
-
-	// Per-user web hosts: off, on or group, and group needs a group name.
-	if mode, err := config.NormalizeUserSubdomains(serverCfg.UserSubdomains, serverCfg.UserSubdomainGroup); err != nil {
-		log.Fatal("invalid user subdomains setting", "error", err)
-	} else {
-		serverCfg.UserSubdomains = mode
 	}
 
 	// If tunnel server not given then use the instances url as the tunnel server

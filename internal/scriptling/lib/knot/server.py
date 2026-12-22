@@ -193,7 +193,9 @@ def default_host_label(user, name):
     as host_label does when longer than DNS allows.
 
     The default web port is the template's http/https port marked default,
-    else its first http/https port.
+    else its first http/https port. For a space whose template declares
+    none, it is the agent's first --http-port, or its first --https-port
+    when it has no --http-port.
 
     Args:
         user: The username of the space's owner

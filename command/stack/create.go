@@ -83,13 +83,14 @@ var CreateCmd = &cli.Command{
 			}
 
 			spaceId, _, err := client.CreateSpace(ctx, &apiclient.SpaceRequest{
-				Name:         spaceName,
-				TemplateId:   templateId,
-				Stack:        stackName,
-				StackPrefix:  prefix,
-				Description:  comp.Description,
-				Shell:        comp.Shell,
-				CustomFields: customFields,
+				Name:            spaceName,
+				TemplateId:      templateId,
+				Stack:           stackName,
+				StackPrefix:     prefix,
+				Description:     comp.Description,
+				Shell:           comp.Shell,
+				CustomFields:    customFields,
+				StartupScriptId: comp.StartupScript,
 			})
 			if err != nil {
 				// Attempt to clean up already-created spaces

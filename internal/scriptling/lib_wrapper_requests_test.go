@@ -1,0 +1,215 @@
+package scriptling
+
+import (
+	"context"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/paularlott/scriptling"
+	"github.com/paularlott/scriptling/extlibs/netsecurity"
+	"github.com/paularlott/scriptling/extlibs/requests"
+	"github.com/paularlott/scriptling/libloader"
+	"github.com/paularlott/scriptling/object"
+	"github.com/paularlott/scriptling/stdlib"
+)
+
+// TestKnotLibsNullLists pins that a list or dict the server sends as null (a
+// nil Go slice or map) reads as an empty one.
+func TestKnotLibsNullLists(t *testing.T) {
+	_, run := libEnv(t, map[string]string{
+		"GET /api/templates/bare":        `{"template_id":"t1","name":"bare","groups":null,"zones":null,"schedule":null,"custom_fields":null,"ports":null}`,
+		"GET /api/spaces/web":            `{"space_id":"s1","name":"web","shares":null,"depends_on":null,"tcp_ports":null,"http_ports":null,"http_urls":null,"alt_names":null,"custom_fields":null}`,
+		"GET /api/stack-definitions/app": `{"stack_definition_id":"d1","name":"app","groups":null,"zones":null,"spaces":null}`,
+		"GET /api/users/whoami":          `{"user_id":"u1","roles":null,"groups":null,"linked_users":null}`,
+		"GET /api/roles":                 `{"count":0,"roles":null}`,
+		"GET /api/command":               `{"count":1,"commands":[{"command_id":"c1","name":"x","allowed_tools":null,"groups":null,"zones":null}]}`,
+	}, nil)
+
+	r := mustRun(t, run, `
+import knot.role as role
+import knot.slash_command as command
+import knot.space as space
+import knot.stack as stack
+import knot.template as template
+import knot.user as user
+
+def nulls(where, d, keys):
+    return [where + "." + k for k in keys if d[k] is None]
+
+found = nulls("template", template.get("bare"), ["groups", "zones", "schedule", "custom_fields", "ports"])
+found += nulls("space", space.get("web"), ["shares", "depends_on", "tcp_ports", "http_ports", "http_urls", "alt_names", "custom_fields"])
+found += nulls("stack", stack.get_def("app"), ["groups", "zones", "spaces"])
+found += nulls("user", user.get_me(), ["roles", "groups", "linked_users"])
+found += nulls("command", command.list()[0], ["allowed_tools", "groups", "zones"])
+result = {"nulls": found, "roles": len(role.list())}
+`)
+	if nulls := r["nulls"].([]interface{}); len(nulls) != 0 {
+		t.Fatalf("null read as None: %v", nulls)
+	}
+	if r["roles"] != int64(0) {
+		t.Fatalf("roles = %v", r["roles"])
+	}
+}
+
+// TestKnotStackCreateRequests pins what stack.create sends: a component whose
+// lists are null is created, and every space carries the stack's prefix.
+func TestKnotStackCreateRequests(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"GET /api/stack-definitions/app": `{"stack_definition_id":"d1","name":"app","spaces":[{"name":"db","template_id":"t1","startup_script_id":"sc1","depends_on":null,"custom_fields":null,"port_forwards":null}]}`,
+		"GET /api/templates/t1":          `{"template_id":"t1","name":"db"}`,
+		"POST /api/spaces":               `{"status":true,"space_id":"s1"}`,
+	}, map[string]int{"POST /api/spaces": 201})
+
+	r := mustRun(t, run, `
+import knot.space as space
+import knot.stack as stack
+result = stack.create("app", "prod", stack_name="shop")
+space.create("alone", "t1")
+`)
+	if r["spaces"].(map[string]interface{})["db"] != "s1" {
+		t.Fatalf("stack.create = %v", r)
+	}
+	posts := fake.find("POST /api/spaces")
+	if len(posts) != 2 {
+		t.Fatalf("creates = %v", posts)
+	}
+	b := jsonBody(t, posts[0])
+	if b["name"] != "prod-db" || b["stack"] != "shop" || b["stack_prefix"] != "prod" || b["startup_script_id"] != "sc1" {
+		t.Fatalf("stack space body = %v", b)
+	}
+	if b := jsonBody(t, posts[1]); b["stack"] != "" || b["stack_prefix"] != "" {
+		t.Fatalf("plain space body = %v", b)
+	}
+}
+
+// TestKnotUserCreateRequest pins that user.create sends the shell and
+// timezone the API requires, and the roles and groups given.
+func TestKnotUserCreateRequest(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"POST /api/users": `{"status":true,"user_id":"u2"}`,
+	}, map[string]int{"POST /api/users": 201})
+
+	mustRun(t, run, `
+import knot.user as user
+result = {"id": user.create("alice", "a@example.com", "password1")}
+user.create("bob", "b@example.com", "password1", preferred_shell="zsh", timezone="Europe/London", roles=["r1"], groups=["g1"])
+`)
+	posts := fake.find("POST /api/users")
+	b := jsonBody(t, posts[0])
+	if b["preferred_shell"] != "bash" || b["timezone"] != "UTC" || len(b["roles"].([]interface{})) != 0 || len(b["groups"].([]interface{})) != 0 {
+		t.Fatalf("default body = %v", b)
+	}
+	b = jsonBody(t, posts[1])
+	if b["preferred_shell"] != "zsh" || b["timezone"] != "Europe/London" || b["roles"].([]interface{})[0] != "r1" || b["groups"].([]interface{})[0] != "g1" {
+		t.Fatalf("body = %v", b)
+	}
+}
+
+// TestKnotTemplateSchedule pins that create and update send a schedule of the
+// seven days the API requires, the given one or a default, and that update
+// keeps the current one.
+func TestKnotTemplateSchedule(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"POST /api/templates":  `{"status":true,"template_id":"t1"}`,
+		"GET /api/templates/a": `{"template_id":"t1","name":"a","schedule_enabled":true,"schedule":[{"enabled":true,"from":"1:00am","to":"2:00am"}]}`,
+		"PUT /api/templates/a": ``,
+	}, map[string]int{"POST /api/templates": 201})
+
+	mustRun(t, run, `
+import knot.template as template
+week = [{"enabled": True, "from": "9:00am", "to": "5:00pm"} for _ in range(7)]
+template.create("a", platform="manual", schedule_enabled=True)
+template.create("a", platform="manual", schedule_enabled=True, schedule=week)
+template.update("a", description="d")
+template.update("a", schedule=week)
+result = {}
+`)
+	day := func(c apiCall, days int) map[string]interface{} {
+		t.Helper()
+		s, _ := jsonBody(t, c)["schedule"].([]interface{})
+		if len(s) != days {
+			t.Fatalf("schedule = %v, want %d days", s, days)
+		}
+		return s[0].(map[string]interface{})
+	}
+	posts, puts := fake.find("POST /api/templates"), fake.find("PUT /api/templates/a")
+	if d := day(posts[0], 7); d["enabled"] != false || d["from"] != "12:00am" || d["to"] != "11:59pm" {
+		t.Fatalf("default day = %v", d)
+	}
+	if d := day(posts[1], 7); d["enabled"] != true || d["from"] != "9:00am" {
+		t.Fatalf("given day = %v", d)
+	}
+	if d := day(puts[0], 1); d["from"] != "1:00am" {
+		t.Fatalf("kept day = %v", d)
+	}
+	if d := day(puts[1], 7); d["from"] != "9:00am" {
+		t.Fatalf("updated day = %v", d)
+	}
+}
+
+// TestKnotTemplateFieldLanguage pins that get() keeps a textarea field's
+// language, so a read, edit and update of the fields does not drop it.
+func TestKnotTemplateFieldLanguage(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"GET /api/templates/a": `{"template_id":"t1","name":"a","custom_fields":[{"name":"cfg","type":"textarea","language":"yaml"},{"name":"b"}]}`,
+		"PUT /api/templates/a": ``,
+	}, nil)
+
+	mustRun(t, run, `
+import knot.template as template
+fields = template.get("a")["custom_fields"]
+template.update("a", custom_fields=fields)
+result = {}
+`)
+	fields := jsonBody(t, fake.find("PUT /api/templates/a")[0])["custom_fields"].([]interface{})
+	if l := fields[0].(map[string]interface{})["language"]; l != "yaml" {
+		t.Fatalf("language = %v, want yaml", l)
+	}
+}
+
+// TestKnotSlashCommandListEncodesOwner pins that list URL-encodes owner.
+func TestKnotSlashCommandListEncodesOwner(t *testing.T) {
+	fake, run := libEnv(t, map[string]string{
+		"GET /api/command": `{"count":0,"commands":[]}`,
+	}, nil)
+
+	mustRun(t, run, `
+import knot.slash_command as command
+result = {"n": len(command.list(owner="a b&all_zones=true"))}
+`)
+	calls := fake.find("GET /api/command")
+	if len(calls) != 1 || !strings.HasSuffix(calls[0].URI, "?user_id=a%20b%26all_zones%3Dtrue") {
+		t.Fatalf("requests = %v", calls)
+	}
+}
+
+// TestPythonApiClientEncodesParams pins that the standalone (Python)
+// knot.apiclient URL-encodes get()'s params, as the Go transport does.
+func TestPythonApiClientEncodesParams(t *testing.T) {
+	fake := &fakeAPI{responses: map[string]string{"GET /api/x": `{}`}}
+	srv := httptest.NewServer(fake)
+	t.Cleanup(srv.Close)
+
+	env := scriptling.New()
+	stdlib.RegisterAll(env)
+	requests.Register(env, &netsecurity.Config{AllowAll: true})
+	env.SetLibraryLoader(libloader.NewFuncLoader(func(name string) (string, bool, error) {
+		data, err := EmbeddedLibs.ReadFile("lib/knot/" + strings.TrimPrefix(name, "knot.") + ".py")
+		return string(data), err == nil, nil
+	}, "test-embedded"))
+	res, err := env.EvalWithContext(context.Background(), `
+import knot.apiclient as api
+api.configure("`+srv.URL+`", "token")
+api.get("/api/x", {"q": "a b&c=d", "n": 1, "none": None})
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := res.(*object.Error); ok {
+		t.Fatal(e.Message)
+	}
+	if calls := fake.find("GET /api/x"); len(calls) != 1 || calls[0].URI != "/api/x?q=a%20b%26c%3Dd&n=1" {
+		t.Fatalf("requests = %v", calls)
+	}
+}

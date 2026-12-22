@@ -75,7 +75,7 @@ url = "https://" + server.host_label("alice", "web-app", 8080) + domain
 
 ## default_host_label(user, name)
 
-The first label of the host a space's default web port is reached at, before the wildcard domain: `<user>--<name>`, lowercased and shortened as `host_label` does. The default web port is the template's http or https port marked `default`, or its first http or https port; for a space whose template declares none, the agent's first `--http-port`.
+The first label of the host a space's default web port is reached at, before the wildcard domain: `<user>--<name>`, lowercased and shortened as `host_label` does. The default web port is the template's http or https port marked `default`, or its first http or https port; for a space whose template declares none, the agent's first `--http-port`, or its first `--https-port` when it has no `--http-port`.
 
 **Parameters:**
 - `user` (string): The username of the space's owner

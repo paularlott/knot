@@ -15,8 +15,7 @@ type ServerConfig struct {
 	URL                    string
 	AgentEndpoint          string
 	WildcardDomain         string
-	UserSubdomains         string // off, on or group: per-user web hosts <space>.<user>.<wildcard domain>
-	UserSubdomainGroup     string // the group whose members get them when UserSubdomains is group
+	UserSubdomains         string // off, on or a group name: who gets per-user web hosts <space>.<user>.<wildcard domain>
 	HTMLPath               string
 	TemplatePath           string
 	AgentPath              string

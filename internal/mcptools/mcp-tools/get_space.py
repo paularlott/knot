@@ -37,7 +37,7 @@ try:
         if username and template_name:
             template = knot.template.get(template_name)
             web_ports = []
-            for port in template.get("ports", []):
+            for port in template.get("ports") or []:
                 if port.get("protocol", "") in ("http", "https") and int(port.get("port", 0)):
                     web_ports.append(port)
             default_port = None
@@ -62,17 +62,23 @@ try:
                     "protocol": port.get("protocol", ""),
                     "url": "https://" + host(int(port.get("port", 0))) + domain,
                 })
-        if not urls and space.get("default_url", ""):
-            # No web ports in the template: the agent's own ports.
-            urls.append({
-                "name": "",
-                "port": int(space.get("default_http_port", "0") or 0),
-                "protocol": "http",
-                "default": True,
-                "url": space.get("default_url", ""),
-            })
-            for port, url in space.get("http_urls", {}).items():
-                urls.append({"name": space.get("http_ports", {}).get(port, ""), "port": int(port), "protocol": "http", "url": url})
+except Exception:
+    pass
+
+try:
+    if not urls and space.get("default_url", ""):
+        # No web ports in the template, or it can't be read: the agent's own
+        # ports.
+        urls.append({
+            "name": "",
+            "port": int(space.get("default_http_port", "0") or 0),
+            "protocol": "http",
+            "default": True,
+            "url": space.get("default_url", ""),
+        })
+        http_ports = space.get("http_ports") or {}
+        for port, url in (space.get("http_urls") or {}).items():
+            urls.append({"name": http_ports.get(port, ""), "port": int(port), "protocol": "http", "url": url})
 except Exception:
     pass
 

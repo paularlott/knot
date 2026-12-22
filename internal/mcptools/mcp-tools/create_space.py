@@ -74,7 +74,7 @@ try:
 
         if username:
             web_ports = []
-            for port in template.get("ports", []):
+            for port in template.get("ports") or []:
                 if port.get("protocol", "") in ("http", "https") and int(port.get("port", 0)):
                     web_ports.append(port)
             default_port = None

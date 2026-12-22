@@ -430,6 +430,15 @@ func HandleValidateStackDefinition(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// emptyIfNil returns list, or an empty list for nil, so the JSON holds [] and
+// not null.
+func emptyIfNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
 func stackDefToInfo(def *model.StackDefinition) apiclient.StackDefinitionInfo {
 	spaces := make([]apiclient.StackDefSpace, 0, len(def.Components))
 	for _, comp := range def.Components {
@@ -439,7 +448,9 @@ func stackDefToInfo(def *model.StackDefinition) apiclient.StackDefinitionInfo {
 			Description:   comp.Description,
 			Shell:         comp.Shell,
 			StartupScript: comp.StartupScriptId,
-			DependsOn:     comp.DependsOn,
+			DependsOn:     emptyIfNil(comp.DependsOn),
+			CustomFields:  make([]apiclient.StackDefCustomField, 0, len(comp.CustomFields)),
+			PortForwards:  make([]apiclient.StackDefPortForward, 0, len(comp.PortForwards)),
 		}
 		for _, cf := range comp.CustomFields {
 			s.CustomFields = append(s.CustomFields, apiclient.StackDefCustomField{Name: cf.Name, Value: cf.Value})
@@ -463,8 +474,8 @@ func stackDefToInfo(def *model.StackDefinition) apiclient.StackDefinitionInfo {
 		IconURL:     def.IconURL,
 		Active:      def.Active,
 		Scope:       scope,
-		Groups:      def.Groups,
-		Zones:       def.Zones,
+		Groups:      emptyIfNil(def.Groups),
+		Zones:       emptyIfNil(def.Zones),
 		Spaces:      spaces,
 		IsManaged:   def.IsManaged,
 	}

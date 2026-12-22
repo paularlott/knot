@@ -135,8 +135,8 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 - `icon_url` - Icon URL
 - `groups` - List of group IDs
 - `zones` - List of zone names
-- `schedule` - List of schedule day dicts (`enabled`, `from`, `to`)
-- `custom_fields` - List of custom field dicts: `name`, `description`, `type` (text, masked, number, bool, textarea, select or autocomplete), `required`, `show_on_create` (when set: an optional field shown on the create-space form without opening its optional fields toggle), `default` (when set), and the option source — `options` (the manual list, also the resolved values when `get` ran with `resolve_options=True`) or `handler` (a plugin field handler id). These are the definitions to fill when creating a space: required fields must be set, and select/autocomplete values must be one of the field's options (see [space.create](https://getknot.dev/reference/libraries/space/#create)).
+- `schedule` - List of seven schedule day dicts, Sunday first (`enabled`, `from`, `to`)
+- `custom_fields` - List of custom field dicts: `name`, `description`, `type` (text, masked, number, bool, textarea, select or autocomplete), `required`, `show_on_create` (when set: an optional field shown on the create-space form without opening its optional fields toggle), `default` (when set), `language` (the editor language of a textarea field, when set), and the option source — `options` (the manual list, also the resolved values when `get` ran with `resolve_options=True`) or `handler` (a plugin field handler id). These are the definitions to fill when creating a space: required fields must be set, and select/autocomplete values must be one of the field's options (see [space.create](https://getknot.dev/reference/libraries/space/#create)).
 - `health_check_type` - Health check type (`none`, `agent`, `tcp`, `http`, `program`, or `custom`)
 - `health_check_config` - Health check target, command, or custom script depending on type
 - `health_check_skip_ssl_verify` - Skip TLS verification for HTTP health checks
@@ -166,6 +166,7 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 | `with_terminal`, `with_vscode_tunnel`, `with_code_server`, `with_ssh`, `with_run_command`, `with_vnc` | `False` | Enable the corresponding space features |
 | `allow_node_migration` | `False` | Allow stopped local-container spaces to be reassigned to another node |
 | `schedule_enabled` | `False` | Enable the run schedule |
+| `schedule` | `None` | When spaces may run while `schedule_enabled` is `True`: exactly seven `{"enabled", "from", "to"}` dicts, Sunday first, with times such as `9:00am`. Spaces can't run on a day that isn't enabled, and `create()` without a schedule enables none, so pass one with `schedule_enabled=True` |
 | `icon_url` | `''` | Icon URL |
 | `groups` / `zones` | `None` | Group IDs allowed to use the template / zone restrictions |
 | `disable_user_activity` | `False` | Disable filesystem user activity collection {{< pro-badge >}} |

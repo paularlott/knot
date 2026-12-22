@@ -37,7 +37,7 @@ def _parse_member(member):
 
 def _parse_pool(pool):
     """Parse a pool response into a stable dict."""
-    util = pool.get("utilization", {}) or {}
+    util = pool.get("utilization") or {}
     return {
         "id": pool.get("pool_id", pool.get("id")),
         "name": pool.get("name", ""),

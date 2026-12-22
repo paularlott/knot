@@ -25,7 +25,7 @@ Inside AI scripts (`run_script`) the port forward functions (`port_forward`, `po
 
 | Function | Description |
 |----------|-------------|
-| `create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False)` | Create a new space |
+| `create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='')` | Create a new space |
 | `delete(name)` | Delete a space by name |
 | `get(name)` | Get detailed space information |
 | `update(name, new_name=None, ...)` | Update space properties |
@@ -111,7 +111,7 @@ print(content)
 
 ## Function Details
 
-### create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False) {#create}
+### create(name, template_name, description='', shell='bash', depends_on=None, stack='', selected_node_id='', alt_names=None, icon_url='', custom_fields=None, startup_script_id='', ip_address='', start_on_create=False, stack_prefix='') {#create}
 
 Create a new space.
 
@@ -129,6 +129,7 @@ Create a new space.
 - `startup_script_id` (string, optional): Startup script ID
 - `ip_address` (string, optional): Static IP for bridged KVM templates, chosen from the template's network range (validated against the range and the addresses already in use). Unused by other platforms; NAT KVM templates never take an IP
 - `start_on_create` (bool, optional): Start the space immediately after it is created
+- `stack_prefix` (string, optional): Prefix of the space's name when it is created as part of a stack (the name is then `<prefix>-<component>`), which templates read as `${{ .space.stack_prefix }}`. `knot.stack.create()` sets it
 
 **Returns:** `string` - The space ID of the newly created space
 
@@ -149,7 +150,7 @@ Update a space while preserving fields you do not pass.
 - `selected_node_id` (string, optional): New node ID where allowed
 - `alt_names` (list, optional): New additional route names
 - `icon_url` (string, optional): New icon URL
-- `custom_fields` (list, optional): New custom field values
+- `custom_fields` (list, optional): New custom field values as `{"name": "...", "value": "..."}`. Replaces the whole list: a field left out loses its value. Use `set_field()` to change one field
 - `startup_script_id` (string, optional): New startup script ID
 - `ip_address` (string, optional): New static IP for bridged KVM spaces — requires the space stopped; the address is validated against the template's range and applied to the VM at its next boot
 

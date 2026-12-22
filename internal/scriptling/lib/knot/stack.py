@@ -47,7 +47,7 @@ def list_defs(include_inactive=False):
     response = api.get("/api/stack-definitions?include_inactive=true" if include_inactive else "/api/stack-definitions")
 
     result = []
-    for defn in response.get("stack_definitions", []):
+    for defn in response.get("stack_definitions") or []:
         result.append({
             "id": defn.get("stack_definition_id"),
             "name": defn.get("name"),
@@ -55,7 +55,7 @@ def list_defs(include_inactive=False):
             "icon_url": defn.get("icon_url", ""),
             "user_id": defn.get("user_id", ""),
             "active": defn.get("active", True),
-            "spaces": defn.get("spaces", []),
+            "spaces": defn.get("spaces") or [],
         })
 
     return result
@@ -90,9 +90,9 @@ def get_def(name):
         "icon_url": response.get("icon_url", ""),
         "user_id": response.get("user_id", ""),
         "active": response.get("active", True),
-        "groups": response.get("groups", []),
-        "zones": response.get("zones", []),
-        "spaces": response.get("spaces", []),
+        "groups": response.get("groups") or [],
+        "zones": response.get("zones") or [],
+        "spaces": response.get("spaces") or [],
     }
 
 
@@ -163,9 +163,9 @@ def update_def(name, **fields):
         "icon_url": fields.get("icon_url", defn.get("icon_url", "")),
         "scope": fields.get("scope", "global" if not defn.get("user_id") else "user"),
         "active": fields.get("active", defn.get("active", True)),
-        "groups": fields.get("groups", defn.get("groups", [])),
-        "zones": fields.get("zones", defn.get("zones", [])),
-        "spaces": fields.get("spaces", defn.get("spaces", [])),
+        "groups": fields.get("groups", defn.get("groups") or []),
+        "zones": fields.get("zones", defn.get("zones") or []),
+        "spaces": fields.get("spaces", defn.get("spaces") or []),
     }
 
     api.put(f"/api/stack-definitions/{_enc(defn.get('id'))}", body)
@@ -344,7 +344,7 @@ def create(definition_name, prefix, stack_name=None):
         stack_name = prefix
 
     defn = get_def(definition_name)
-    spaces = defn.get("spaces", [])
+    spaces = defn.get("spaces") or []
     space_map = {}
 
     # Pass 1: Create all spaces
@@ -354,7 +354,7 @@ def create(definition_name, prefix, stack_name=None):
         template_id = comp.get("template_id", comp.get("template", ""))
 
         custom_fields = []
-        for cf in comp.get("custom_fields", []):
+        for cf in comp.get("custom_fields") or []:
             custom_fields.append({"name": cf.get("name"), "value": cf.get("value")})
 
         space_id = space_lib.create(
@@ -363,6 +363,7 @@ def create(definition_name, prefix, stack_name=None):
             description=comp.get("description", ""),
             shell=comp.get("shell", ""),
             stack=stack_name,
+            stack_prefix=prefix,
             custom_fields=custom_fields,
             startup_script_id=comp.get("startup_script_id", comp.get("startup_script", "")),
         )
@@ -371,7 +372,7 @@ def create(definition_name, prefix, stack_name=None):
     # Pass 2: Set dependencies
     for comp in spaces:
         comp_name = comp.get("name", "")
-        depends_on = comp.get("depends_on", [])
+        depends_on = comp.get("depends_on") or []
         if not depends_on:
             continue
 
@@ -389,7 +390,7 @@ def create(definition_name, prefix, stack_name=None):
     # Pass 3: Apply port forwards
     for comp in spaces:
         comp_name = comp.get("name", "")
-        port_forwards = comp.get("port_forwards", [])
+        port_forwards = comp.get("port_forwards") or []
         if not port_forwards:
             continue
 

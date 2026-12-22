@@ -20,12 +20,12 @@ def _parse_script(script):
         "name": script.get("name", ""),
         "description": script.get("description", ""),
         "content": script.get("content", ""),
-        "groups": script.get("groups", []),
-        "zones": script.get("zones", []),
+        "groups": script.get("groups") or [],
+        "zones": script.get("zones") or [],
         "active": script.get("active", False),
         "script_type": script.get("script_type", "script"),
         "mcp_input_schema_toml": script.get("mcp_input_schema_toml", ""),
-        "mcp_keywords": script.get("mcp_keywords", []),
+        "mcp_keywords": script.get("mcp_keywords") or [],
         "discoverable": script.get("discoverable", False),
         "is_managed": script.get("is_managed", False),
     }
@@ -52,7 +52,7 @@ def list(owner=None, all_zones=False, include_inactive=False, script_type=None):
 
     response = api.get("/api/scripts", params if params else None)
     result = []
-    for script in response.get("scripts", []):
+    for script in response.get("scripts") or []:
         parsed = _parse_script(script)
         if not include_inactive and not parsed["active"]:
             continue
@@ -66,7 +66,7 @@ def list_global(all_zones=False):
     """List global scripts available for template editing."""
     params = {"all_zones": "true"} if all_zones else None
     response = api.get("/api/scripts/global", params)
-    return [_parse_script(script) for script in response.get("scripts", [])]
+    return [_parse_script(script) for script in response.get("scripts") or []]
 
 
 def get(script_id):
@@ -119,12 +119,12 @@ def update(script_id, name=None, content=None, description=None, groups=None,
         "name": name if name is not None else current.get("name", ""),
         "description": description if description is not None else current.get("description", ""),
         "content": content if content is not None else current.get("content", ""),
-        "groups": groups if groups is not None else current.get("groups", []),
-        "zones": zones if zones is not None else current.get("zones", []),
+        "groups": groups if groups is not None else current.get("groups") or [],
+        "zones": zones if zones is not None else current.get("zones") or [],
         "active": active if active is not None else current.get("active", False),
         "script_type": script_type if script_type is not None else current.get("script_type", "script"),
         "mcp_input_schema_toml": mcp_input_schema_toml if mcp_input_schema_toml is not None else current.get("mcp_input_schema_toml", ""),
-        "mcp_keywords": mcp_keywords if mcp_keywords is not None else current.get("mcp_keywords", []),
+        "mcp_keywords": mcp_keywords if mcp_keywords is not None else current.get("mcp_keywords") or [],
         "discoverable": discoverable if discoverable is not None else current.get("discoverable", False),
     }
     api.put(f"/api/scripts/{_enc(script_id)}", body)

@@ -17,9 +17,8 @@ url = "https://knot.internal"
 #wildcard_domain = "*.knot.internal"
 
 # Also serve spaces at per-user hosts, <space>.<user>.<wildcard domain>:
-# off, on (all users) or group (members of user_subdomain_group)
+# off, on (all users) or the name of a group (its members)
 #user_subdomains = "off"
-#user_subdomain_group = ""
 
 # Encryption key for protected variables (knot genkey)
 #encrypt = "VF9hmdXZyzNF3rcP6M0P"

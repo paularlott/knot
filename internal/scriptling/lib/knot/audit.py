@@ -52,7 +52,7 @@ def list(start=0, max_items=10, q="", actor="", actor_type="", event="", from_ti
 
     return {
         "count": response.get("count", 0),
-        "items": [_parse_entry(e) for e in response.get("items", [])],
+        "items": [_parse_entry(e) for e in response.get("items") or []],
     }
 
 
@@ -129,5 +129,5 @@ def _parse_entry(entry):
         "event": entry.get("event", ""),
         "when": entry.get("when", ""),
         "details": entry.get("details", ""),
-        "properties": entry.get("properties", {}),
+        "properties": entry.get("properties") or {},
     }

@@ -119,8 +119,15 @@ paths:
                         owned_by:
                           type: string
                           example: "knot"
+                        context_window:
+                          type: integer
+                          description: Largest input in tokens; omitted when not known
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /v1/chat/completions:
@@ -178,6 +185,156 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
+  /v1/responses:
+    post:
+      tags:
+        - OpenAI
+      summary: Create Response
+      description: |
+        Create a response from the server's configured model, with tool calling. The request
+        waits for the response unless `background` is true; a background response is returned
+        at once as pending, to be fetched later by its ID.
+      operationId: createResponse
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResponseRequest"
+      responses:
+        "200":
+          description: The finished response; `status` tells whether it completed or failed
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponseObject"
+        "202":
+          description: The background response was queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponseObject"
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
+  /v1/responses/{response_id}:
+    get:
+      tags:
+        - OpenAI
+      summary: Get Response
+      description: Get a response by its ID.
+      operationId: getResponse
+      parameters:
+        - name: response_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The ID of the response.
+      responses:
+        "200":
+          description: The response
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponseObject"
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+      security: [BearerAuth: []]
+    delete:
+      tags:
+        - OpenAI
+      summary: Delete Response
+      description: Delete a response.
+      operationId: deleteResponse
+      parameters:
+        - name: response_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The ID of the response.
+      responses:
+        "200":
+          description: The response was deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    format: uuid
+                  object:
+                    type: string
+                    example: "response"
+                  deleted:
+                    type: boolean
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
+  /v1/responses/{response_id}/cancel:
+    post:
+      tags:
+        - OpenAI
+      summary: Cancel Response
+      description: Cancel a response that is pending or in progress; any other is refused with 400.
+      operationId: cancelResponse
+      parameters:
+        - name: response_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+          description: The ID of the response.
+      responses:
+        "200":
+          description: The response, now cancelled
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResponseObject"
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/auth/using-totp:
@@ -270,6 +427,8 @@ paths:
                 $ref: "#/components/schemas/AuditLogs"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -376,6 +535,8 @@ paths:
                   $ref: "#/components/schemas/ClusterNodeInfo"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -397,9 +558,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ClusterNodeInfo"
+                $ref: "#/components/schemas/ClusterNode"
         "401":
           description: Invalid or missing cluster key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
       security: []
       x-internal: true
 
@@ -454,6 +619,10 @@ paths:
                 data: {"type":"files:changed","payload":{"bucket_ids":["..."]}}
         "401":
           $ref: "#/components/responses/unauthorized"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/tunnels/{tunnel_name}:
@@ -472,9 +641,17 @@ paths:
             type: string
       responses:
         "200":
-          description: Tunnel deleted successfully.
+          description: Tunnel deleted successfully; `error` holds the confirmation message.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -499,6 +676,8 @@ paths:
                   $ref: "#/components/schemas/TunnelInfo"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -516,11 +695,11 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/TunnelServerInfo"
+                $ref: "#/components/schemas/TunnelServerInfo"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -562,6 +741,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
     get:
@@ -588,12 +769,6 @@ paths:
           required: false
           schema:
             type: string
-        - name: local
-          in: query
-          description: If given and true then only users that have logged into a leaf node at least once will be returned.
-          required: false
-          schema:
-            type: boolean
       responses:
         "200":
           description: A list of users
@@ -609,8 +784,6 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/UserInfo"
-        "400":
-          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -632,7 +805,6 @@ paths:
           description: The ID or username of the user to get.
           schema:
             type: string
-            format: uuid
       responses:
         "200":
           description: A user object
@@ -648,6 +820,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
     put:
@@ -663,7 +837,6 @@ paths:
           description: The ID or username of the user
           schema:
             type: string
-            format: uuid
       requestBody:
         required: true
         content:
@@ -681,6 +854,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
     delete:
@@ -694,12 +869,13 @@ paths:
           name: user_id
           schema:
             type: string
-            format: uuid
           required: true
           description: The ID or username of the user to delete.
       responses:
         "200":
           description: Successful operation.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -724,7 +900,6 @@ paths:
           description: The ID or username of the user.
           schema:
             type: string
-            format: uuid
         - name: range
           in: query
           required: false
@@ -762,7 +937,6 @@ paths:
           description: The ID or username of the user to get the quota for.
           schema:
             type: string
-            format: uuid
       responses:
         "200":
           description: A user object
@@ -778,6 +952,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/users/{user_id}/permissions:
@@ -794,7 +970,6 @@ paths:
           description: The ID or username of the user to get permissions for.
           schema:
             type: string
-            format: uuid
       responses:
         "200":
           description: A list of permission IDs
@@ -837,7 +1012,6 @@ paths:
           description: The ID or username of the user to check permissions for.
           schema:
             type: string
-            format: uuid
         - name: permission
           in: query
           required: true
@@ -876,10 +1050,9 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID of the user.
+          description: The ID or username of the user.
           schema:
             type: string
-            format: uuid
       responses:
         "200":
           description: The user's passkeys
@@ -912,6 +1085,8 @@ paths:
                           type: string
                           format: date-time
                           nullable: true
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -931,10 +1106,9 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID of the user.
+          description: The ID or username of the user.
           schema:
             type: string
-            format: uuid
         - name: passkey_id
           in: path
           required: true
@@ -945,12 +1119,16 @@ paths:
       responses:
         "200":
           description: Passkey removed
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/users/{user_id}/linked-users/{linked_user_id}:
@@ -991,6 +1169,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
     delete:
       tags:
@@ -1021,14 +1201,14 @@ paths:
                 properties:
                   status:
                     type: boolean
-        "400":
-          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/users/whoami:
@@ -1044,8 +1224,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserResponse"
-        "400":
-          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
       security: [BearerAuth: []]
@@ -1092,6 +1270,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/users/preferences/nav:
@@ -1256,6 +1436,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/groups/{group_id}:
@@ -1311,14 +1493,14 @@ paths:
       responses:
         "200":
           description: Successful operation.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
-        "423":
-          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -1344,6 +1526,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/GroupInfo"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -1365,15 +1549,23 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  type: object
-                  properties:
-                    id_role:
-                      type: string
-                      format: uuid
-                    role_name:
-                      type: string
+                type: object
+                properties:
+                  count:
+                    type: integer
+                    description: The total number of roles.
+                  roles:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        role_id:
+                          type: string
+                          format: uuid
+                          description: The ID of the role.
+                        name:
+                          type: string
+                          description: The name of the role.
         "401":
           $ref: "#/components/responses/unauthorized"
       security: [BearerAuth: []]
@@ -1403,6 +1595,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/roles/{role_id}:
@@ -1458,6 +1652,8 @@ paths:
       responses:
         "200":
           description: Successful operation.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -1491,6 +1687,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RoleDetails"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -1538,6 +1736,8 @@ paths:
       responses:
         "200":
           description: Session deleted successfully.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "404":
@@ -1624,6 +1824,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1652,6 +1854,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1691,6 +1895,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1734,6 +1940,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1772,6 +1980,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1835,6 +2045,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -1973,6 +2185,12 @@ paths:
             minimum: 1
             maximum: 1000
             default: 1000
+        - name: markers
+          in: query
+          required: false
+          description: Any value also returns, in `markers`, the marker of each folder in `prefixes` that has one.
+          schema:
+            type: string
       responses:
         "200":
           description: A page of the listing.
@@ -1986,6 +2204,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2065,6 +2285,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2081,6 +2303,8 @@ paths:
         The content is served as stored, with `Content-Disposition: attachment` and
         `Cache-Control: no-transform`, so a browser saves it rather than rendering it.
         Content not yet held by this server is fetched from the cluster.
+
+        The file's metadata is returned as `X-Knot-Meta-*` headers, one for each key.
       operationId: getFileObject
       parameters:
         - $ref: "#/components/parameters/FileBucketName"
@@ -2142,6 +2366,8 @@ paths:
           $ref: "#/components/responses/not-found"
         "416":
           description: The requested range cannot be satisfied.
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           description: File storage is not enabled, or the content is not available on any reachable server.
           content:
@@ -2159,6 +2385,7 @@ paths:
         - `X-Knot-Mtime` keeps the file's own modification time (fractional unix seconds);
           it is reported as the file's `modified_at` and in `X-Knot-Mtime` on download, while
           `Last-Modified` stays the upload time.
+        - `X-Knot-Meta-*` headers, one for each key, set the file's metadata.
         - `If-Match` writes only if the file's current ETag matches; `If-None-Match: *` writes
           only if no file exists at the key. Either answers 412 when it does not hold.
         - `X-Knot-Reuse-Sha256`, with an empty body, writes the file with content the bucket
@@ -2252,6 +2479,91 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+    patch:
+      tags:
+        - File Storage
+      summary: Patch File
+      description: |
+        Write parts of an existing file, or change its size, without sending the rest of it.
+
+        The body is a sequence of ranges, in order and not overlapping. Each is an 8-byte
+        big-endian offset, an 8-byte big-endian length, then that many bytes. What no range
+        covers is kept from the file as stored; everything past the stored end must be sent.
+        An empty body with a smaller `X-Knot-Size` truncates the file.
+
+        Without `If-Match`, a patch made while the file changes is applied again to the newer
+        file. The file's metadata is kept unless `X-Knot-Mtime` or `X-Knot-Meta-*` headers are
+        given, which replace all of it.
+      operationId: patchFileObject
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+        - $ref: "#/components/parameters/FileObjectKey"
+        - name: X-Knot-Size
+          in: header
+          required: true
+          description: The file's new size in bytes.
+          schema:
+            type: integer
+            format: int64
+            minimum: 0
+        - name: X-Knot-Mtime
+          in: header
+          required: false
+          description: The file's modification time as fractional unix seconds, e.g. `1760054400.123456789`.
+          schema:
+            type: string
+        - name: If-Match
+          in: header
+          required: false
+          description: Only patch the file if its current ETag is this value (quoted or not).
+          schema:
+            type: string
+      requestBody:
+        required: false
+        description: The ranges to write. Any other `Content-Type` becomes the file's media type; with this one it is unchanged.
+        content:
+          application/x-knot-patch:
+            schema:
+              type: string
+              format: binary
+      responses:
+        "200":
+          description: The file as written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileObject"
+        "400":
+          description: "`X-Knot-Size` is missing or invalid, or the ranges are malformed, out of order or do not cover all new content."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "412":
+          description: "`If-Match` did not hold, or the file kept changing while it was patched."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "413":
+          description: The bucket owner's file storage quota would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2293,6 +2605,39 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+
+  /api/files/stat/{bucket}/{key}:
+    get:
+      tags:
+        - File Storage
+      summary: Stat Path
+      description: |
+        Report what a path in a bucket is: a file, or a folder (a path other files are under),
+        with the marker that keeps the folder when it has one. A trailing slash is ignored.
+      operationId: statFileObject
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+        - $ref: "#/components/parameters/FileObjectKey"
+      responses:
+        "200":
+          description: The file or folder.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileStat"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2380,6 +2725,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "413":
+          description: The bucket owner's file storage quota would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
     put:
       tags:
@@ -2433,6 +2788,8 @@ paths:
                 $ref: "#/components/schemas/error"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           description: The upload is not known to this server.
           content:
@@ -2445,6 +2802,10 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
     get:
       tags:
@@ -2474,12 +2835,18 @@ paths:
                       $ref: "#/components/schemas/FileUploadPart"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           description: The upload is not known to this server.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
     delete:
       tags:
@@ -2498,14 +2865,24 @@ paths:
       responses:
         "200":
           description: The upload was discarded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileStatusResponse"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           description: The upload is not known to this server.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/files/copy:
@@ -2557,6 +2934,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2605,6 +2984,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "412":
+          description: A file at the destination changed while the files were moved.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "413":
+          description: The bucket owner's file storage quota would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2662,12 +3055,20 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "412":
+          description: The destination changed while the snapshot was written.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
         "413":
           description: The destination owner's storage quota would be exceeded.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -2699,6 +3100,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "429":
+          $ref: "#/components/responses/too-many-requests"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: []
@@ -2730,6 +3133,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "429":
+          $ref: "#/components/responses/too-many-requests"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: []
@@ -2807,6 +3212,10 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "429":
           description: Too many failed attempts; try again later
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -2903,6 +3312,16 @@ paths:
                 $ref: "#/components/schemas/OAuthClientRegistrationResponse"
         "400":
           description: Invalid client metadata or redirect URI.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "500":
+          description: The client could not be registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
       security: []
 
   /authorize:
@@ -2947,6 +3366,19 @@ paths:
           description: An opaque value used to maintain state between the request and callback
           schema:
             type: string
+        - name: code_challenge
+          in: query
+          required: true
+          description: The PKCE (RFC 7636) code challenge, the base64url SHA-256 of the code verifier.
+          schema:
+            type: string
+        - name: code_challenge_method
+          in: query
+          required: true
+          description: How the code challenge was made; only S256 is accepted.
+          schema:
+            type: string
+            enum: [S256]
         - name: resource
           in: query
           required: false
@@ -2955,14 +3387,13 @@ paths:
             URI without a fragment naming this server's MCP endpoint (`<server URL>/mcp`, the
             `resource` of the protected resource metadata); the scheme and host compare
             case-insensitively and a trailing slash is ignored. Any other value is refused with
-            the `invalid_target` error, sent to a registered client's redirect URI, otherwise
-            answered with 400. The resource is bound to the authorization code.
+            400 and the `invalid_target` error. The resource is bound to the authorization code.
           schema:
             type: string
             format: uri
       responses:
-        "302":
-          description: Redirect to authorization grant page or redirect URI
+        "303":
+          description: Redirect to the authorization grant page, or to the login page when not signed in
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -2989,7 +3420,7 @@ paths:
               properties:
                 grant_type:
                   type: string
-                  enum: [authorization_code, refresh_token]
+                  enum: [authorization_code, refresh_token, "urn:ietf:params:oauth:grant-type:device_code"]
                   description: The grant type
                 code:
                   type: string
@@ -3007,6 +3438,9 @@ paths:
                 refresh_token:
                   type: string
                   description: The refresh token, for the refresh_token grant
+                device_code:
+                  type: string
+                  description: The device code from `/device_authorization`, for the device_code grant
                 resource:
                   type: string
                   format: uri
@@ -3035,10 +3469,18 @@ paths:
                     type: integer
                     description: Token lifetime in seconds (1209600 = 2 weeks)
                     example: 1209600
+                  refresh_token:
+                    type: string
+                    description: The refresh token; empty for the device_code grant
+                  scope:
+                    type: string
+                    description: The granted scope; may be empty
                 required:
                   - access_token
                   - token_type
                   - expires_in
+                  - refresh_token
+                  - scope
         "400":
           description: Invalid request or authorization code
           content:
@@ -3049,13 +3491,99 @@ paths:
                   error:
                     type: string
                     enum:
-                      [invalid_request, invalid_grant, invalid_target, unsupported_grant_type]
+                      [invalid_request, invalid_client, invalid_grant, invalid_target, unsupported_grant_type, authorization_pending, slow_down, access_denied, expired_token]
                     description: Error code
                   error_description:
                     type: string
                     description: Human-readable error description
         "500":
           $ref: "#/components/responses/internal-server-error"
+      security: []
+
+  /device_authorization:
+    post:
+      tags:
+        - Authorization
+      summary: OAuth2 Device Authorization Endpoint
+      description: |
+        Start a device sign-in (RFC 8628). The user approves it at `verification_uri` while the
+        client polls `/token` with the device code. Only the knot CLI may use this grant.
+      operationId: oauth2DeviceAuthorization
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              required:
+                - client_id
+                - token_name
+              properties:
+                client_id:
+                  type: string
+                  enum: [knot-cli]
+                  description: The client identifier
+                token_name:
+                  type: string
+                  maxLength: 255
+                  description: The name given to the API token once approved
+                resource:
+                  type: string
+                  format: uri
+                  description: Resource indicator (RFC 8707); when given it must name this server's MCP endpoint
+      responses:
+        "200":
+          description: The device sign-in was started.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  device_code:
+                    type: string
+                    description: The code the client polls `/token` with
+                  user_code:
+                    type: string
+                    description: The code the user confirms
+                  verification_uri:
+                    type: string
+                    format: uri
+                    description: Where the user approves the sign-in
+                  verification_uri_complete:
+                    type: string
+                    format: uri
+                    description: The verification URI with the user code filled in
+                  expires_in:
+                    type: integer
+                    description: Seconds until the codes expire
+                  interval:
+                    type: integer
+                    description: Fewest seconds between polls of `/token`
+                required:
+                  - device_code
+                  - user_code
+                  - verification_uri
+                  - verification_uri_complete
+                  - expires_in
+                  - interval
+        "400":
+          description: Invalid request, unknown client or invalid resource.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "500":
+          description: The sign-in could not be started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
+        "503":
+          description: Too many device sign-ins are waiting.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OAuthError"
       security: []
 
   /api/backup/info:
@@ -3155,6 +3683,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -3296,6 +3826,14 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "413":
+          description: The content does not fit in the server's storage.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
@@ -3422,6 +3960,8 @@ paths:
       responses:
         "200":
           description: Successful operation.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "404":
@@ -3445,6 +3985,13 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: all_zones
+          in: query
+          description: If true, spaces from all zones are returned, not only those in the server's zone.
+          required: false
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
           description: Successful operation
@@ -3454,6 +4001,8 @@ paths:
                 $ref: "#/components/schemas/SpaceInfoList"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -3496,8 +4045,6 @@ paths:
           $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
-        "507":
-          $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}:
@@ -3519,6 +4066,8 @@ paths:
           description: Successful operation
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "423":
@@ -3553,8 +4102,12 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "423":
+          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -3578,11 +4131,11 @@ paths:
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/SpaceDefinition"
+                $ref: "#/components/schemas/SpaceDefinition"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -3698,6 +4251,8 @@ paths:
                 $ref: "#/components/schemas/SpaceUsagePoint"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -3737,6 +4292,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -3770,6 +4327,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -3808,6 +4367,8 @@ paths:
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -3833,23 +4394,27 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SpaceShareUpdateRequest"
+              $ref: "#/components/schemas/SpaceTransferRequest"
 
       responses:
         "200":
           description: Successful operation
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "406":
           $ref: "#/components/responses/not-acceptable"
+        "409":
+          $ref: "#/components/responses/conflict"
         "423":
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
-        "503":
-          $ref: "#/components/responses/service-unavailable"
         "507":
           $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]
@@ -3877,8 +4442,12 @@ paths:
       responses:
         "200":
           description: Successful operation
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "406":
@@ -3887,10 +4456,6 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
-        "503":
-          $ref: "#/components/responses/service-unavailable"
-        "507":
-          $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]
 
     delete:
@@ -3915,20 +4480,120 @@ paths:
       responses:
         "200":
           description: Successful operation
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "406":
           $ref: "#/components/responses/not-acceptable"
-        "423":
-          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
-        "503":
-          $ref: "#/components/responses/service-unavailable"
-        "507":
-          $ref: "#/components/responses/insufficient-storage"
+      security: [BearerAuth: []]
+
+  /api/spaces/{space_id}/restrict:
+    post:
+      summary: Restrict a Space
+      description: |
+        Add restrictions to what a space's own credential may do, and return them all.
+
+        Restrictions only ever tighten, so a space may restrict itself; anything already
+        restricted stays restricted. They are cleared when the space next starts.
+      operationId: restrictSpace
+      tags:
+        - Spaces
+      parameters:
+        - name: space_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: The ID or name of the space to restrict.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SpaceRestrictRequest"
+      responses:
+        "200":
+          description: The space's restrictions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceRestrictions"
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
+  /api/spaces/{space_id}/restrictions:
+    get:
+      summary: Get Space Restrictions
+      description: Get the restrictions on a space, including what its template switches off.
+      operationId: getSpaceRestrictions
+      tags:
+        - Spaces
+      parameters:
+        - name: space_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: The ID or name of the space.
+      responses:
+        "200":
+          description: The space's restrictions
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceRestrictions"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+      security: [BearerAuth: []]
+
+    delete:
+      summary: Clear Space Restrictions
+      description: Lift all the restrictions added to a space. Refused with 403 when called from inside a space.
+      operationId: clearSpaceRestrictions
+      tags:
+        - Spaces
+      parameters:
+        - name: space_id
+          in: path
+          required: true
+          schema:
+            type: string
+            description: The ID or name of the space.
+      responses:
+        "200":
+          description: The space's restrictions, now lifted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SpaceRestrictions"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/start:
@@ -3950,6 +4615,8 @@ paths:
           description: Successful operation
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "406":
@@ -3983,8 +4650,12 @@ paths:
           description: Successful operation
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "406":
+          $ref: "#/components/responses/not-acceptable"
         "423":
           $ref: "#/components/responses/locked"
         "500":
@@ -4010,8 +4681,12 @@ paths:
           description: Successful operation
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "406":
+          $ref: "#/components/responses/not-acceptable"
         "423":
           $ref: "#/components/responses/locked"
         "500":
@@ -4042,8 +4717,12 @@ paths:
       responses:
         "202":
           description: Stack start operation accepted and processing.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -4074,8 +4753,12 @@ paths:
       responses:
         "202":
           description: Stack stop operation accepted and processing.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -4106,8 +4789,12 @@ paths:
       responses:
         "202":
           description: Stack restart operation accepted and processing.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -4143,8 +4830,12 @@ paths:
       responses:
         "202":
           description: Stack delete operation accepted and processing.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "423":
@@ -4195,8 +4886,12 @@ paths:
                     description: True if at least one non-deleted space uses this stack name.
                 required:
                   - exists
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -4319,6 +5014,8 @@ paths:
           $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
+        "504":
+          $ref: "#/components/responses/gateway-timeout"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/write:
@@ -4367,6 +5064,9 @@ paths:
                 file_perm:
                   type: integer
                   description: "Permission bits (e.g. 420 for 0o644), applied after the write, rename or mkdir; required for chmod."
+                symlink_target:
+                  type: string
+                  description: When set, path is made a symlink to this target; content is ignored.
       responses:
         "200":
           description: File written successfully
@@ -4396,6 +5096,8 @@ paths:
           $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
+        "504":
+          $ref: "#/components/responses/gateway-timeout"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/grep:
@@ -4450,6 +5152,7 @@ paths:
         "404": {$ref: "#/components/responses/not-found"}
         "500": {$ref: "#/components/responses/internal-server-error"}
         "503": {$ref: "#/components/responses/service-unavailable"}
+        "504": {$ref: "#/components/responses/gateway-timeout"}
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/find:
@@ -4483,6 +5186,8 @@ paths:
                 size_max: {type: integer, description: Maximum size in bytes.}
                 workdir: {type: string, description: Resolve relative path against this directory.}
                 include_metadata: {type: boolean, description: "If true, stat every match and return entries with size/mtime/is_dir. Default false: returns paths only (cheap, no per-entry stat).", default: false}
+                include_hash: {type: boolean, description: "Also hash the content of each matching file; used with include_metadata.", default: false}
+                include_symlinks: {type: boolean, description: "Also return symlinks, with their targets; used with include_metadata.", default: false}
       responses:
         "200":
           description: Find completed.
@@ -4507,12 +5212,16 @@ paths:
                         size: {type: integer, description: "Size in bytes; 0 for directories."}
                         mtime: {type: number, description: "Modification time, epoch seconds with fractional precision."}
                         is_dir: {type: boolean}
+                        hash: {type: integer, format: uint64, description: "CRC-64 (ISO) of the file's content; with include_hash."}
+                        link_target: {type: string, description: "What a symlink points to; with include_symlinks."}
+                        file_perm: {type: integer, description: "Permission bits, e.g. 420 for 0o644."}
         "400": {$ref: "#/components/responses/bad-request"}
         "401": {$ref: "#/components/responses/unauthorized"}
         "403": {$ref: "#/components/responses/forbidden"}
         "404": {$ref: "#/components/responses/not-found"}
         "500": {$ref: "#/components/responses/internal-server-error"}
         "503": {$ref: "#/components/responses/service-unavailable"}
+        "504": {$ref: "#/components/responses/gateway-timeout"}
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/sed:
@@ -4576,6 +5285,7 @@ paths:
         "404": {$ref: "#/components/responses/not-found"}
         "500": {$ref: "#/components/responses/internal-server-error"}
         "503": {$ref: "#/components/responses/service-unavailable"}
+        "504": {$ref: "#/components/responses/gateway-timeout"}
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/edit:
@@ -4623,6 +5333,7 @@ paths:
         "404": {$ref: "#/components/responses/not-found"}
         "500": {$ref: "#/components/responses/internal-server-error"}
         "503": {$ref: "#/components/responses/service-unavailable"}
+        "504": {$ref: "#/components/responses/gateway-timeout"}
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/files/delete:
@@ -4669,6 +5380,7 @@ paths:
         "404": {$ref: "#/components/responses/not-found"}
         "500": {$ref: "#/components/responses/internal-server-error"}
         "503": {$ref: "#/components/responses/service-unavailable"}
+        "504": {$ref: "#/components/responses/gateway-timeout"}
       security: [BearerAuth: []]
 
   /api/spaces/{user_id}/stop-for-user:
@@ -4690,6 +5402,8 @@ paths:
           description: Successful operation.
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -4756,6 +5470,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PortListSuccess"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -4825,7 +5541,18 @@ paths:
               $ref: "#/components/schemas/PortThrottleRequest"
       responses:
         "200":
-          description: Throttle applied successfully
+          description: Throttle sent to the space's agent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                    description: True if the throttle was applied.
+                  error:
+                    type: string
+                    description: Error message if it was not applied.
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -4836,6 +5563,8 @@ paths:
           $ref: "#/components/responses/not-found"
         "409":
           description: Space is not running.
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /space-io/{space_id}/port/apply:
@@ -4877,6 +5606,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "409":
+          $ref: "#/components/responses/conflict"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -4949,6 +5680,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SpaceTunnelListResponse"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -4991,6 +5724,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "409":
+          $ref: "#/components/responses/conflict"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5021,6 +5756,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/JobsListSuccess"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -5128,7 +5865,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/TemplateCreateResponse"
         "400":
-          $ref: "#/components/responses/bad-request"
+          description: Bad Request; `job_errors` is set when the jobs are invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsErrorResponse"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -5140,17 +5881,23 @@ paths:
   /api/templates/import:
     post:
       summary: Import a Template from YAML
-      description: Imports a template from a portable YAML export. Resolves script names to IDs and creates the template.
+      description: Imports a template from a portable YAML export. Resolves script names to IDs, then creates the template or, when one of that name exists, updates it.
       operationId: importTemplate
       tags: [Templates]
       requestBody:
         required: true
         content:
-          text/plain:
+          application/json:
             schema:
               type: string
-              description: Portable YAML template export.
+              description: Portable YAML template export, as a JSON string.
       responses:
+        "200":
+          description: The existing template of that name was updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TemplateCreateResponse"
         "201":
           description: Template imported successfully.
           content:
@@ -5159,8 +5906,16 @@ paths:
                 $ref: "#/components/schemas/TemplateCreateResponse"
         "400":
           description: Invalid YAML or missing required fields.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsErrorResponse"
+        "401":
+          $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5378,7 +6133,11 @@ paths:
         "200":
           description: Successful operation
         "400":
-          $ref: "#/components/responses/bad-request"
+          description: Bad Request; `job_errors` is set when the jobs are invalid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobsErrorResponse"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -5511,9 +6270,10 @@ paths:
         "200":
           description: Portable YAML export.
           content:
-            text/plain:
+            application/json:
               schema:
                 type: string
+                description: The YAML, as a JSON string.
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -5557,7 +6317,7 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/TemplateVar"
+              $ref: "#/components/schemas/TemplateVarValue"
       responses:
         "201":
           description: Template variable created successfully
@@ -5579,6 +6339,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/templatevars/{templatevar_id}:
@@ -5827,6 +6589,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5854,6 +6618,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5882,6 +6648,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5914,6 +6682,8 @@ paths:
                   zone:
                     type: string
                     description: The zone of the volume.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -6020,7 +6790,7 @@ paths:
                 properties:
                   status:
                     type: boolean
-                  id:
+                  script_id:
                     type: string
                     format: uuid
         "400":
@@ -6055,8 +6825,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ScriptDetails"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -6113,6 +6887,8 @@ paths:
       responses:
         "200":
           description: Script deleted successfully
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -6148,6 +6924,8 @@ paths:
           description: Not Modified - ETag matches
         "401":
           description: Unauthorized
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
   /api/scripts/global:
@@ -6224,7 +7002,11 @@ paths:
         "401":
           $ref: "#/components/responses/unauthorized"
         "404":
-          $ref: "#/components/responses/not-found"
+          description: Script not found; the body is an empty string.
+          content:
+            application/json:
+              schema:
+                type: string
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -6330,6 +7112,8 @@ paths:
           $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
+        "504":
+          $ref: "#/components/responses/gateway-timeout"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/execute-script-stream:
@@ -6525,6 +7309,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/EventSinkDetails"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "404":
@@ -6583,6 +7369,8 @@ paths:
       responses:
         "200":
           description: Event sink deleted.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -6748,6 +7536,8 @@ paths:
       responses:
         "200":
           description: Command deleted successfully
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -6863,14 +7653,20 @@ paths:
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  count:
-                    type: integer
-                  skills:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/SkillInfo"
+                type: array
+                description: The best matches, at most 3, best first.
+                items:
+                  type: object
+                  properties:
+                    skill:
+                      type: string
+                      description: The content of the skill.
+                    score:
+                      type: number
+                      format: double
+                      description: How well the skill matches, 1 being the best.
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "500":
@@ -6900,6 +7696,8 @@ paths:
                 $ref: "#/components/schemas/SkillDetails"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -6954,6 +7752,8 @@ paths:
       responses:
         "200":
           description: Skill deleted successfully
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -7143,6 +7943,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/JSONRPCResponse"
+        "409":
+          description: The method is held by an exclusive lease. The body is a JSON-RPC error response.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JSONRPCResponse"
         "502":
           description: |
             The method server returned an error or failed. The body is a
@@ -7155,6 +7961,12 @@ paths:
           description: |
             No live method server is available for the requested method. The
             body is a JSON-RPC error response with code `-32000`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JSONRPCResponse"
+        "504":
+          description: The method server did not answer in time. The body is a JSON-RPC error response.
           content:
             application/json:
               schema:
@@ -7174,11 +7986,11 @@ paths:
           schema:
             type: string
           description: Filter to definitions owned by a specific user.
-        - name: all_zones
+        - name: include_inactive
           in: query
           schema:
             type: boolean
-          description: Include definitions from all zones.
+          description: Include definitions that are not active.
       responses:
         "200":
           description: List of stack definitions
@@ -7222,8 +8034,12 @@ paths:
                     type: boolean
                   stack_definition_id:
                     type: string
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -7251,6 +8067,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StackDefinitionValidationResponse"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "500":
@@ -7307,8 +8125,12 @@ paths:
       responses:
         "200":
           description: Stack definition updated
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -7332,6 +8154,8 @@ paths:
           description: Stack definition deleted
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
@@ -7446,6 +8270,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "409":
+          $ref: "#/components/responses/conflict"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -7526,6 +8352,8 @@ paths:
       responses:
         "200":
           description: Pool started
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -7550,6 +8378,8 @@ paths:
       responses:
         "200":
           description: Pool stopping
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -7767,6 +8597,12 @@ paths:
                     type: boolean
         "400":
           description: Malformed target or port.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
         "403":
           description: "Target exists but the port is not shared for this user."
         "404":
@@ -7859,14 +8695,23 @@ paths:
                   error:
                     type: string
                     description: Error message if the command failed
+                  exit_code:
+                    type: integer
+                    description: The command's exit code
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+        "504":
+          $ref: "#/components/responses/gateway-timeout"
       security: [BearerAuth: []]
 
   /api/mcp-servers:
@@ -7974,6 +8819,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MCPServerDetails"
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -8040,6 +8887,8 @@ paths:
       responses:
         "200":
           description: MCP server deleted successfully
+        "400":
+          $ref: "#/components/responses/bad-request"
         "401":
           $ref: "#/components/responses/unauthorized"
         "403":
@@ -8099,6 +8948,102 @@ paths:
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
+  /api/mcp-servers/{mcp_server_id}/tools:
+    get:
+      summary: List MCP Server Tools
+      description: Connect to an MCP server and list the tools it offers, disabled ones included. Requires the manage MCP servers permission for a server that is not the user's own.
+      tags:
+        - MCP Servers
+      operationId: listMCPServerTools
+      parameters:
+        - in: path
+          name: mcp_server_id
+          schema:
+            type: string
+            format: uuid
+          required: true
+          description: The MCP server ID.
+      responses:
+        "200":
+          description: The server's tools; empty, with `error` set, when it could not be reached
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tools:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                          description: Name of the tool (without namespace prefix).
+                        description:
+                          type: string
+                          description: The tool's description.
+                        enabled:
+                          type: boolean
+                          description: False when the tool is disabled via the toggle-tool endpoint.
+                        icons:
+                          type: array
+                          items:
+                            type: object
+                          description: The tool's icons, as the server gives them; omitted when it has none.
+                        is_app:
+                          type: boolean
+                          description: True when the tool has a user interface (MCP Apps); omitted otherwise.
+                  error:
+                    type: string
+                    description: Why the tools could not be listed.
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+      security: [BearerAuth: []]
+
+
+  /api/mcp-servers/{mcp_server_id}/protocol:
+    get:
+      summary: Get MCP Server Protocol
+      description: Connect to an MCP server and return the protocol version agreed with it. Requires the manage MCP servers permission for a server that is not the user's own.
+      tags:
+        - MCP Servers
+      operationId: getMCPServerProtocol
+      parameters:
+        - in: path
+          name: mcp_server_id
+          schema:
+            type: string
+            format: uuid
+          required: true
+          description: The MCP server ID.
+      responses:
+        "200":
+          description: The protocol version
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  protocol_version:
+                    type: string
+                    example: "2025-06-18"
+                    description: The protocol version; empty when the server could not be reached.
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+      security: [BearerAuth: []]
+
   /api/plugins:
     get:
       tags: [Plugins]
@@ -8109,9 +9054,13 @@ paths:
         "200":
           description: Plugin inventory.
           content:
-            application/msgpack:
+            application/json:
               schema:
-                type: object
+                $ref: "#/components/schemas/PluginInfoList"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
       security: [BearerAuth: []]
 
   /api/plugins/field-handlers:
@@ -8124,7 +9073,7 @@ paths:
         "200":
           description: Handler list.
           content:
-            application/msgpack:
+            application/json:
               schema:
                 type: object
                 properties:
@@ -8132,6 +9081,10 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/FieldHandler"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
       security: [BearerAuth: []]
 
   /api/plugins/field-handlers/{handler_id}:
@@ -8157,11 +9110,21 @@ paths:
         "200":
           description: 'Handler result (conventionally {"options": [...]}).'
           content:
-            application/msgpack:
+            application/json:
               schema:
                 type: object
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "404":
           description: Unknown field handler.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
 
@@ -8177,6 +9140,17 @@ components:
         error:
           type: string
           description: Error message
+
+    OAuthError:
+      type: object
+      description: OAuth 2.0 error response.
+      properties:
+        error:
+          type: string
+          description: Error code
+        error_description:
+          type: string
+          description: Human-readable error description
 
     StackDefinitionComponent:
       type: object
@@ -8240,6 +9214,9 @@ components:
         registration_endpoint:
           type: string
           description: URL of the RFC 7591 dynamic client registration endpoint.
+        device_authorization_endpoint:
+          type: string
+          description: URL of the RFC 8628 device authorization endpoint.
         response_types_supported:
           type: array
           items:
@@ -8255,6 +9232,16 @@ components:
           items:
             type: string
           description: Supported client authentication methods for the token endpoint.
+        scopes_supported:
+          type: array
+          items:
+            type: string
+          description: Supported scopes.
+        code_challenge_methods_supported:
+          type: array
+          items:
+            type: string
+          description: Supported PKCE code challenge methods (e.g. "S256").
 
     OAuthProtectedResourceMetadata:
       type: object
@@ -8311,6 +9298,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/OAuthClientRegistration"
         - type: object
+          required: [client_id, client_id_issued_at, grant_types, response_types, token_endpoint_auth_method]
           properties:
             client_id:
               type: string
@@ -8354,6 +9342,7 @@ components:
           type: string
         events:
           type: array
+          nullable: true
           items:
             type: string
           description: Event-name glob patterns to match (e.g. "*", "foo.*", "foo.bar").
@@ -8473,6 +9462,10 @@ components:
           description: The icon URL for the stack definition or an empty string if there's no icon.
         active:
           type: boolean
+        scope:
+          type: string
+          enum: [user, global]
+          description: Whether the definition belongs to one user or is global.
         groups:
           type: array
           items:
@@ -8483,7 +9476,7 @@ components:
           items:
             type: string
           description: Zone restrictions
-        components:
+        spaces:
           type: array
           items:
             $ref: "#/components/schemas/StackDefinitionComponent"
@@ -8514,7 +9507,7 @@ components:
           type: array
           items:
             type: string
-        components:
+        spaces:
           type: array
           items:
             $ref: "#/components/schemas/StackDefinitionComponent"
@@ -8540,6 +9533,9 @@ components:
         message:
           type: string
           description: Human-readable error description
+        line:
+          type: integer
+          description: 1-based source line of the offending content. Omitted when it is not known.
         space:
           type: string
           description: Space name, if the error relates to a specific space
@@ -8578,12 +9574,89 @@ components:
         model:
           type: string
           description: Model used for the completion
+        system_fingerprint:
+          type: string
+          description: Fingerprint of the model configuration, when the provider gives one
         choices:
           type: array
           items:
             $ref: "#/components/schemas/Choice"
         usage:
           $ref: "#/components/schemas/Usage"
+
+    ResponseRequest:
+      type: object
+      description: OpenAI Responses API request. Fields not listed here are accepted and have no effect; the model is always the server's.
+      properties:
+        input:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                type: object
+          description: The input, as text or as a list of input items
+        instructions:
+          type: string
+          description: System instructions for this response only
+        previous_response_id:
+          type: string
+          format: uuid
+          description: A completed response to continue from
+        background:
+          type: boolean
+          default: false
+          description: Return at once and process the response in the background
+        metadata:
+          type: object
+          description: Returned with the response
+
+    ResponseObject:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+          description: The ID of the response
+        object:
+          type: string
+          example: "response"
+        created_at:
+          type: integer
+          format: int64
+          description: Creation timestamp
+        status:
+          type: string
+          enum: [pending, in_progress, completed, cancelled, failed]
+        error:
+          type: object
+          description: Set when the response failed
+          properties:
+            APIError:
+              type: object
+              properties:
+                type:
+                  type: string
+                message:
+                  type: string
+            Message:
+              type: string
+        model:
+          type: string
+          description: Model used for the response; empty while a background response is being queued
+        output:
+          type: array
+          items:
+            type: object
+          description: The output items, once completed
+        previous_response_id:
+          type: string
+        tools:
+          type: array
+          items:
+            $ref: "#/components/schemas/Tool"
+          description: The tools given in the request
+        metadata:
+          type: object
 
     Choice:
       type: object
@@ -8608,10 +9681,16 @@ components:
         content:
           type: string
           description: Message content
+        refusal:
+          type: string
+          description: Why the model refused, when it did
         tool_calls:
           type: array
           items:
             $ref: "#/components/schemas/ToolCall"
+        tool_call_id:
+          type: string
+          description: ID of the tool call this message responds to
 
     Delta:
       type: object
@@ -8622,9 +9701,15 @@ components:
         content:
           type: string
           description: Message content delta
+        refusal:
+          type: string
+          description: Why the model refused, when it did
         reasoning_content:
           type: string
           description: Reasoning/thinking content
+        reasoning:
+          type: string
+          description: Reasoning/thinking content, as some providers name it
         tool_calls:
           type: array
           items:
@@ -8712,6 +9797,24 @@ components:
         total_tokens:
           type: integer
           description: Total number of tokens
+        prompt_tokens_details:
+          type: object
+          properties:
+            cached_tokens:
+              type: integer
+            audio_tokens:
+              type: integer
+        completion_tokens_details:
+          type: object
+          properties:
+            reasoning_tokens:
+              type: integer
+            audio_tokens:
+              type: integer
+            accepted_prediction_tokens:
+              type: integer
+            rejected_prediction_tokens:
+              type: integer
 
     AuthLoginRequest:
       type: object
@@ -8842,6 +9945,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the group members can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The file storage quota the group members get, in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the group members can have.
 
     GroupInfoList:
       type: object
@@ -8879,6 +9990,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the group members can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The file storage quota the group members get, in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the group members can have.
 
     GroupResponse:
       type: object
@@ -8903,9 +10022,16 @@ components:
           description: The name of the role.
         permissions:
           type: array
+          nullable: true
           items:
             type: integer
           description: The permissions of the role.
+        plugin_permissions:
+          type: array
+          nullable: true
+          items:
+            type: string
+          description: The plugin permissions of the role, as plugin.<name>.<id>.
 
     RoleRequest:
       type: object
@@ -8920,6 +10046,11 @@ components:
           items:
             type: integer
           description: The permissions of the role.
+        plugin_permissions:
+          type: array
+          items:
+            type: string
+          description: The plugin permissions of the role, as plugin.<name>.<id>.
 
     RoleResponse:
       type: object
@@ -8954,6 +10085,9 @@ components:
           type: string
           example: "0.26.0"
           description: The knot server version string.
+        files_enabled:
+          type: boolean
+          description: Whether this server has file storage turned on.
         wildcard_domain:
           type: string
           example: "*.knot.example.com"
@@ -9019,13 +10153,42 @@ components:
           type: string
           description: The advertised address of the cluster node.
         state:
-          enum: [Alive, Suspect, Leaving, Dead]
-          description: The human readable state of the cluster node.
+          type: string
+          enum: [Unknown, Alive, Suspect, Leaving, Dead, Removed, alive]
+          description: The state of the cluster node. A server that is not in a cluster reports itself as `alive`, in lower case.
         metadata:
           type: object
           additionalProperties:
             type: string
           description: The metadata of the cluster node as key-value pairs.
+
+    ClusterNode:
+      type: object
+      properties:
+        node_id:
+          type: string
+          format: uuid
+          description: The ID of the cluster node.
+        hostname:
+          type: string
+          description: The hostname of the node.
+        zone:
+          type: string
+          description: The zone of the node.
+        api_endpoint:
+          type: string
+          description: The URL of the node's API.
+        allocated_spaces:
+          type: integer
+          description: The number of spaces assigned to the node.
+        running_spaces:
+          type: integer
+          description: The number of spaces running on the node.
+        runtimes:
+          type: array
+          items:
+            type: string
+          description: The container and VM runtimes available on the node.
 
     TunnelInfo:
       type: object
@@ -9196,6 +10359,12 @@ components:
         health_known:
           type: boolean
           description: Whether the healthy field is known by this zone. Remote-zone spaces report false because health is not global state.
+        node_hostname:
+          type: string
+          description: The hostname of the node assigned to host the space.
+        restricted:
+          type: boolean
+          description: Whether restrictions have been added to the space, see the restrictions endpoint.
         stack:
           type: string
           description: The stack name this space belongs to, or empty if unstacked.
@@ -9211,6 +10380,15 @@ components:
           type: string
           readOnly: true
           description: The pool name if this space is a pool member. Used for HTTP/TCP port routing (username--pool_name--port.domain).
+        lease_id:
+          type: string
+          readOnly: true
+          description: The exclusive lease on this pool member; only set while the member is held or its last work is finishing.
+        lease_expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: When the lease expires, UTC. Omitted when there is no lease or it does not expire.
         resource_usage:
           $ref: "#/components/schemas/SpaceResourceUsage"
         alt_names:
@@ -9235,6 +10413,9 @@ components:
         template_has_vscode_tunnel:
           type: boolean
           description: If the space's template declares VSCode tunnel capability (available whether the space is running or stopped).
+        template_has_vnc:
+          type: boolean
+          description: If the space's template declares VNC capability (available whether the space is running or stopped).
 
     SpaceInfoList:
       type: object
@@ -9248,6 +10429,161 @@ components:
           items:
             $ref: "#/components/schemas/SpaceInfo"
 
+    PluginInfoList:
+      type: object
+      properties:
+        count:
+          type: integer
+          description: The number of plugins loaded.
+        plugins:
+          type: array
+          nullable: true
+          items:
+            $ref: "#/components/schemas/PluginInfo"
+        failed:
+          type: array
+          nullable: true
+          description: The plugins that failed to load.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              path:
+                type: string
+              reason:
+                type: string
+        warnings:
+          type: array
+          nullable: true
+          items:
+            type: string
+
+    PluginInfo:
+      type: object
+      properties:
+        name:
+          type: string
+        version:
+          type: string
+        description:
+          type: string
+        logo_light:
+          type: string
+          description: Logo for light mode.
+        logo_dark:
+          type: string
+          description: Logo for dark mode.
+        site_logo:
+          type: boolean
+          description: Whether the plugin offers its logo as the site's; the first plugin by name that does is used.
+        permissions:
+          type: array
+          description: The permissions declared, with ids as granted (plugin.<name>.<id>).
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+        menus:
+          type: array
+          description: The menu entries added.
+          items:
+            type: object
+            properties:
+              label:
+                type: string
+              url:
+                type: string
+              permission:
+                type: string
+              icon:
+                type: string
+        pages:
+          type: array
+          description: The pages added.
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              url:
+                type: string
+              handler:
+                type: string
+              label:
+                type: string
+              permission:
+                type: string
+              menu_label:
+                type: string
+        peers:
+          type: array
+          description: The plugin's peer processes and whether they are healthy.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              version:
+                type: string
+              healthy:
+                type: boolean
+              error:
+                type: string
+        mcp_tools:
+          type: array
+          description: The MCP tools added.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              description:
+                type: string
+              handler:
+                type: string
+              permission:
+                type: string
+              parameters:
+                type: array
+                items:
+                  type: string
+        handlers:
+          type: array
+          description: The handlers declared.
+          items:
+            type: object
+            properties:
+              handler:
+                type: string
+              permission:
+                type: string
+        field_handlers:
+          type: array
+          description: The field handlers declared.
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              permission:
+                type: string
+        libs:
+          type: array
+          description: The scriptling libraries added.
+          items:
+            type: object
+            properties:
+              name:
+                type: string
+              version:
+                type: string
+
     FieldHandler:
       type: object
       properties:
@@ -9257,6 +10593,9 @@ components:
         label:
           type: string
           description: Display label for the template form.
+        plugin:
+          type: string
+          description: The plugin that declares the handler.
     CustomFieldValue:
       type: object
       properties:
@@ -9266,7 +10605,6 @@ components:
           description: Field and variable name.
         value:
           type: string
-          maxLength: 256
           description: The value for the field.
 
     SpaceRequest:
@@ -9275,7 +10613,7 @@ components:
         name:
           type: string
           maxLength: 64
-          example: "my space"
+          example: my-space
           description: The name of the space.
         description:
           type: string
@@ -9329,6 +10667,107 @@ components:
           type: string
           description: The prefix used when creating the space as part of a stack (space names are `prefix-key`). Set automatically by stack creation; omit for standalone spaces. Read-only after creation — clearing the stack name detaches the space from the stack and clears the prefix.
 
+    SpaceTransferRequest:
+      type: object
+      required:
+        - user_id
+      properties:
+        user_id:
+          type: string
+          description: The ID, username or email address of the user to transfer the space to.
+
+    SpaceRestrictBucket:
+      type: object
+      properties:
+        name:
+          type: string
+          description: The bucket as the space's owner sees it, the short name for their own buckets or owner--name for one shared with them.
+        read_only:
+          type: boolean
+          description: Whether the space may only read the bucket.
+
+    SpaceRestrictRequest:
+      type: object
+      properties:
+        no_secrets:
+          type: boolean
+          description: Refuse the space all personal secrets (Knot Pro, otherwise ignored).
+        files:
+          type: string
+          enum: ["", ro, none]
+          description: Limit file storage to reading (ro) or refuse it (none); empty adds no limit.
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpaceRestrictBucket"
+          description: The only buckets the space may still reach. Omit to leave buckets as they are.
+        lock:
+          type: boolean
+          description: Lock the space's processes out of everything but file storage, personal secrets, and restarting or shutting down the space.
+        secrets_allow:
+          type: array
+          items:
+            type: string
+            example: op://vault/
+          description: Let the space read only personal secrets under these prefixes, each with its source's scheme (Knot Pro, otherwise ignored).
+        secrets_deny:
+          type: array
+          items:
+            type: string
+            example: op://vault/
+          description: Refuse the space personal secrets under these prefixes, each with its source's scheme (Knot Pro, otherwise ignored).
+
+    SpaceRestrictions:
+      type: object
+      properties:
+        space_id:
+          type: string
+          format: uuid
+          description: The ID of the space.
+        space_name:
+          type: string
+          description: The name of the space.
+        restricted:
+          type: boolean
+          description: Whether any restriction has been added to the space.
+        no_secrets:
+          type: boolean
+          description: Whether personal secrets are refused.
+        locked:
+          type: boolean
+          description: Whether the space's processes are locked out of everything but file storage, personal secrets, and restarting or shutting down the space.
+        files:
+          type: string
+          enum: ["", ro, none]
+          description: The limit on file storage, read only (ro) or refused (none); empty when there is none.
+        limit_buckets:
+          type: boolean
+          description: Whether only the buckets listed may be reached.
+        buckets:
+          type: array
+          items:
+            $ref: "#/components/schemas/SpaceRestrictBucket"
+          description: The buckets the space may reach when limit_buckets is set.
+        template_no_files:
+          type: boolean
+          description: Whether the space's template refuses file storage.
+        template_no_secrets:
+          type: boolean
+          description: Whether the space's template refuses personal secrets.
+        limit_secrets:
+          type: boolean
+          description: Whether only personal secrets under secrets_allow may be read.
+        secrets_allow:
+          type: array
+          items:
+            type: string
+          description: The prefixes of the personal secrets the space may read when limit_secrets is set.
+        secrets_deny:
+          type: array
+          items:
+            type: string
+          description: The prefixes of the personal secrets the space may never read.
+
     SpaceVolume:
       type: object
       properties:
@@ -9340,6 +10779,9 @@ components:
         Namespace:
           type: string
           description: The namespace of the volume.
+        type:
+          type: string
+          description: The type of the volume.
 
     SpaceDefinition:
       type: object
@@ -9408,6 +10850,15 @@ components:
           type: string
           readOnly: true
           description: The pool name if this space is a pool member, or empty. Used for HTTP/TCP port routing (username--pool_name--port.domain).
+        lease_id:
+          type: string
+          readOnly: true
+          description: The exclusive lease on this pool member; only set while the member is held or its last work is finishing.
+        lease_expires_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: When the lease expires, UTC. Omitted when there is no lease or it does not expire.
         is_deployed:
           type: boolean
           description: Flags if the space is deployed.
@@ -9428,6 +10879,7 @@ components:
           description: Whether the space has ever successfully started before.
         alt_names:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/AltNameEntry"
           description: The alternative names for the space.
@@ -9435,9 +10887,10 @@ components:
           type: boolean
           description: If an update is available for the space.
         volume_data:
-          type: array
-          items:
+          type: object
+          additionalProperties:
             $ref: "#/components/schemas/SpaceVolume"
+          description: The space's volumes, by name.
         started_at:
           type: string
           format: date-time
@@ -9476,6 +10929,15 @@ components:
         has_state:
           type: boolean
           description: Whether the space has active agent state.
+        has_jobs:
+          type: boolean
+          description: True when the space has job definitions, whether or not it is running.
+        jobs_enabled:
+          type: boolean
+          description: True when the space's job runner (scheduled firing) is enabled.
+        restricted:
+          type: boolean
+          description: Whether restrictions have been added to the space, see the restrictions endpoint.
         tcp_ports:
           type: object
           additionalProperties:
@@ -9545,6 +11007,10 @@ components:
         cpu_percent:
           type: number
           format: double
+        cpu_cores:
+          type: number
+          format: double
+          description: CPU in use, in cores. Live readings only.
         memory_used_bytes:
           type: integer
           format: int64
@@ -9589,6 +11055,9 @@ components:
         bucket_kind:
           type: string
           enum: [minute, day]
+        is_live:
+          type: boolean
+          description: Present and true when the point is a live reading.
         resource_usage:
           $ref: "#/components/schemas/SpaceResourceUsage"
         activity_usage:
@@ -9632,6 +11101,7 @@ components:
           description: The number of spaces currently deployed using the template.
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
@@ -9644,6 +11114,9 @@ components:
         is_managed:
           type: boolean
           description: If the template is managed by an origin server.
+        with_vnc:
+          type: boolean
+          description: If the space should support VNC.
         active:
           type: boolean
           description: If the template is active.
@@ -9666,7 +11139,8 @@ components:
           description: If the template has auto start enabled.
         schedule:
           type: array
-          description: The schedule for the template.
+          nullable: true
+          description: The schedule for the template; null when `schedule_enabled` is false.
           minItems: 7
           maxItems: 7
           items:
@@ -9696,6 +11170,7 @@ components:
           description: The unit of the idle timeout.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: The list of zones the template is valid for.
@@ -9705,19 +11180,26 @@ components:
           description: The URL of the icon for the template, empty string if there's no icon.
         ports:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/TemplatePort"
           description: The ports defined by this template.
         port_forwards:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/PortForwardEntry"
           description: "Port forwards seeded into every space created from this template, connected automatically when the space starts. Targets are references: a space or pool name, or user--name for another user's shared port."
         jobs:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/SpaceJob"
           description: The jobs copied into spaces created from this template, where they can be edited or removed.
+        kvm_network_mode:
+          type: string
+          enum: [bridged, nat]
+          description: KVM only. How the template's VMs are attached to the network, bridged with an IP address of their own or behind NAT.
         kvm_network_cidr:
           type: string
           description: KVM only. The IPv4 network (CIDR) the template's VMs are attached to.
@@ -9860,6 +11342,12 @@ components:
         with_ssh:
           type: boolean
           description: If the space should support an SSH server.
+        with_run_command:
+          type: boolean
+          description: If the space should support running commands.
+        with_vnc:
+          type: boolean
+          description: If the space should support VNC.
         allow_node_migration:
           type: boolean
           description: Whether spaces created from this local-container template may be migrated between nodes. Stopped spaces can be reassigned manually; with health_check_auto_restart enabled in Pro, deployed spaces can be restarted on another live node after node failure.
@@ -9871,14 +11359,6 @@ components:
           type: string
           format: uuid
           description: The ID of the system script to run when the space stops.
-        user_startup_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space starts.
-        user_shutdown_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space stops.
         compute_units:
           type: integer
           format: uint32
@@ -9895,9 +11375,7 @@ components:
           description: If the template has auto start enabled.
         schedule:
           type: array
-          description: The schedule for the template.
-          minItems: 7
-          maxItems: 7
+          description: The schedule for the template. Needs exactly 7 days when `schedule_enabled` is true; ignored otherwise.
           items:
             $ref: "#/components/schemas/TemplateDetailsDay"
         max_uptime:
@@ -10042,6 +11520,12 @@ components:
         with_ssh:
           type: boolean
           description: If the space should support an SSH server.
+        with_run_command:
+          type: boolean
+          description: If the space should support running commands.
+        with_vnc:
+          type: boolean
+          description: If the space should support VNC.
         allow_node_migration:
           type: boolean
           description: Whether spaces created from this local-container template may be migrated between nodes. Stopped spaces can be reassigned manually; with health_check_auto_restart enabled in Pro, deployed spaces can be restarted on another live node after node failure.
@@ -10053,14 +11537,6 @@ components:
           type: string
           format: uuid
           description: The ID of the system script to run when the space stops.
-        user_startup_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space starts.
-        user_shutdown_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space stops.
         compute_units:
           type: integer
           format: uint32
@@ -10077,8 +11553,7 @@ components:
           description: If the template has auto start enabled.
         schedule:
           type: array
-          description: The schedule for the template.
-          minItems: 7
+          description: The schedule for the template, at most 7 days. All 7 are needed when `schedule_enabled` is true.
           maxItems: 7
           items:
             $ref: "#/components/schemas/TemplateDetailsDay"
@@ -10200,6 +11675,7 @@ components:
           description: The hash of the template.
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
@@ -10227,6 +11703,12 @@ components:
         with_ssh:
           type: boolean
           description: If the space should support an SSH server.
+        with_run_command:
+          type: boolean
+          description: If the space should support running commands.
+        with_vnc:
+          type: boolean
+          description: If the space should support VNC.
         allow_node_migration:
           type: boolean
           description: Whether spaces created from this local-container template may be migrated between nodes. Stopped spaces can be reassigned manually; with health_check_auto_restart enabled in Pro, deployed spaces can be restarted on another live node after node failure.
@@ -10238,14 +11720,6 @@ components:
           type: string
           format: uuid
           description: The ID of the system script to run when the space stops.
-        user_startup_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space starts.
-        user_shutdown_script:
-          type: string
-          maxLength: 64
-          description: The name of the user script to run when the space stops.
         compute_units:
           type: integer
           format: uint32
@@ -10289,6 +11763,7 @@ components:
           description: The unit of the idle timeout.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: The list of zones the template is valid for.
@@ -10341,19 +11816,26 @@ components:
           description: Refuse personal secret reads (knot secret get, knot.secret.get) from spaces made from this template (Knot Pro).
         ports:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/TemplatePort"
           description: The ports defined by this template.
         port_forwards:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/PortForwardEntry"
           description: "Port forwards seeded into every space created from this template, connected automatically when the space starts. Targets are references: a space or pool name, or user--name for another user's shared port."
         jobs:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/SpaceJob"
           description: The jobs copied into spaces created from this template, where they can be edited or removed.
+        kvm_network_mode:
+          type: string
+          enum: [bridged, nat]
+          description: KVM only. How the template's VMs are attached to the network, bridged with an IP address of their own or behind NAT.
         kvm_network_cidr:
           type: string
           description: KVM only. The IPv4 network (CIDR) the template's VMs are attached to.
@@ -10416,6 +11898,7 @@ components:
           type: string
         images:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/BaseImageEntry"
         registry_auth:
@@ -10461,6 +11944,7 @@ components:
           description: Free-form label rendered as a badge.
         tags:
           type: array
+          nullable: true
           items:
             type: string
         default_memory:
@@ -10510,6 +11994,9 @@ components:
           description: Suggested backing kind the wizard pre-fills for this mount. Defaults to `volume` when unset; the user can still change it in the wizard.
         description:
           type: string
+        name:
+          type: string
+          description: Suggested name for the volume.
 
     CapabilitiesResponse:
       type: object
@@ -10553,8 +12040,18 @@ components:
         reason:
           type: string
           description: Human-readable explanation when `wizardable=false`.
+        fully_representable:
+          type: boolean
+          description: False when the spec holds constructs the wizard does not show, so the native text should be shown too.
+        advanced_reason:
+          type: string
+          description: What the wizard does not show, when `fully_representable=false`.
         spec:
-          $ref: "#/components/schemas/UnifiedSpec"
+          type: object
+          nullable: true
+          description: The parsed spec; null when the wizard cannot read it.
+          allOf:
+            - $ref: "#/components/schemas/UnifiedSpec"
 
     SpecBuildRequest:
       type: object
@@ -10601,10 +12098,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/PortMapping"
-        volumes:
-          type: array
-          items:
-            $ref: "#/components/schemas/VolumeMount"
         devices:
           type: array
           items:
@@ -10638,13 +12131,42 @@ components:
         memory:
           type: string
           description: Human-friendly size like "2G", "512M".
+        memory_max:
+          type: string
+          description: Nomad only. The most memory the task may use, as `memory`.
         cpus:
           type: string
           description: Decimal CPU count as a string, e.g. "1" or "0.5".
+        cpu_type:
+          type: string
+          enum: [mhz, cores]
+          description: Nomad only. Whether `cpus` is in MHz (the default) or whole cores.
+        disk:
+          type: string
+          description: KVM only. The size of the VM's disk, e.g. "20G"; empty keeps the base image's size.
+        host_devices:
+          type: array
+          description: KVM only. Host devices passed through to the VM, such as `pci_0000_01_00_0`, `usb_002_003` or `0x8086:0x1234`.
+          items:
+            type: string
+        kvm_network:
+          $ref: "#/components/schemas/SpecKvmNetwork"
         auth:
           $ref: "#/components/schemas/RegistryAuth"
-        volume_definitions:
-          $ref: "#/components/schemas/VolumeDefinitions"
+        driver:
+          type: string
+          enum: [docker, podman]
+          description: Nomad only. The task driver.
+        storage:
+          type: array
+          description: Everything mounted into the container, one entry for each mount.
+          items:
+            $ref: "#/components/schemas/StorageEntry"
+        templates:
+          type: array
+          description: Nomad only. The job's `template` blocks.
+          items:
+            $ref: "#/components/schemas/NomadTemplate"
 
     KeyValue:
       type: object
@@ -10672,16 +12194,6 @@ components:
           type: string
           description: Nomad port-block name (e.g. "redis_port"); referenced from the docker-driver config's `ports = [...]` list. Empty for local container YAML.
 
-    VolumeMount:
-      type: object
-      properties:
-        host_path:
-          type: string
-        container_path:
-          type: string
-        read_only:
-          type: boolean
-
     HostContainerMapping:
       type: object
       properties:
@@ -10708,50 +12220,119 @@ components:
         password:
           type: string
 
-    VolumeDefinitions:
+    SpecKvmNetwork:
+      type: object
+      description: The network a KVM template's VMs attach to. Values must not contain template variables.
+      properties:
+        mode:
+          type: string
+          enum: [bridged, nat]
+          description: Bridged (the default) gives each VM an IP address from the range; nat uses DHCP inside the VM.
+        cidr:
+          type: string
+          description: The IPv4 network (CIDR).
+        bridge:
+          type: string
+          description: The Linux bridge VMs attach to on the node; defaults to br0.
+        ip_range_start:
+          type: string
+          description: First address spaces may pick their IP from.
+        ip_range_end:
+          type: string
+          description: Last address spaces may pick their IP from.
+        gateway:
+          type: string
+          description: The network's gateway; empty defaults to the network's first usable address.
+
+    StorageEntry:
       type: object
       properties:
-        local_volumes:
-          type: object
-          additionalProperties:
-            $ref: "#/components/schemas/LocalVolume"
-        nomad_volumes:
-          type: array
-          items:
-            $ref: "#/components/schemas/NomadVolume"
-        paths:
+        kind:
+          type: string
+          enum: [bind, path, volume]
+          description: A bind mount, a path created before the space starts, or a managed volume.
+        container_path:
+          type: string
+          description: Where it is mounted in the container.
+        read_only:
+          type: boolean
+        host_path:
+          type: string
+          description: The source for the bind and path kinds, a host path or (bind only) the name of a volume.
+        name:
+          type: string
+          description: The name of a volume.
+        size:
+          type: string
+          description: The size of a volume on Apple Containers; ignored by Docker and Podman.
+        volume_type:
+          type: string
+          enum: [csi, host]
+          description: Nomad only.
+        plugin_id:
+          type: string
+          description: Nomad only.
+        capacity_min:
+          type: string
+          description: Nomad only.
+        capacity_max:
+          type: string
+          description: Nomad only.
+        namespace:
+          type: string
+          description: Nomad only.
+        fs_type:
+          type: string
+          description: Nomad only.
+        mount_flags:
           type: array
           items:
             type: string
+          description: Nomad only.
+        access_modes:
+          type: array
+          items:
+            $ref: "#/components/schemas/VolumeCapability"
+          description: Nomad only. The access and attachment modes requested.
+        secrets:
+          type: object
+          additionalProperties:
+            type: string
+          description: Nomad only. Secrets for the CSI plugin.
+        parameters:
+          type: object
+          additionalProperties:
+            type: string
+          description: Nomad only. Parameters for the volume plugin.
 
-    LocalVolume:
+    VolumeCapability:
       type: object
       properties:
-        size:
-          type: string
-
-    NomadVolume:
-      type: object
-      properties:
-        id:
-          type: string
-        name:
-          type: string
-        type:
-          type: string
-          enum: ["csi", "host"]
-        plugin_id:
-          type: string
-        capacity_min:
-          type: string
-        capacity_max:
-          type: string
-        fs_type:
-          type: string
         access_mode:
           type: string
         attachment_mode:
           type: string
+
+    NomadTemplate:
+      type: object
+      properties:
+        destination:
+          type: string
+          description: The path the file is rendered to; unique among the templates.
+        data:
+          type: string
+          description: The template's content.
+        change_mode:
+          type: string
+          description: What happens when the rendered file changes.
+        change_signal:
+          type: string
+          description: The signal sent when `change_mode` is signal.
+        mount_target:
+          type: string
+          description: When set, where the rendered file is mounted in the container.
+        mount_readonly:
+          type: boolean
 
 
     TemplateVar:
@@ -10800,6 +12381,7 @@ components:
       properties:
         templatevar_id:
           type: string
+          readOnly: true
           format: uuid
           description: The ID of the template variable.
         name:
@@ -10826,6 +12408,7 @@ components:
           description: Whether the template variable is restricted to trusted servers only.
         is_managed:
           type: boolean
+          readOnly: true
           description: Whether the template variable is managed by an origin server.
 
     TokenInfo:
@@ -10838,10 +12421,16 @@ components:
           type: string
           maxLength: 255
           description: The name of the token.
-        expires_at:
+        expires_after:
           type: string
           format: date-time
           description: The expiration date of the token.
+        scopes:
+          type: array
+          items:
+            type: string
+            enum: [methods, mcp, tunnels, files, backup]
+          description: The endpoint groups the token may reach, as for CreateTokenRequest; empty means full access.
 
     CreateTokenRequest:
       type: object
@@ -10954,6 +12543,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the user can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The user's file storage quota in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
           description: The TOTP secret for the user.
@@ -10996,6 +12593,10 @@ components:
         ssh_public_key:
           type: string
           description: The SSH public keys for the user, one key per line.
+        ssh_private_key:
+          type: string
+          maxLength: 65536
+          description: Optional SSH private key. Only the owning user can update this value; leave empty to keep the current value.
         github_username:
           type: string
           maxLength: 255
@@ -11033,6 +12634,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the user can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The user's file storage quota in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
           description: The TOTP secret for the user.
@@ -11058,6 +12667,7 @@ components:
           description: The roles of the user
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
@@ -11074,6 +12684,7 @@ components:
         last_login_at:
           type: string
           format: date-time
+          nullable: true
           description: The last login date and time of the user (UTC)
         max_spaces:
           type: integer
@@ -11090,6 +12701,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the user can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The user's file storage quota in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the user can have.
         number_spaces:
           type: integer
           description: The number of spaces the user has
@@ -11111,6 +12730,13 @@ components:
           type: integer
           format: uint32
           description: The number of tunnels the user has active.
+        used_file_storage_mb:
+          type: number
+          format: double
+          description: The file storage the user has used, in MB.
+        used_buckets:
+          type: integer
+          description: The number of file storage buckets the user has.
 
     UpdateOwnSSHPublicKeyRequest:
       type: object
@@ -11143,6 +12769,7 @@ components:
             enum:
               - /spaces
               - /tunnels
+              - /files
               - /api-tokens
               - /volumes
               - /templates
@@ -11166,6 +12793,7 @@ components:
       properties:
         starred:
           type: array
+          nullable: true
           description: The pinned menu URLs in their stored display order. Empty when the sidebar is using its default layout.
           items:
             type: string
@@ -11273,6 +12901,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the user can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The user's file storage quota in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the user can have.
         number_spaces:
           type: integer
           description: The number of spaces the user has.
@@ -11291,6 +12927,13 @@ components:
           type: integer
           format: uint32
           description: The number of tunnels the user has used.
+        used_file_storage_mb:
+          type: number
+          format: double
+          description: The file storage the user has used, in MB.
+        used_buckets:
+          type: integer
+          description: The number of file storage buckets the user has.
 
     UserResponse:
       type: object
@@ -11302,6 +12945,10 @@ components:
         username:
           type: string
           description: The username of the user
+        space_id:
+          type: string
+          format: uuid
+          description: The space making the request; only set by whoami when called with a space's own credential.
         email:
           type: string
           description: The email of the user
@@ -11311,6 +12958,7 @@ components:
           description: Optional service password. Only populated for the current user.
         linked_users:
           type: array
+          nullable: true
           items:
             type: object
             properties:
@@ -11328,6 +12976,7 @@ components:
           description: The roles of the user
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
@@ -11341,6 +12990,7 @@ components:
         last_login_at:
           type: string
           format: date-time
+          nullable: true
           description: The last login time of the user
         created_at:
           type: string
@@ -11381,6 +13031,14 @@ components:
           type: integer
           format: uint32
           description: The maximum number of tunnels the user can have.
+        file_storage_mb:
+          type: integer
+          format: uint32
+          description: The user's file storage quota in MB.
+        max_buckets:
+          type: integer
+          format: uint32
+          description: The maximum number of file storage buckets the user can have.
         totp_secret:
           type: string
           description: The TOTP secret for the user.
@@ -11480,6 +13138,12 @@ components:
         hostname:
           type: string
           description: The hostname of the node.
+        running_spaces:
+          type: integer
+          description: The number of spaces running on the node.
+        total_spaces:
+          type: integer
+          description: The number of spaces assigned to the node.
 
     VolumeInfo:
       type: object
@@ -11576,6 +13240,9 @@ components:
         node_id:
           type: string
           description: The ID of the node the volume is running on.
+        node_hostname:
+          type: string
+          description: The hostname of the node the volume is running on.
         active:
           type: boolean
           description: Whether the volume is active.
@@ -11608,6 +13275,9 @@ components:
         line:
           type: integer
           description: 1-based source line of the offending content. Omitted (or 0) when the issue applies to the whole document or the line is unknown.
+        space:
+          type: string
+          description: Stack space name; only set when validating a stack definition.
 
     SpaceShareUpdateRequest:
       type: object
@@ -11727,9 +13397,9 @@ components:
           description: True when the forward is persisted for restore after agent restart.
         mode:
           type: string
-          enum: [relay, direct]
+          enum: [relay, direct, "\u2014"]
           example: direct
-          description: How traffic is routed between agents. "relay" goes through the Knot server. "direct" (Pro) goes agent-to-agent.
+          description: How traffic is routed between agents. "relay" goes through the Knot server. "direct" (Pro) goes agent-to-agent. A dash (U+2014) means no connection has been made yet.
         latency_ms:
           type: integer
           minimum: 0
@@ -11750,14 +13420,14 @@ components:
           minimum: 0
           example: 5000
           description: Kill each connection after this many milliseconds (0 = disabled).
+        down:
+          type: boolean
+          example: false
+          description: True when all traffic through the forward is blocked.
 
     PortListSuccess:
       type: object
       properties:
-        success:
-          type: boolean
-          example: true
-          description: The status of the operation, true if successful.
         forwards:
           type: array
           items:
@@ -11773,6 +13443,7 @@ components:
           description: Job runner state pushed from the space record; false means scheduled jobs do not fire.
         jobs:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/JobInfo"
           description: The space's jobs as the agent holds them.
@@ -11966,6 +13637,10 @@ components:
           minimum: 0
           example: 5000
           description: Kill each connection after this many milliseconds (0 = disabled).
+        down:
+          type: boolean
+          example: false
+          description: Block all traffic through the forward.
         reset:
           type: boolean
           example: false
@@ -11988,11 +13663,13 @@ components:
       properties:
         applied:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/PortForwardInfo"
           description: Forwards that were started.
         stopped:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/PortForwardInfo"
           description: Forwards that were stopped.
@@ -12079,6 +13756,7 @@ components:
       properties:
         tunnels:
           type: array
+          nullable: true
           items:
             $ref: "#/components/schemas/SpaceTunnelInfo"
           description: Active agent-owned web tunnels in the space.
@@ -12096,7 +13774,7 @@ components:
     ScriptInfo:
       type: object
       properties:
-        id:
+        script_id:
           type: string
           format: uuid
         user_id:
@@ -12109,12 +13787,14 @@ components:
           type: string
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
           description: Group IDs that can access this script. Only applies to global scripts.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: Zones where this script is available. Empty array means all zones.
@@ -12123,6 +13803,9 @@ components:
         script_type:
           type: string
           enum: [script, lib, tool]
+        discoverable:
+          type: boolean
+          description: For tool scripts, whether the MCP tool is only found through tool_search rather than listed in tools/list.
         is_managed:
           type: boolean
           description: If true, this script is managed by a parent server and cannot be edited.
@@ -12130,7 +13813,7 @@ components:
     ScriptDetails:
       type: object
       properties:
-        id:
+        script_id:
           type: string
           format: uuid
         user_id:
@@ -12145,12 +13828,14 @@ components:
           type: string
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
           description: Group IDs that can access this script. Only applies to global scripts.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: Zones where this script is available. Empty array means all zones.
@@ -12164,9 +13849,13 @@ components:
           description: TOML schema definition for MCP tool parameters
         mcp_keywords:
           type: array
+          nullable: true
           items:
             type: string
           description: Keywords for MCP tool discovery
+        discoverable:
+          type: boolean
+          description: For tool scripts, whether the MCP tool is only found through tool_search rather than listed in tools/list.
         is_managed:
           type: boolean
           description: If true, this script is managed by a parent server and cannot be edited.
@@ -12211,6 +13900,9 @@ components:
           type: array
           items:
             type: string
+        discoverable:
+          type: boolean
+          description: For tool scripts, whether the MCP tool is only found through tool_search rather than listed in tools/list.
 
     ScriptUpdateRequest:
       type: object
@@ -12246,6 +13938,9 @@ components:
           type: array
           items:
             type: string
+        discoverable:
+          type: boolean
+          description: For tool scripts, whether the MCP tool is only found through tool_search rather than listed in tools/list.
 
     MethodInfo:
       type: object
@@ -12293,6 +13988,16 @@ components:
           description: |
             `true` when the method is also projected as a discoverable MCP
             tool.
+        events:
+          type: array
+          items:
+            type: string
+          description: Event types delivered to the method.
+        event_sinks:
+          type: array
+          items:
+            type: string
+          description: JSON-RPC event sinks that format those events.
         params_schema:
           type: object
           additionalProperties: true
@@ -12400,12 +14105,14 @@ components:
           description: Extracted from frontmatter
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
           description: Group IDs that can access this skill. Only applies to global skills.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: Zones where this skill is available. Empty array means all zones.
@@ -12437,12 +14144,14 @@ components:
           description: Full markdown content with frontmatter
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
           description: Group IDs that can access this skill. Only applies to global skills.
         zones:
           type: array
+          nullable: true
           items:
             type: string
           description: Zones where this skill is available. Empty array means all zones.
@@ -12471,16 +14180,19 @@ components:
           description: A hint at the arguments the command takes, shown when it is run.
         allowed_tools:
           type: array
+          nullable: true
           items:
             type: string
           description: The tools the command may use.
         groups:
           type: array
+          nullable: true
           items:
             type: string
             format: uuid
         zones:
           type: array
+          nullable: true
           items:
             type: string
         active:
@@ -12656,9 +14368,17 @@ components:
           description: Stdio executable command (empty for HTTP servers).
         args:
           type: array
+          nullable: true
           items:
             type: string
           description: Command-line arguments for stdio servers.
+        env:
+          type: array
+          nullable: true
+          items:
+            type: string
+            example: KEY=value
+          description: Environment variables for stdio servers.
         enabled:
           type: boolean
           description: Whether the server is active and its tools are available.
@@ -12669,6 +14389,7 @@ components:
           description: "native = tools visible in tools/list; ondemand/discoverable = tools only via tool_search."
         disabled_tools:
           type: array
+          nullable: true
           items:
             type: string
           description: Tools disabled via the toggle-tool endpoint.
@@ -12697,13 +14418,21 @@ components:
           description: Stdio executable command (empty for HTTP servers).
         args:
           type: array
+          nullable: true
           items:
             type: string
           description: Command-line arguments for stdio servers.
+        env:
+          type: array
+          nullable: true
+          items:
+            type: string
+            example: KEY=value
+          description: Environment variables for stdio servers.
         auth_type:
           type: string
-          enum: [bearer, oauth2]
-          description: Authentication type for HTTP servers. Defaults to bearer.
+          enum: ["", none, bearer, oauth2]
+          description: Authentication type for HTTP servers. Empty or `none` means no authentication.
         token:
           type: string
           description: Bearer token for HTTP authentication.
@@ -12729,24 +14458,19 @@ components:
           description: "native = tools visible in tools/list; ondemand/discoverable = tools only via tool_search."
         disabled_tools:
           type: array
+          nullable: true
           items:
             type: string
           description: Tools disabled via the toggle-tool endpoint.
         remote_search:
           type: boolean
           description: Delegate tool_search to this remote server.
-        is_managed:
-          type: boolean
-          description: True if managed by parent server (read-only on leaf nodes).
 
     MCPServerCreateRequest:
       type: object
       required:
         - namespace
       properties:
-        user_id:
-          type: string
-          description: User ID for per-user servers. Use "current" for current user. Requires manage_mcp_servers permission for other users.
         namespace:
           type: string
           description: Unique namespace for this server (unique per user). Used as a tool name prefix.
@@ -12761,10 +14485,16 @@ components:
           items:
             type: string
           description: Command-line arguments for stdio servers.
+        env:
+          type: array
+          items:
+            type: string
+            example: KEY=value
+          description: Environment variables for stdio servers.
         auth_type:
           type: string
-          enum: [bearer, oauth2]
-          description: Authentication type for HTTP servers. Defaults to bearer.
+          enum: ["", none, bearer, oauth2]
+          description: Authentication type for HTTP servers. Empty or `none` means no authentication.
         token:
           type: string
           description: Bearer token for HTTP authentication.
@@ -12811,10 +14541,16 @@ components:
           items:
             type: string
           description: Command-line arguments for stdio servers.
+        env:
+          type: array
+          items:
+            type: string
+            example: KEY=value
+          description: Environment variables for stdio servers.
         auth_type:
           type: string
-          enum: [bearer, oauth2]
-          description: Authentication type for HTTP servers.
+          enum: ["", none, bearer, oauth2]
+          description: Authentication type for HTTP servers. Empty or `none` means no authentication.
         token:
           type: string
           description: Bearer token for HTTP authentication.
@@ -12935,6 +14671,10 @@ components:
           description: Replaces the custom field values given to members; an empty array clears them. Members pick up the change when they are next created or started. Omit to leave unchanged.
           items:
             $ref: "#/components/schemas/CustomFieldValue"
+        startup_script_id:
+          type: string
+          format: uuid
+          description: Startup script for pool members; empty clears it. Refused with 409 while the pool is active. Omit to leave unchanged.
 
     PoolUtilization:
       type: object
@@ -12980,7 +14720,7 @@ components:
         http_rps:
           type: number
           format: double
-        tcp_rps:
+        tcprps:
           type: number
           format: double
         method_inflight:
@@ -13323,6 +15063,23 @@ components:
           type: string
           format: date-time
           description: When this version of the file was saved, its content or metadata changed. Unlike `modified_at`, never a time a client gave.
+        meta:
+          type: object
+          additionalProperties:
+            type: string
+          description: The file's metadata, such as its `mtime` and `mode`.
+
+    FileStat:
+      type: object
+      description: What a path is, either a file or a folder.
+      properties:
+        file:
+          $ref: "#/components/schemas/FileObject"
+        folder:
+          type: boolean
+          description: Present and true when the path is a folder.
+        marker:
+          $ref: "#/components/schemas/FileObject"
 
     FileUpload:
       type: object
@@ -13369,6 +15126,11 @@ components:
         next:
           type: string
           description: The continuation point when `is_truncated` is set.
+        markers:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/FileObject"
+          description: With `markers` in the request, the marker of each folder in `prefixes` that has one, by prefix. A marker is the file that keeps an empty folder.
 
     FileChange:
       description: |
@@ -13424,6 +15186,11 @@ components:
         if_none_match:
           type: boolean
           description: Copy only if there is no file at the destination; otherwise 412.
+        meta:
+          type: object
+          additionalProperties:
+            type: string
+          description: Replaces the copy's metadata. With it, a file may be copied onto itself to change only its metadata.
 
     FileMoveRequest:
       type: object
@@ -13546,6 +15313,7 @@ components:
             type: integer
         issues:
           type: array
+          nullable: true
           description: Individual findings, at most 200; the counts in `found` are complete.
           items:
             $ref: "#/components/schemas/FileFsckIssue"
@@ -13651,6 +15419,18 @@ components:
             $ref: "#/components/schemas/error"
     service-unavailable:
       description: Service Unavailable
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/error"
+    too-many-requests:
+      description: Too Many Requests
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/error"
+    gateway-timeout:
+      description: Gateway Timeout
       content:
         application/json:
           schema:
