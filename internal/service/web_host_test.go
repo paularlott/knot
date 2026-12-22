@@ -94,6 +94,7 @@ func TestHostLabelScript(t *testing.T) {
 		{"Alice", "Web-App", "8080"},
 		{"bob", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "8080"},
 		{"bob", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "vnc"},
+		{"bob", "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan", "code"},
 		{strings.Repeat("u", 30), "A-name-of-sixty-four-characters-which-is-the-most-a-name-may-be", "65535"},
 		{"carol", strings.Repeat("x", 39) + "-" + strings.Repeat("y", 24), "80"},
 	}

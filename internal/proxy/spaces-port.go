@@ -69,10 +69,15 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// VNC subdomains are auth-gated by PortRoutes and resolved against the
-	// authenticated viewer so that shared spaces work. Web ports stay open.
-	if host.Port == "vnc" {
+	// VNC and code-server subdomains are auth-gated by PortRoutes; VNC's are
+	// resolved against the authenticated viewer so that shared spaces work.
+	// Web ports stay open.
+	switch host.Port {
+	case "vnc":
 		handleVNCProxy(w, r, host.Name)
+		return
+	case "code":
+		handleCodeServerProxy(w, r, host)
 		return
 	}
 

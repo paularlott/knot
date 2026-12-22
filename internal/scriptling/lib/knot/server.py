@@ -165,7 +165,7 @@ def host_label(user, name, port):
     Args:
         user: The username of the space's owner
         name: The space's name, one of its alt names, or a pool's name
-        port: The port number, or "vnc" for web VNC
+        port: The port number, "vnc" for web VNC, or "code" for code-server
 
     Returns:
         The label, e.g. "alice--web-app--8080"; with the wildcard domain,

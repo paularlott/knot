@@ -60,7 +60,7 @@ The first label of the host a space's web port is reached at, before the wildcar
 **Parameters:**
 - `user` (string): The username of the space's owner
 - `name` (string): The space's name, one of its alt names, or a pool's name
-- `port` (int or string): The port number, or `"vnc"` for web VNC
+- `port` (int or string): The port number, `"vnc"` for web VNC, or `"code"` for code-server
 
 **Returns:** `string` - The label, such as `alice--web-app--8080`
 

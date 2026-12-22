@@ -1655,8 +1655,13 @@ window.spacesListComponent = function (
         spaceName,
       );
     },
-    openCodeServer(spaceId) {
-      popup.openCodeServer(spaceId, wildcardDomain);
+    openCodeServer(spaceUsername, spaceId, spaceName) {
+      popup.openCodeServer(
+        spaceId,
+        wildcardDomain,
+        spaceUsername === "" ? username : spaceUsername,
+        spaceName,
+      );
     },
     openTerminalTunnel(spaceId) {
       popup.openTerminalTunnel(spaceId);

@@ -23,7 +23,7 @@ const MaxLen = 63
 const hashLen = 8
 
 // Label is the label of the host for a user's space, alt name or pool and
-// a port, a number or "vnc".
+// a port, a number, "vnc" or "code".
 func Label(user, name, port string) string {
 	user, name, port = strings.ToLower(user), strings.ToLower(name), strings.ToLower(port)
 	full := user + "--" + name + "--" + port

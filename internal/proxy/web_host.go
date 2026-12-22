@@ -9,17 +9,17 @@ import (
 type webHost struct {
 	User    string // the space's owner, by username
 	Name    string // the space, alt name or pool, possibly shortened
-	Port    string // a port number, "vnc", or empty for the default web port
+	Port    string // a port number, "vnc", "code", or empty for the default web port
 	PerUser bool   // the per-user form, <name>[--<port>].<user>.<domain>
 }
 
 // parseWebHost reads a host under the wildcard domain, domain as hosts end
 // with it ("knot.example.com"). The flat forms are one label before the
-// domain: <user>--<name>--<port>, <user>--<name>--vnc and <user>--<name>
-// for the default web port. With perUser, two labels are also read:
-// <name>.<user> for the default web port and <name>--<port>.<user>. Web
-// VNC has no per-user form. With no domain only the first label is read,
-// as a flat form.
+// domain: <user>--<name>--<port>, <user>--<name>--vnc, <user>--<name>--code
+// for code-server, and <user>--<name> for the default web port. With
+// perUser, two labels are also read: <name>.<user> for the default web port
+// and <name>--<port>.<user>. Web VNC and code-server have no per-user form.
+// With no domain only the first label is read, as a flat form.
 func parseWebHost(host, domain string, perUser bool) (webHost, bool) {
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		host = h
@@ -46,7 +46,7 @@ func parseWebHost(host, domain string, perUser bool) (webHost, bool) {
 		}
 		h := webHost{User: parts[0], Name: parts[1]}
 		if len(parts) == 3 {
-			if parts[2] != "vnc" && !isPortNumber(parts[2]) {
+			if parts[2] != "vnc" && parts[2] != "code" && !isPortNumber(parts[2]) {
 				return webHost{}, false
 			}
 			h.Port = parts[2]

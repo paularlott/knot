@@ -17,24 +17,26 @@ import (
 	"github.com/paularlott/knot/internal/util/crypt"
 )
 
-// Web VNC runs on its own host, "<owner>--<space>--vnc.<wildcard domain>",
+// Web VNC and code-server each run on their own host,
+// "<owner>--<space>--vnc.<wildcard domain>" and "<owner>--<space>--code...",
 // which knot's session cookie never reaches: the cookie stays on knot's
-// own host, so the user code behind other wildcard hosts can't receive it.
-// The VNC host signs a browser in with a handoff instead:
+// own host, so the user code behind wildcard hosts can't receive it. Such a
+// sign-in host signs a browser in with a handoff instead:
 //
-//  1. Without its cookie, the VNC host sends the browser to
+//  1. Without its cookie, the sign-in host sends the browser to
 //     /proxy/vnc-login on knot's host.
 //  2. That page, behind the usual web sign-in, seals a single-use code for
-//     the session, bound to the VNC host, and sends the browser back to
-//     vncAuthPath on the VNC host with it.
-//  3. The VNC host trades the code for vncGrantCookie, its own host-only
+//     the session, bound to the sign-in host, and sends the browser back to
+//     vncAuthPath on that host with it.
+//  3. The sign-in host trades the code for vncGrantCookie, its own host-only
 //     cookie, holding a grant for the same session.
 //
 // The grant is checked against the session on every request, so signing
-// out, or a back-channel logout, ends VNC access with it.
+// out, or a back-channel logout, ends access with it. The names
+// say VNC as it came first.
 
 const (
-	// vncAuthPath is where the VNC host takes a handoff code. Requests to
+	// vncAuthPath is where a sign-in host takes a handoff code. Requests to
 	// it never reach the space.
 	vncAuthPath = "/.knot-auth/vnc"
 
@@ -73,8 +75,8 @@ func (s *singleUse) first(key string, forgetAt, now time.Time) bool {
 	return true
 }
 
-// handleVNCHost authenticates a request to a VNC host, then proxies it.
-func handleVNCHost(w http.ResponseWriter, r *http.Request) {
+// handleSignInHost authenticates a request to a sign-in host, then proxies it.
+func handleSignInHost(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetServerConfig()
 
 	if r.URL.Path == vncAuthPath {
@@ -106,8 +108,8 @@ func handleVNCHost(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A browser opening the VNC host is sent to sign in; anything else,
-	// such as the VNC client's websocket, is just refused.
+	// A browser opening the host is sent to sign in; anything else,
+	// such as a websocket, is just refused.
 	if r.Method == http.MethodGet && !strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
 		login := url.Values{"host": {r.Host}}
 		if back := util.LocalRedirect(r.URL.RequestURI()); back != "" {
@@ -120,7 +122,7 @@ func handleVNCHost(w http.ResponseWriter, r *http.Request) {
 }
 
 // HandleVNCLogin, on knot's own host behind WebAuth, sends the browser
-// back to the VNC host with a single-use code for its session.
+// back to the sign-in host with a single-use code for its session.
 func HandleVNCLogin(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetServerConfig()
 	session, ok := r.Context().Value("session").(*model.Session)
@@ -130,8 +132,8 @@ func HandleVNCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	host := r.URL.Query().Get("host")
-	if !isWildcardVNCHost(cfg, host) {
-		http.Error(w, "not a VNC host", http.StatusBadRequest)
+	if !isSignInHost(cfg, host) {
+		http.Error(w, "not a web VNC or code-server host", http.StatusBadRequest)
 		return
 	}
 
@@ -152,7 +154,7 @@ func HandleVNCLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	target := serverScheme(cfg) + "://" + host + vncAuthPath + "?" + q.Encode()
 	if !isValidRedirect(cfg, target) {
-		http.Error(w, "not a VNC host", http.StatusBadRequest)
+		http.Error(w, "not a web VNC or code-server host", http.StatusBadRequest)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -160,15 +162,15 @@ func HandleVNCLogin(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, target, http.StatusSeeOther)
 }
 
-// isValidRedirect reports whether target is a handoff to a VNC host: the
-// server's scheme, a VNC host under its wildcard domain, and vncAuthPath,
+// isValidRedirect reports whether target is a handoff to a sign-in host: the
+// server's scheme, a sign-in host under its wildcard domain, and vncAuthPath,
 // so the handoff never sends a code anywhere else.
 func isValidRedirect(cfg *config.ServerConfig, target string) bool {
 	u, err := url.Parse(target)
 	if err != nil || u.User != nil || u.Fragment != "" || u.Path != vncAuthPath {
 		return false
 	}
-	return u.Scheme == serverScheme(cfg) && isWildcardVNCHost(cfg, u.Host)
+	return u.Scheme == serverScheme(cfg) && isSignInHost(cfg, u.Host)
 }
 
 // serverScheme is the scheme of the server's URL, https if it has none.
@@ -179,7 +181,7 @@ func serverScheme(cfg *config.ServerConfig) string {
 	return "https"
 }
 
-// handleVNCHandoff, on the VNC host, trades a handoff code for the VNC
+// handleVNCHandoff, on the sign-in host, trades a handoff code for the
 // host's own cookie.
 func handleVNCHandoff(w http.ResponseWriter, r *http.Request, cfg *config.ServerConfig) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -188,16 +190,16 @@ func handleVNCHandoff(w http.ResponseWriter, r *http.Request, cfg *config.Server
 	now := time.Now()
 	g, ok := crypt.OpenVNCGrant(cfg.EncryptionKey, r.Host, r.URL.Query().Get("code"))
 	if !ok || g.Kind != crypt.VNCGrantHandoff || now.After(time.Unix(g.Expires, 0)) {
-		http.Error(w, "VNC sign-in link is invalid or has expired", http.StatusBadRequest)
+		http.Error(w, "Sign-in link is invalid or has expired", http.StatusBadRequest)
 		return
 	}
 	if !usedVNCHandoffs.first(g.Nonce, time.Unix(g.Expires, 0).Add(time.Minute), now) {
-		http.Error(w, "VNC sign-in link has already been used", http.StatusBadRequest)
+		http.Error(w, "Sign-in link has already been used", http.StatusBadRequest)
 		return
 	}
 
 	if !liveSession(g.SessionId) {
-		http.Error(w, "VNC sign-in link is invalid or has expired", http.StatusBadRequest)
+		http.Error(w, "Sign-in link is invalid or has expired", http.StatusBadRequest)
 		return
 	}
 
@@ -227,18 +229,18 @@ func liveSession(id string) bool {
 	return err == nil && session != nil && !session.IsDeleted && session.ExpiresAfter.After(time.Now().UTC())
 }
 
-// isWildcardVNCHost reports whether host is a VNC host under the server's
+// isSignInHost reports whether host is a VNC or code-server host under the server's
 // wildcard domain, so knot never mints a handoff for, or redirects to, any
 // other host.
-func isWildcardVNCHost(cfg *config.ServerConfig, host string) bool {
-	if host == "" || !isVNCSubdomain(host) {
+func isSignInHost(cfg *config.ServerConfig, host string) bool {
+	if host == "" || !isSignInSubdomain(host) {
 		return false
 	}
 	name := host
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		name = h
 	}
-	domain := strings.TrimPrefix(strings.TrimPrefix(cfg.WildcardDomain, "*"), ".")
+	domain := cfg.WildcardHostDomain()
 	label, rest, _ := strings.Cut(name, ".")
 	return domain != "" && label != "" && strings.EqualFold(rest, domain) && !strings.ContainsAny(host, "/\\@?#")
 }
