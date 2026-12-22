@@ -74,7 +74,7 @@ var ListCmd = &cli.Command{
 				TemplateName: space.TemplateName,
 				Zone:         space.Zone,
 				Status:       spaceStatus(space.IsRemote, space.IsDeployed, space.IsPending, space.IsDeleting),
-				Ports:        spacePorts(space.HttpPorts, space.TcpPorts),
+				Ports:        spacePorts(space.HttpPorts, space.TcpPorts, space.DefaultHttpPort),
 			}
 
 			if space.PoolId != "" {
@@ -149,9 +149,20 @@ func spaceStatus(isRemote, isDeployed, isPending, isDeleting bool) string {
 	return status
 }
 
-func spacePorts(httpPorts, tcpPorts map[string]string) string {
+// spacePorts lists a space's ports, the default web port first.
+func spacePorts(httpPorts, tcpPorts map[string]string, defaultPort string) string {
 	ports := make([]string, 0)
+	if desc, ok := httpPorts[defaultPort]; ok {
+		if defaultPort == desc {
+			ports = append(ports, fmt.Sprintf("%s (default)", defaultPort))
+		} else {
+			ports = append(ports, fmt.Sprintf("%s (%s, default)", desc, defaultPort))
+		}
+	}
 	for port, desc := range httpPorts {
+		if port == defaultPort {
+			continue
+		}
 		if port == desc {
 			ports = append(ports, port)
 		} else {

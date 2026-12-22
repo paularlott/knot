@@ -11,10 +11,12 @@ import (
 // Pass a nil oldSpace with a non-nil newSpace to signal creation.
 func CheckSpaceLifecycleEvents(oldSpace, newSpace *model.Space) {
 	if oldSpace == nil && newSpace != nil {
+		urls, defaultURL := SpaceTemplateURLs(newSpace)
 		RaiseSystemEvent("space.created", newSpace.Id, newSpace.UserId, map[string]interface{}{
 			"space_name":        newSpace.Name,
 			"space_id":          newSpace.Id,
-			"space_urls":        resolveSpaceURLs(newSpace),
+			"space_urls":        urls,
+			"space_default_url": defaultURL,
 			"template_id":       newSpace.TemplateId,
 			"startup_script_id": newSpace.StartupScriptId,
 		})
@@ -37,12 +39,14 @@ func CheckSpaceLifecycleEvents(oldSpace, newSpace *model.Space) {
 	oldStarted := oldSpace.IsDeployed && !oldSpace.IsPending
 	newStarted := newSpace.IsDeployed && !newSpace.IsPending
 	if !oldStarted && newStarted {
+		urls, defaultURL := SpaceTemplateURLs(newSpace)
 		RaiseSystemEvent("space.started", newSpace.Id, newSpace.UserId, map[string]interface{}{
-			"space_name": newSpace.Name,
-			"space_id":   newSpace.Id,
-			"space_urls": resolveSpaceURLs(newSpace),
-			"node_id":    newSpace.NodeId,
-			"started_at": newSpace.StartedAt.UTC().Format(time.RFC3339Nano),
+			"space_name":        newSpace.Name,
+			"space_id":          newSpace.Id,
+			"space_urls":        urls,
+			"space_default_url": defaultURL,
+			"node_id":           newSpace.NodeId,
+			"started_at":        newSpace.StartedAt.UTC().Format(time.RFC3339Nano),
 		})
 	}
 

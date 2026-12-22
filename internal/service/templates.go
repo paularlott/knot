@@ -126,16 +126,8 @@ func (s *TemplateService) CreateTemplate(template *model.Template, user *model.U
 	}
 
 	// Validate ports
-	for _, port := range template.Ports {
-		if port.Name == "" || strings.ContainsAny(port.Name, "=,") {
-			return fmt.Errorf("port name is required and must not contain '=' or ','")
-		}
-		if port.Port < 1 || port.Port > 65535 {
-			return fmt.Errorf("port number must be between 1 and 65535")
-		}
-		if port.Protocol != "tcp" && port.Protocol != "http" && port.Protocol != "https" && port.Protocol != "shared" {
-			return fmt.Errorf("port protocol must be one of tcp, http, https, shared")
-		}
+	if err := ValidateTemplatePorts(template.Ports); err != nil {
+		return err
 	}
 
 	// Validate port forward wiring: references must be well formed so the
@@ -209,16 +201,8 @@ func (s *TemplateService) UpdateTemplate(template *model.Template, user *model.U
 	}
 
 	// Validate ports
-	for _, port := range template.Ports {
-		if port.Name == "" || strings.ContainsAny(port.Name, "=,") {
-			return fmt.Errorf("port name is required and must not contain '=' or ','")
-		}
-		if port.Port < 1 || port.Port > 65535 {
-			return fmt.Errorf("port number must be between 1 and 65535")
-		}
-		if port.Protocol != "tcp" && port.Protocol != "http" && port.Protocol != "https" && port.Protocol != "shared" {
-			return fmt.Errorf("port protocol must be one of tcp, http, https, shared")
-		}
+	if err := ValidateTemplatePorts(template.Ports); err != nil {
+		return err
 	}
 
 	// Validate port forward wiring: references must be well formed so the
@@ -405,6 +389,35 @@ func (s *TemplateService) validateGroups(groups []string) error {
 		if _, err := db.GetGroup(groupId); err != nil {
 			return fmt.Errorf("group %s does not exist", groupId)
 		}
+	}
+	return nil
+}
+
+// ValidateTemplatePorts checks a template's ports: each has a name, a port
+// number and a known protocol, and at most one http or https port is
+// marked as the default web port.
+func ValidateTemplatePorts(ports []model.TemplatePort) error {
+	defaultName := ""
+	for _, port := range ports {
+		if port.Name == "" || strings.ContainsAny(port.Name, "=,") {
+			return fmt.Errorf("port name is required and must not contain '=' or ','")
+		}
+		if port.Port < 1 || port.Port > 65535 {
+			return fmt.Errorf("port number must be between 1 and 65535")
+		}
+		if port.Protocol != "tcp" && port.Protocol != "http" && port.Protocol != "https" && port.Protocol != "shared" {
+			return fmt.Errorf("port protocol must be one of tcp, http, https, shared")
+		}
+		if !port.Default {
+			continue
+		}
+		if !port.IsWeb() {
+			return fmt.Errorf("port %s is %s: only an http or https port can be the default web port", port.Name, port.Protocol)
+		}
+		if defaultName != "" {
+			return fmt.Errorf("only one port can be the default web port, but %s and %s are both marked default", defaultName, port.Name)
+		}
+		defaultName = port.Name
 	}
 	return nil
 }

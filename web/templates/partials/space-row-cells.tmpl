@@ -86,7 +86,7 @@
       <!-- Single HTTP port -->
       <template x-if="(!s.tcp_ports || !Object.entries(s.tcp_ports).length) && (s.http_ports && Object.entries(s.http_ports).length == 1) && !(s.alt_names && s.alt_names.length)">
         <div x-data class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
-          <button type="button" @click="openWindowForPort(s.username, s.space_id, s.pool_name || s.name, Object.entries(s.http_ports)[0][0])" class="cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg p-1.5">
+          <button type="button" @click="openWindowForPort(s.username, s.space_id, s.pool_name || s.name, primaryHttpPort(s), s.user_subdomains)" class="cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg p-1.5">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6" aria-hidden="true" ><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418" /></svg>
             <span class="sr-only" x-text="Object.entries(s.http_ports)[0][1]"></span>
           </button>
@@ -104,7 +104,7 @@
           <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak>Ports</div>
           <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white divide-y divide-gray-100 rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 dark:divide-gray-600 block whitespace-nowrap" x-cloak>
             <template x-for="entry in getHttpPortEntries(s)" :key="entry.name + '-' + entry.key">
-              <button type="button" x-text="entry.label" @click="$refs.panel.close(); openWindowForPort(s.username, s.space_id, entry.name, entry.key)" class="nav-item text-sm px-4 w-full"></button>
+              <button type="button" x-text="entry.label" @click="$refs.panel.close(); openWindowForPort(s.username, s.space_id, entry.name, entry.key, s.user_subdomains)" class="nav-item text-sm px-4 w-full"></button>
             </template>
             <hr x-show="Object.entries(s.http_ports || {}).length && Object.entries(s.tcp_ports || {}).length" class="my-2" role="separator" />
             <template x-for="[key, value] in Object.entries(s.tcp_ports || {})" :key="key">

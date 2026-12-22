@@ -20,6 +20,7 @@ type EventRenderData struct {
 	Username     string
 	PoolName     string
 	PortURLs     map[string]string
+	DefaultURL   string // the URL of the space's default web port
 	CustomFields map[string]string
 	Payload      map[string]interface{}
 	Ts           hlc.Timestamp
@@ -91,9 +92,10 @@ func RenderEventTemplate(bodyTemplate string, data *EventRenderData) ([]byte, er
 			"data": data.Payload,
 		},
 		"space": map[string]interface{}{
-			"id":   data.SpaceId,
-			"name": data.SpaceName,
-			"urls": data.PortURLs,
+			"id":          data.SpaceId,
+			"name":        data.SpaceName,
+			"urls":        data.PortURLs,
+			"default_url": data.DefaultURL,
 		},
 		"actor": map[string]interface{}{
 			"id":       data.ActorId,

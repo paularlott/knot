@@ -1,6 +1,8 @@
 // Package hostlabel makes the first label of a space's web hostnames,
-// <user>--<name>--<port>, fit the 63 characters DNS allows a label: a
-// longer label is never resolved, so the space could not be reached.
+// <user>--<name>--<port>, <user>--<name> for its default web port, or
+// <name>--<port> and <name> under a per-user subdomain, fit the 63
+// characters DNS allows a label: a longer label is never resolved, so the
+// space could not be reached.
 //
 // A label that fits is the names as they are, lowercased. One that does
 // not keeps as much of the space's, alt name's or pool's name as fits,
@@ -29,6 +31,42 @@ func Label(user, name, port string) string {
 		return full
 	}
 	return user + "--" + short(name, MaxLen-len(user)-len(port)-4) + "--" + port
+}
+
+// DefaultLabel is the label of the host for the default web port of a
+// user's space, alt name or pool: <user>--<name>.
+func DefaultLabel(user, name string) string {
+	user, name = strings.ToLower(user), strings.ToLower(name)
+	full := user + "--" + name
+	if len(full) <= MaxLen {
+		return full
+	}
+	return user + "--" + short(name, MaxLen-len(user)-2)
+}
+
+// UserLabel is the first label of a host under a user's own subdomain,
+// <name>--<port>.<user>.<domain>, or just <name> for the default web port
+// when port is empty.
+func UserLabel(name, port string) string {
+	name, port = strings.ToLower(name), strings.ToLower(port)
+	if port == "" {
+		if len(name) <= MaxLen {
+			return name
+		}
+		return short(name, MaxLen)
+	}
+	full := name + "--" + port
+	if len(full) <= MaxLen {
+		return full
+	}
+	return short(name, MaxLen-len(port)-2) + "--" + port
+}
+
+// UserSubdomain says whether a username can be a DNS label of its own, as
+// the per-user hosts <name>.<user>.<domain> need: no dot and at most 63
+// characters.
+func UserSubdomain(user string) bool {
+	return user != "" && len(user) <= MaxLen && !strings.Contains(user, ".")
 }
 
 // short is name in at most max characters: as much of it as fits, then a

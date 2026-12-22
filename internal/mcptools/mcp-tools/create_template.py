@@ -22,6 +22,7 @@ with_run_command = tool.get_bool("with_run_command", False)
 active = tool.get_bool("active", True)
 compute_units = tool.get_int("compute_units", 0)
 storage_units = tool.get_int("storage_units", 0)
+default_port = tool.get_int("default_port", 0)
 
 if not name:
     tool.return_error("name is required")
@@ -76,6 +77,16 @@ for port in port_args:
         tool.return_error("port protocol must be http, https, or tcp (got: %s)" % protocol)
 
     ports.append({"name": port_name, "port": port_number, "protocol": protocol})
+
+if default_port:
+    marked = False
+    for p in ports:
+        if p["port"] == default_port and p["protocol"] in ("http", "https"):
+            p["default"] = True
+            marked = True
+            break
+    if not marked:
+        tool.return_error("default_port %d is not one of the http/https ports" % default_port)
 
 job = ""
 volumes = ""

@@ -24,6 +24,8 @@ The `knot.server` library exposes server-wide information: the server's settings
 |----------|-------------|
 | `info()` | Get server-wide information |
 | `host_label(user, name, port)` | The first label of a space's web port host |
+| `default_host_label(user, name)` | The first label of a space's default web port host |
+| `user_host_label(name, port="")` | The first label of a space's per-user host |
 | `ping()` | Check the server is reachable and the credentials work |
 | `cluster_info()` | List the cluster's server nodes |
 | `search(query)` | Search everything you may see by name |
@@ -67,6 +69,43 @@ import knot.server as server
 
 domain = server.info()["wildcard_domain"].lstrip("*")
 url = "https://" + server.host_label("alice", "web-app", 8080) + domain
+```
+
+---
+
+## default_host_label(user, name)
+
+The first label of the host a space's default web port is reached at, before the wildcard domain: `<user>--<name>`, lowercased and shortened as `host_label` does. The default web port is the template's http or https port marked `default`, or its first http or https port; for a space whose template declares none, the agent's first `--http-port`.
+
+**Parameters:**
+- `user` (string): The username of the space's owner
+- `name` (string): The space's name, one of its alt names, or a pool's name
+
+**Returns:** `string` - The label, such as `alice--web-app`
+
+---
+
+## user_host_label(name, port="")
+
+The first label of a space's host under its owner's own subdomain, for owners the server's `user_subdomains` setting gives per-user hosts (`knot.space.get()` returns `user_subdomains` as `True`): `<name>--<port>`, or `<name>` for the default web port when `port` is empty. The owner's username and the wildcard domain follow it. Shortened as `host_label` does when longer than 63 characters.
+
+**Parameters:**
+- `name` (string): The space's name, one of its alt names, or a pool's name
+- `port` (int or string, optional): The port number; empty for the default web port
+
+**Returns:** `string` - The label, such as `web-app--8080`
+
+```python
+import knot.server as server
+import knot.space as space
+
+s = space.get("web-app")
+domain = server.info()["wildcard_domain"].lstrip("*")
+if s["user_subdomains"]:
+    url = "https://" + server.user_host_label("web-app") + "." + s["username"].lower() + domain
+else:
+    url = "https://" + server.default_host_label(s["username"], "web-app") + domain
+# The server works these out too: s["default_url"] and s["http_urls"]
 ```
 
 ---

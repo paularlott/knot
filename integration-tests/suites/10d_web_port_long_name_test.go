@@ -42,7 +42,9 @@ func TestWebPortLongSpaceName(t *testing.T) {
 		t.Fatalf("the name is too short to test with: %d characters", len(full))
 	}
 	space := harness.CreateSpace(t, admin.Client, name, tmpl, admin.Id)
-	harness.DeleteSpaceAsync(t, admin.Client, space)
+	// Synchronous: this test owns its server, which t.Cleanup(s.Stop) stops
+	// right after (LIFO), so the delete must finish first.
+	t.Cleanup(func() { harness.DeleteSpaceAndWait(t, admin.Client, space) })
 	harness.WaitForSpaceReady(t, s, admin.Client, space)
 
 	harness.RunCommand(t, admin.Client, space, 30, "sh", "-c", "mkdir -p /tmp/www && echo long-name-ok > /tmp/www/index.html && cd /tmp/www && (nohup python3 -m http.server 8080 >/dev/null 2>&1 &)")

@@ -112,6 +112,20 @@ var ServerCmd = &cli.Command{
 			DefaultValue: "",
 		},
 		&cli.StringFlag{
+			Name:         "user-subdomains",
+			Usage:        "Serve spaces' web ports at per-user hosts, <space>.<user>.<wildcard domain>: off, on (all users) or group (members of user-subdomain-group).",
+			ConfigPath:   []string{"server.user_subdomains"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_SUBDOMAINS"},
+			DefaultValue: "off",
+		},
+		&cli.StringFlag{
+			Name:         "user-subdomain-group",
+			Usage:        "The group whose members get per-user hosts when user-subdomains is group.",
+			ConfigPath:   []string{"server.user_subdomain_group"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_SUBDOMAIN_GROUP"},
+			DefaultValue: "",
+		},
+		&cli.StringFlag{
 			Name:         "encrypt",
 			Usage:        "The encryption key to use for encrypting stored variables.",
 			ConfigPath:   []string{"server.encrypt"},
@@ -1319,6 +1333,14 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		tunnel_server.Routes(routes)
 	}
 
+	// A tunnel is reached at <user>--<name> under the tunnel domain, the
+	// same shape as a space's default web port host under the wildcard
+	// domain, so when the two domains are one, a tunnel and a space with the
+	// same name clash and the tunnel wins.
+	if cfg.TunnelDomain != "" && cfg.WildcardDomain != "" && strings.EqualFold(strings.TrimPrefix(cfg.TunnelDomain, "."), cfg.WildcardHostDomain()) {
+		logger.Warn("the tunnel domain is the wildcard domain: a space's default web port host <user>--<space> has the shape of a tunnel's host <user>--<name>, and tunnels take precedence", "domain", cfg.WildcardHostDomain())
+	}
+
 	// Check if listen and tunnel addresses are the same
 	listenAddr := util.FixListenAddress(cfg.Listen)
 	tunnelAddr := util.FixListenAddress(cfg.ListenTunnel)
@@ -1348,8 +1370,14 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 			if host, _, err := net.SplitHostPort(wildcardDomain); err == nil {
 				wildcardDomain = host
 			}
-			// Create a regex to match the wildcard domain
-			wildcardMatch = regexp.MustCompile("^[a-zA-Z0-9-]+" + strings.TrimLeft(strings.Replace(wildcardDomain, ".", "\\.", -1), "*") + "$")
+			// Create a regex to match the wildcard domain; with per-user
+			// subdomains a host may also hold the username as a second label,
+			// <space>.<user>.<domain>.
+			labels := "[a-zA-Z0-9-]+"
+			if cfg.UserSubdomainsEnabled() {
+				labels = "[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)?"
+			}
+			wildcardMatch = regexp.MustCompile("^" + labels + strings.TrimLeft(strings.Replace(wildcardDomain, ".", "\\.", -1), "*") + "$")
 		}
 
 		// Get our hostname without port if present
@@ -1739,6 +1767,8 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		URL:                    cmd.GetString("url"),
 		AgentEndpoint:          cmd.GetString("agent-endpoint"),
 		WildcardDomain:         cmd.GetString("wildcard-domain"),
+		UserSubdomains:         cmd.GetString("user-subdomains"),
+		UserSubdomainGroup:     cmd.GetString("user-subdomain-group"),
 		HTMLPath:               cmd.GetString("html-path"),
 		TemplatePath:           cmd.GetString("template-path"),
 		AgentPath:              cmd.GetString("agent-path"),
@@ -1960,6 +1990,13 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		if !strings.HasPrefix(serverCfg.TunnelDomain, ".") {
 			serverCfg.TunnelDomain = "." + serverCfg.TunnelDomain
 		}
+	}
+
+	// Per-user web hosts: off, on or group, and group needs a group name.
+	if mode, err := config.NormalizeUserSubdomains(serverCfg.UserSubdomains, serverCfg.UserSubdomainGroup); err != nil {
+		log.Fatal("invalid user subdomains setting", "error", err)
+	} else {
+		serverCfg.UserSubdomains = mode
 	}
 
 	// If tunnel server not given then use the instances url as the tunnel server

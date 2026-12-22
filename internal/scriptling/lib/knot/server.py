@@ -175,7 +175,63 @@ def host_label(user, name, port):
     full = user + "--" + name + "--" + port
     if len(full) <= _MAX_LABEL:
         return full
-    keep = min(_MAX_LABEL - len(user) - len(port) - 4 - _HASH_LEN - 1, len(name))
+    return user + "--" + _short(name, _MAX_LABEL - len(user) - len(port) - 4) + "--" + port
+
+
+def _short(name, max_len):
+    """name in at most max_len characters: as much as fits, then a hyphen
+    and the hash of all of it."""
+    keep = min(max_len - _HASH_LEN - 1, len(name))
     if keep < 1:
         keep = 1
-    return user + "--" + name[:keep].rstrip("-") + "-" + _name_hash(name) + "--" + port
+    return name[:keep].rstrip("-") + "-" + _name_hash(name)
+
+
+def default_host_label(user, name):
+    """The first label of the host a space's default web port is reached
+    at, before the wildcard domain: "<user>--<name>", lowercased, shortened
+    as host_label does when longer than DNS allows.
+
+    The default web port is the template's http/https port marked default,
+    else its first http/https port.
+
+    Args:
+        user: The username of the space's owner
+        name: The space's name, one of its alt names, or a pool's name
+
+    Returns:
+        The label, e.g. "alice--web-app"; with the wildcard domain,
+        https://alice--web-app.knot.example.com
+    """
+    user, name = str(user).lower(), str(name).lower()
+    full = user + "--" + name
+    if len(full) <= _MAX_LABEL:
+        return full
+    return user + "--" + _short(name, _MAX_LABEL - len(user) - 2)
+
+
+def user_host_label(name, port=""):
+    """The first label of a host under the owner's own subdomain, used when
+    the server's user_subdomains setting gives the owner per-user hosts
+    (a space's user_subdomains is True): "<name>--<port>", or "<name>" for
+    the default web port when port is empty. The owner's username and the
+    wildcard domain follow it.
+
+    Args:
+        name: The space's name, one of its alt names, or a pool's name
+        port: The port number; empty for the default web port
+
+    Returns:
+        The label, e.g. "web-app--8080"; with the username and the wildcard
+        domain, https://web-app--8080.alice.knot.example.com
+    """
+    name = str(name).lower()
+    port = str(port).lower() if port else ""
+    if not port:
+        if len(name) <= _MAX_LABEL:
+            return name
+        return _short(name, _MAX_LABEL)
+    full = name + "--" + port
+    if len(full) <= _MAX_LABEL:
+        return full
+    return _short(name, _MAX_LABEL - len(port) - 2) + "--" + port
