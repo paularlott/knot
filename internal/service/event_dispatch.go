@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -23,6 +24,7 @@ import (
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/methods"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/util/netguard"
 	"github.com/paularlott/scriptling/conversion"
 	"github.com/paularlott/scriptling/object"
 )
@@ -124,15 +126,16 @@ func GetEventDispatcher() *EventDispatcher {
 			subscriptions:     make(map[string][]*JSONRPCSubscription),
 			pendingDeliveries: make(map[string]int),
 			httpClient: &http.Client{
-				Timeout: WebhookTimeout,
+				Timeout:   WebhookTimeout,
+				Transport: netguard.DefaultTransport(),
 			},
 			insecureClient: &http.Client{
 				Timeout: WebhookTimeout,
-				Transport: &http.Transport{
+				Transport: netguard.Guard(&http.Transport{
 					TLSClientConfig: &tls.Config{
 						InsecureSkipVerify: true,
 					},
-				},
+				}, net.Dialer{}),
 			},
 		}
 

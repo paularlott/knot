@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -13,9 +15,11 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
+	"github.com/paularlott/knot/internal/util/netguard"
 
 	"github.com/paularlott/lmchatkit"
 	"github.com/paularlott/mcp"
+	"github.com/paularlott/mcp/pool"
 )
 
 // Compile-time checks: remoteServerProvider is used as all three of these.
@@ -430,6 +434,19 @@ func (m *remoteServerManager) prune() {
 	}
 }
 
+// userServerPool is the connections to users' servers: the mcp library's own
+// pool settings, kept from cloud metadata services. Servers in the server's
+// configuration use the library's pool.
+var userServerPool = sync.OnceValue(func() pool.HTTPPool {
+	settings := pool.GetPoolConfig()
+	p := pool.NewPool(&settings)
+	netguard.Guard(p.GetHTTPClient().Transport.(*http.Transport), net.Dialer{})
+	return p
+})
+
+// userTokenClient sends the token requests of users' servers.
+var userTokenClient = &http.Client{Transport: netguard.DefaultTransport()}
+
 func createClient(server *model.MCPServer) (*mcp.Client, error) {
 	// stdio server
 	if server.Command != "" {
@@ -451,12 +468,12 @@ func createClient(server *model.MCPServer) (*mcp.Client, error) {
 		// it is reached at. knot stores tokens obtained elsewhere and runs no
 		// discovery of its own, so the URL is the resource it knows.
 		auth = mcp.NewOAuth2RefreshTokenAuth(server.OAuthTokenURL, server.OAuthClientID, server.OAuthAccessToken, server.OAuthRefreshToken,
-			mcp.WithResource(normalizedURL))
+			mcp.WithResource(normalizedURL), mcp.WithHTTPClient(userTokenClient))
 	} else if server.Token != "" {
 		auth = mcp.NewBearerTokenAuth(server.Token)
 	}
 
-	client := mcp.NewClient(normalizedURL, auth, server.Namespace)
+	client := mcp.NewClientWithPool(normalizedURL, auth, server.Namespace, userServerPool())
 
 	// Notifications are always enabled — list_changed events keep tool caches fresh.
 	client.EnableNotifications()
