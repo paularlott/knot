@@ -59,6 +59,13 @@ func (db *PostgresDriver) GetStackDefinitions() ([]*model.StackDefinition, error
 	return defs, err
 }
 
+func (db *PostgresDriver) GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) {
+	var defs []*model.StackDefinition
+
+	err := db.read("stack_definitions", &defs, nil, "TRUE ORDER BY name")
+	return defs, err
+}
+
 func (db *PostgresDriver) GetStackDefinitionsByUserId(userId string) ([]*model.StackDefinition, error) {
 	var defs []*model.StackDefinition
 

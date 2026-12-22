@@ -174,6 +174,7 @@ type DbDriver interface {
 	DeleteStackDefinition(def *model.StackDefinition) error
 	GetStackDefinition(id string) (*model.StackDefinition, error)
 	GetStackDefinitions() ([]*model.StackDefinition, error)
+	GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) // for syncing with other servers, never for a list
 	GetStackDefinitionsByUserId(userId string) ([]*model.StackDefinition, error)
 	GetStackDefinitionByName(name string, userId string) (*model.StackDefinition, error)
 

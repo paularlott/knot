@@ -140,7 +140,7 @@ func (c *Cluster) runLeafClient(originServer, originToken string) {
 		}
 	}
 
-	stackDefs, err := db.GetStackDefinitions()
+	stackDefs, err := db.GetStackDefinitionsWithDeleted()
 	if err != nil {
 		c.logger.WithError(err).Error("error while getting stack definitions from database:")
 	} else {

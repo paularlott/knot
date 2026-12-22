@@ -15,7 +15,8 @@ import (
 
 // leafPayload returns the copies of a list of records to send to user's leaf,
 // or nil if there is nothing to send. A type it doesn't know is never sent.
-func leafPayload(user *model.User, payload interface{}) interface{} {
+// systemScripts are the ids of the scripts the user's templates run.
+func leafPayload(user *model.User, systemScripts map[string]bool, payload interface{}) interface{} {
 	switch records := payload.(type) {
 	case *[]*model.Group:
 		return leafRecords(user, *records, leafGroup)
@@ -26,7 +27,9 @@ func leafPayload(user *model.User, payload interface{}) interface{} {
 	case *[]*model.TemplateVar:
 		return leafRecords(user, *records, leafTemplateVar)
 	case *[]*model.Script:
-		return leafRecords(user, *records, leafScript)
+		return leafRecords(user, *records, func(user *model.User, script *model.Script) *model.Script {
+			return leafScript(user, systemScripts, script)
+		})
 	case *[]*model.Skill:
 		return leafRecords(user, *records, leafSkill)
 	case *[]*model.Command:
@@ -101,6 +104,23 @@ func leafTemplate(user *model.User, template *model.Template) *model.Template {
 	return &model.Template{Id: template.Id, Name: template.Id, IsDeleted: true, CreatedAt: template.CreatedAt, UpdatedAt: template.UpdatedAt}
 }
 
+// leafSystemScripts returns the ids of the scripts run by the templates that
+// user's leaf is sent.
+func leafSystemScripts(user *model.User, templates []*model.Template) map[string]bool {
+	ids := map[string]bool{}
+	for _, template := range templates {
+		if leafTemplate(user, template).IsDeleted {
+			continue
+		}
+		for _, id := range []string{template.StartupScriptId, template.ShutdownScriptId} {
+			if id != "" {
+				ids[id] = true
+			}
+		}
+	}
+	return ids
+}
+
 // leafTemplateVar: variables have no groups. Protected ones are sent in clear,
 // as the leaf needs them to start spaces.
 func leafTemplateVar(_ *model.User, templateVar *model.TemplateVar) *model.TemplateVar {
@@ -111,9 +131,20 @@ func leafTemplateVar(_ *model.User, templateVar *model.TemplateVar) *model.Templ
 	return &model.TemplateVar{Id: templateVar.Id, Name: templateVar.Id, IsDeleted: true, CreatedAt: templateVar.CreatedAt, UpdatedAt: templateVar.UpdatedAt}
 }
 
-func leafScript(user *model.User, script *model.Script) *model.Script {
+// leafScript: a script the user can't see is still sent if one of their
+// templates runs it, as knot runs those whoever the space belongs to. It goes
+// without its name, description and type, so it isn't found as a script, library
+// or tool, and with its owner, groups and zones, so it stays refused by id.
+func leafScript(user *model.User, systemScripts map[string]bool, script *model.Script) *model.Script {
 	if !script.IsDeleted && script.IsValidForZone(model.LeafNodeZone) && leafVisible(user, script.UserId, script.Groups) {
 		return script
+	}
+	if !script.IsDeleted && systemScripts[script.Id] {
+		return &model.Script{
+			Id: script.Id, Name: script.Id, UserId: script.UserId, Groups: script.Groups, Zones: script.Zones,
+			Content: script.Content, Active: script.Active, ScriptType: "script",
+			CreatedAt: script.CreatedAt, UpdatedAt: script.UpdatedAt,
+		}
 	}
 	return &model.Script{Id: script.Id, Name: script.Id, IsDeleted: true, CreatedAt: script.CreatedAt, UpdatedAt: script.UpdatedAt}
 }

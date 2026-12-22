@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/paularlott/knot/internal/cluster/leafmsg"
+	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 
 	"github.com/google/uuid"
@@ -29,7 +30,8 @@ type leafSession struct {
 	user  *model.User // replaced, under leafSessionMux, when the user changes
 	token *model.Token
 
-	globalSinks bool // whether the last full sync included the global event sinks
+	systemScripts map[string]bool // the scripts its templates run, see leafSystemScripts
+	globalSinks   bool            // whether the last full sync included the global event sinks
 }
 
 func (s *leafSession) SendMessage(msgType leafmsg.MessageType, payload interface{}) {
@@ -100,19 +102,55 @@ func (c *Cluster) unregisterLeaf(session *leafSession) {
 // sendToLeafNodes sends each leaf its user's view of a list of records, see
 // leafPayload.
 func (c *Cluster) sendToLeafNodes(msgType leafmsg.MessageType, payload interface{}) {
-	c.leafSessionMux.RLock()
-	defer c.leafSessionMux.RUnlock()
+	c.leafSessionMux.Lock()
+	defer c.leafSessionMux.Unlock()
+
+	var templates []*model.Template
+	if msgType == leafmsg.MessageGossipTemplate {
+		var err error
+		if templates, err = database.GetInstance().GetTemplates(); err != nil {
+			c.logger.WithError(err).Error("error while getting templates for leaf:")
+		}
+	}
 
 	for _, session := range c.leafSessions {
 		if !session.user.Active || session.user.IsDeleted {
 			continue
 		}
-		if view := leafPayload(session.user, payload); view != nil {
+
+		// A script goes before a template that starts to run it, and is removed
+		// after the last one that did.
+		before := session.systemScripts
+		if templates != nil {
+			session.systemScripts = leafSystemScripts(session.user, templates)
+			c.sendScriptsNotIn(session, session.systemScripts, before)
+		}
+		if view := leafPayload(session.user, session.systemScripts, payload); view != nil {
 			session.SendMessage(msgType, view)
 		}
+		c.sendScriptsNotIn(session, before, session.systemScripts)
+
 		// A change to a role can change which event sinks its holders see
 		if msgType == leafmsg.MessageGossipRole && session.globalSinks != leafSeesGlobalSinks(session.user) {
 			go c.handleLeafFullSync(session)
+		}
+	}
+}
+
+// sendScriptsNotIn sends a leaf its user's view of the scripts in ids that
+// aren't in others.
+func (c *Cluster) sendScriptsNotIn(session *leafSession, ids, others map[string]bool) {
+	for id := range ids {
+		if others[id] {
+			continue
+		}
+		script, err := database.GetInstance().GetScript(id)
+		if err != nil || script == nil {
+			c.logger.Warn("script of a template not found", "script_id", id)
+			continue
+		}
+		if view := leafPayload(session.user, session.systemScripts, &[]*model.Script{script}); view != nil {
+			session.SendMessage(leafmsg.MessageGossipScript, view)
 		}
 	}
 }

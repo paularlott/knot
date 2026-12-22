@@ -59,6 +59,13 @@ func (db *MySQLDriver) GetStackDefinitions() ([]*model.StackDefinition, error) {
 	return defs, err
 }
 
+func (db *MySQLDriver) GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) {
+	var defs []*model.StackDefinition
+
+	err := db.read("stack_definitions", &defs, nil, "1 ORDER BY name")
+	return defs, err
+}
+
 func (db *MySQLDriver) GetStackDefinitionsByUserId(userId string) ([]*model.StackDefinition, error) {
 	var defs []*model.StackDefinition
 

@@ -5,6 +5,7 @@ import (
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/cluster/leafmsg"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/sse"
@@ -106,7 +107,9 @@ func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 
 	for _, script := range scripts {
 		if localScript, ok := localScriptsMap[script.Id]; ok {
-			if supersedes(script.UpdatedAt, localScript.UpdatedAt, script.IsDeleted, localScript.IsDeleted) {
+			// A leaf can be sent the same script with or without its name, see leafScript
+			renamed := config.GetServerConfig().LeafNode && script.UpdatedAt == localScript.UpdatedAt && script.Name != localScript.Name
+			if renamed || supersedes(script.UpdatedAt, localScript.UpdatedAt, script.IsDeleted, localScript.IsDeleted) {
 				if err := db.SaveScript(script, nil); err != nil {
 					c.logger.Error("Failed to update script", "error", err, "name", script.Name)
 				}

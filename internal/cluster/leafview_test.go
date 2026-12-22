@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"fmt"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/shamaton/msgpack/v3"
 )
 
@@ -56,6 +56,9 @@ func (s *sent) add(t *testing.T, msg *leafSessionMsg) {
 	for _, r := range records {
 		// Each type names its id its own way: id, script_id, ...
 		for key, id := range r {
+			if key == "startup_script_id" || key == "shutdown_script_id" {
+				continue
+			}
 			if key == "id" || strings.HasSuffix(key, "_id") && !strings.HasSuffix(key, "user_id") {
 				s.records[fmt.Sprint(id)] = r
 				s.deleted[fmt.Sprint(id)] = r["is_deleted"] == true
@@ -249,10 +252,6 @@ func TestLeafFullSyncSendsOnlyWhatUserSees(t *testing.T) {
 		saveRecord(t, r)
 	}
 	c.handleLeafFullSync(session)
-
-	// The database doesn't list deleted stack definitions, so a full sync can't
-	// include them.
-	withheld = slices.DeleteFunc(withheld, func(r interface{}) bool { return recordId(r) == "stack-deleted" })
 	checkSent(t, drain(t, session), visible, withheld)
 }
 
@@ -379,7 +378,7 @@ func TestLeafMergeAtSameTime(t *testing.T) {
 	at := hlc.Now()
 	script := &model.Script{Id: "s", Name: "s", Content: "content", Groups: []string{"mine"}, Active: true, UpdatedAt: at}
 	for _, to := range []*model.User{user, nobody, user} {
-		if err := c.mergeScripts([]*model.Script{leafScript(to, script)}); err != nil {
+		if err := c.mergeScripts([]*model.Script{leafScript(to, nil, script)}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := db.GetScript("s")
@@ -410,5 +409,152 @@ func TestLeafMergeAtSameTime(t *testing.T) {
 	}
 	if got, err := db.GetTemplate("t"); err != nil || got.IsDeleted || got.Job != "the job" {
 		t.Errorf("template in use: %+v, %v", got, err)
+	}
+}
+
+// The scripts a leaf's templates run reach it whoever may see them, in time
+// for the template that starts to run one, and go with the last that did.
+func TestLeafGetsItsTemplatesScripts(t *testing.T) {
+	c, session, _ := leafFixture(t)
+	db := database.GetInstance()
+	script := func(id, content string) *model.Script {
+		return &model.Script{Id: id, Name: "name-" + id, Description: "name-" + id, Content: content, Groups: []string{"theirs"}, Active: true, ScriptType: "lib", UpdatedAt: hlc.Now()}
+	}
+	for _, id := range []string{"sys-a", "sys-b", "sys-c", "sys-unused"} {
+		saveRecord(t, script(id, "content"))
+	}
+	template := &model.Template{Id: "sys-t", Name: "sys-t", StartupScriptId: "sys-a", ShutdownScriptId: "sys-b", Active: true, UpdatedAt: hlc.Now()}
+	saveRecord(t, template)
+
+	sentScripts := func(s *sent, want map[string]bool) {
+		t.Helper()
+		for _, id := range []string{"sys-a", "sys-b", "sys-c", "sys-unused"} {
+			deleted, ok := s.deleted[id]
+			if present, expected := want[id]; ok != expected || ok && deleted == present {
+				t.Errorf("%s: sent=%v deleted=%v, want sent=%v present=%v", id, ok, deleted, expected, present)
+			}
+		}
+		if strings.Contains(s.raw, "name-") {
+			t.Error("a script its user can't see was sent with its name")
+		}
+	}
+	change := func() *sent {
+		t.Helper()
+		template.UpdatedAt = hlc.Now()
+		if err := db.SaveTemplate(template, nil); err != nil {
+			t.Fatal(err)
+		}
+		c.GossipTemplate(template)
+		return drain(t, session)
+	}
+
+	c.handleLeafFullSync(session)
+	s := drain(t, session)
+	sentScripts(s, map[string]bool{"sys-a": true, "sys-b": true, "sys-c": false, "sys-unused": false})
+	if s.records["sys-a"]["content"] != "content" || s.records["sys-a"]["script_type"] != "script" {
+		t.Errorf("sent %v", s.records["sys-a"])
+	}
+
+	// The template runs another script
+	template.StartupScriptId = "sys-c"
+	sentScripts(change(), map[string]bool{"sys-a": false, "sys-c": true})
+
+	// The script changes, and one no template runs
+	c.GossipScript(script("sys-c", "new content"))
+	c.GossipScript(script("sys-a", "new content"))
+	s = drain(t, session)
+	sentScripts(s, map[string]bool{"sys-a": false, "sys-c": true})
+	if s.records["sys-c"]["content"] != "new content" {
+		t.Errorf("sent %v", s.records["sys-c"])
+	}
+
+	// The template goes from the leaf, then comes back, then is deleted
+	template.Groups = []string{"theirs"}
+	sentScripts(change(), map[string]bool{"sys-b": false, "sys-c": false})
+	template.Groups = nil
+	sentScripts(change(), map[string]bool{"sys-b": true, "sys-c": true})
+	template.IsDeleted = true
+	sentScripts(change(), map[string]bool{"sys-b": false, "sys-c": false})
+}
+
+// On the leaf such a script runs with its template, but its user can't list
+// it, find it by name or run it.
+func TestLeafSystemScriptStaysHidden(t *testing.T) {
+	c, _, user := leafFixture(t)
+	config.GetServerConfig().LeafNode = true
+	config.GetServerConfig().Zone = model.LeafNodeZone
+	model.SetRoleCache([]*model.Role{{Id: "held", Permissions: []uint16{model.PermissionExecuteScripts, model.PermissionExecuteOwnScripts, model.PermissionManageOwnScripts}}})
+	t.Cleanup(func() { model.SetRoleCache(nil) })
+
+	at := hlc.Now()
+	ids := map[string]bool{"hid-group": true, "hid-user": true, "hid-zone": true}
+	originals := []*model.Script{
+		{Id: "hid-group", Name: "hidden1", Content: "x", Groups: []string{"theirs"}, Active: true, ScriptType: "script", UpdatedAt: at},
+		{Id: "hid-user", Name: "hidden2", Content: "x", UserId: "someone", Active: true, ScriptType: "script", UpdatedAt: at},
+		{Id: "hid-zone", Name: "hidden3", Content: "x", Zones: []string{"elsewhere"}, Active: true, ScriptType: "script", UpdatedAt: at},
+	}
+	for _, script := range originals {
+		if err := c.mergeScripts([]*model.Script{leafScript(user, ids, script)}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := database.GetInstance().GetScript(script.Id)
+		if err != nil || got.IsDeleted || got.Content != "x" || !got.Active {
+			t.Fatalf("the leaf can't run %s: %+v, %v", script.Id, got, err)
+		}
+		if script.Zones == nil && service.CanUserExecuteScript(user, got) {
+			t.Errorf("the user can run %s", script.Id)
+		}
+		for _, name := range []string{script.Name, script.Id} {
+			if found, err := service.ResolveScriptByName(name, user.Id); err == nil && service.CanUserExecuteScript(user, found) {
+				t.Errorf("the user can run %s as %s", script.Id, name)
+			}
+		}
+		for _, owner := range []string{"", user.Id} {
+			list, err := service.GetScriptService().ListScripts(service.ScriptListOptions{FilterUserId: owner, User: user, CheckZoneRestriction: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, s := range list {
+				if s.Id == script.Id {
+					t.Errorf("%s is in the user's list", script.Id)
+				}
+			}
+		}
+	}
+
+	// The user joins the group: the same script, unchanged, now has its name
+	user.Groups = append(user.Groups, "theirs")
+	if err := c.mergeScripts([]*model.Script{leafScript(user, ids, originals[0])}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := database.GetInstance().GetScript("hid-group"); got == nil || got.Name != "hidden1" {
+		t.Errorf("after joining the group: %+v", got)
+	}
+}
+
+// Saving a variable another server sent doesn't change what is passed on.
+func TestLeafForwardedProtectedVarInClear(t *testing.T) {
+	c, session, _ := leafFixture(t)
+	v := &model.TemplateVar{Id: "clear", Name: "clear", Value: "the value", Protected: true, UpdatedAt: hlc.Now()}
+	if err := c.mergeTemplateVars([]*model.TemplateVar{v}); err != nil {
+		t.Fatal(err)
+	}
+	c.sendToLeafNodes(leafmsg.MessageGossipTemplateVar, &[]*model.TemplateVar{v})
+	if s := drain(t, session); s.records["clear"]["value"] != "the value" {
+		t.Errorf("sent %v", s.records["clear"])
+	}
+}
+
+// A server that still has a stack definition others deleted doesn't bring it
+// back.
+func TestMergeKeepsStackDefinitionDeleted(t *testing.T) {
+	c := responsesCluster(t)
+	stale := &model.StackDefinition{Id: "sd", Name: "sd", Active: true, UpdatedAt: hlc.Now()}
+	saveRecord(t, &model.StackDefinition{Id: "sd", Name: "sd", IsDeleted: true, UpdatedAt: hlc.Now()})
+	if err := c.mergeStackDefinitions([]*model.StackDefinition{stale}); err != nil {
+		t.Fatal(err)
+	}
+	if def, err := database.GetInstance().GetStackDefinition("sd"); err != nil || !def.IsDeleted {
+		t.Errorf("the deleted definition came back: %+v, %v", def, err)
 	}
 }

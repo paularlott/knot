@@ -11,8 +11,11 @@ import (
 )
 
 func (db *RedisDbDriver) SaveTemplateVar(templateVar *model.TemplateVar) error {
-	templateVar.Value = templateVar.GetValueEncrypted()
-	data, err := json.Marshal(templateVar)
+	// Clone the templateVar to avoid modifying the original
+	templateVarClone := *templateVar
+	templateVarClone.Value = templateVar.GetValueEncrypted()
+
+	data, err := json.Marshal(&templateVarClone)
 	if err != nil {
 		return err
 	}

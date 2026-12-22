@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 
 	"github.com/paularlott/knot/internal/database/model"
@@ -60,6 +61,11 @@ func (db *RedisDbDriver) GetStackDefinition(id string) (*model.StackDefinition, 
 }
 
 func (db *RedisDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error) {
+	defs, err := db.GetStackDefinitionsWithDeleted()
+	return slices.DeleteFunc(defs, func(def *model.StackDefinition) bool { return def.IsDeleted }), err
+}
+
+func (db *RedisDbDriver) GetStackDefinitionsWithDeleted() ([]*model.StackDefinition, error) {
 	var defs []*model.StackDefinition
 
 	iter := db.scan(context.Background(), fmt.Sprintf("%sStackDefs:*", db.prefix))
@@ -72,9 +78,7 @@ func (db *RedisDbDriver) GetStackDefinitions() ([]*model.StackDefinition, error)
 			return nil, err
 		}
 
-		if !def.IsDeleted {
-			defs = append(defs, def)
-		}
+		defs = append(defs, def)
 	}
 	if err := iter.Err(); err != nil {
 		return nil, err

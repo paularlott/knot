@@ -148,7 +148,7 @@ func (c *Cluster) handleLeafFullSync(session *leafSession) {
 		{"scripts", leafmsg.MessageGossipScript, func() (interface{}, error) { l, err := db.GetScripts(); return &l, err }},
 		{"skills", leafmsg.MessageGossipSkill, func() (interface{}, error) { l, err := db.GetSkills(); return &l, err }},
 		{"commands", leafmsg.MessageGossipCommand, func() (interface{}, error) { l, err := db.GetCommands(); return &l, err }},
-		{"stack definitions", leafmsg.MessageGossipStackDefinition, func() (interface{}, error) { l, err := db.GetStackDefinitions(); return &l, err }},
+		{"stack definitions", leafmsg.MessageGossipStackDefinition, func() (interface{}, error) { l, err := db.GetStackDefinitionsWithDeleted(); return &l, err }},
 		{"event sinks", leafmsg.MessageGossipEventSink, func() (interface{}, error) { l, err := db.GetEventSinks(); return &l, err }},
 	} {
 		if records.load == nil {
@@ -160,7 +160,10 @@ func (c *Cluster) handleLeafFullSync(session *leafSession) {
 			c.logger.WithError(err).Error("error while getting records for leaf:", "records", records.name)
 			return
 		}
-		if view := leafPayload(user, all); view != nil {
+		if templates, ok := all.(*[]*model.Template); ok {
+			session.systemScripts = leafSystemScripts(user, *templates)
+		}
+		if view := leafPayload(user, session.systemScripts, all); view != nil {
 			session.SendMessage(records.msgType, view)
 		}
 	}
