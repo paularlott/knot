@@ -230,9 +230,8 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			// The VM exists and the spec is unchanged: a stop/start cycle.
 			// The seed is regenerated in place (same file the domain's
 			// CDROM already points at) so an IP edited while the space was
-			// stopped reaches the machine — cloud-init's instance-id
-			// derives from the seed content, so a changed network is
-			// re-applied on this boot and an unchanged one boots fast.
+			// stopped reaches the machine — a changed seed gets a new
+			// instance-id, so cloud-init applies it on this boot.
 			c.logger.Info("starting existing domain", "domain", domain)
 
 			if err := os.MkdirAll(filepath.Join(spaceDir, "cloud-init"), 0755); err != nil {
@@ -255,6 +254,10 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		}
 
 		if needsDefine {
+			// The new domain has a new MAC address, which cloud-init's network
+			// configuration names, so it must be made again.
+			os.Remove(filepath.Join(spaceDir, instanceFile))
+
 			// First boot or redefinition: fresh seed, then virt-install
 			// (over the existing disk when redefining).
 			seed, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), buildCloudInit(template, space, user, &spec, plan))
@@ -331,6 +334,8 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		succeeded = true
 		sse.PublishSpaceChanged(space.Id, space.UserId)
 		service.CheckSpaceLifecycleEvents(&oldSpace, space)
+
+		go keepInstanceID(space.Id, spaceDir)
 	}()
 
 	return nil
