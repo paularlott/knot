@@ -148,6 +148,9 @@ func (db *BadgerDbDriver) spaceNameChanges(space, existingSpace *model.Space, sa
 }
 
 func (db *BadgerDbDriver) SaveSpace(space *model.Space, updateFields []string) error {
+	db.spaceMux.Lock()
+	defer db.spaceMux.Unlock()
+
 	space.NormalizeShares()
 	space.NormalizeDependsOn()
 
@@ -182,7 +185,7 @@ func (db *BadgerDbDriver) SaveSpace(space *model.Space, updateFields []string) e
 
 		// If user changed then delete the space and add back in with new user
 		if ownerChanged {
-			db.DeleteSpace(existingSpace)
+			db.deleteSpace(existingSpace)
 			existingSpace = nil
 		}
 
@@ -263,6 +266,14 @@ func (db *BadgerDbDriver) SaveSpace(space *model.Space, updateFields []string) e
 }
 
 func (db *BadgerDbDriver) DeleteSpace(space *model.Space) error {
+	db.spaceMux.Lock()
+	defer db.spaceMux.Unlock()
+
+	return db.deleteSpace(space)
+}
+
+// deleteSpace is DeleteSpace for a caller that holds spaceMux.
+func (db *BadgerDbDriver) deleteSpace(space *model.Space) error {
 	err := db.connection.Update(func(txn *badger.Txn) error {
 		err := txn.Delete([]byte(fmt.Sprintf("Spaces:%s", space.Id)))
 		if err != nil {

@@ -130,6 +130,7 @@ func (db *PostgresDriver) Connect() error {
 					db.logger.WithError(err).Error("failed to delete old rows", "table", table)
 				}
 			}
+			db.removeDeadAltNames()
 		}
 	}()
 

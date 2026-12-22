@@ -493,6 +493,7 @@ func (db *PostgresDriver) initialize() error {
 		return err
 	}
 
+	db.removeDeadAltNames()
 	db.repairSpaceNames()
 
 	// Add a task to clean up expired data

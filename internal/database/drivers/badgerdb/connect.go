@@ -2,6 +2,7 @@ package driver_badgerdb
 
 import (
 	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/paularlott/knot/internal/config"
@@ -20,6 +21,13 @@ const (
 type BadgerDbDriver struct {
 	connection *badger.DB
 	logger     logger.Logger
+
+	// spaceMux is held while a space is saved or deleted, as the name index is
+	// read before it is written.
+	spaceMux sync.Mutex
+
+	// userMux is the same for users, with their usernames and emails.
+	userMux sync.Mutex
 }
 
 type legacySpaceRecord struct {

@@ -96,8 +96,28 @@ func (db *MySQLDriver) SaveSpace(space *model.Space, updateFields []string) erro
 		}
 	}
 
+	// A deleted space has no alt names, their rows would keep the names in use
+	saveAltNames := len(updateFields) == 0 || util.InArray(updateFields, "AltNames")
+	if saveAltNames || util.InArray(updateFields, "IsDeleted") {
+		var isDeleted bool
+		err = tx.QueryRow("SELECT is_deleted FROM spaces WHERE space_id = ? FOR UPDATE", space.Id).Scan(&isDeleted)
+		if err != nil {
+			tx.Rollback()
+			return err
+		}
+
+		if isDeleted {
+			saveAltNames = false
+			_, err = tx.Exec("DELETE FROM spaces WHERE parent_space_id = ?", space.Id)
+			if err != nil {
+				tx.Rollback()
+				return err
+			}
+		}
+	}
+
 	// If updating all or explicitly updating alt names
-	if len(updateFields) == 0 || util.InArray(updateFields, "AltNames") {
+	if saveAltNames {
 
 		// Get the current list of alt names
 		altNames, err := db.getAltNames(space.Id)
@@ -157,6 +177,42 @@ func (db *MySQLDriver) SaveSpace(space *model.Space, updateFields []string) erro
 	}
 
 	return tx.Commit()
+}
+
+// removeDeadAltNames removes the alt name rows of spaces that are deleted or
+// gone, which earlier versions left and which keep the names in use. Anything
+// that fails is logged and left for the next run.
+func (db *MySQLDriver) removeDeadAltNames() {
+	rows, err := db.connection.Query("SELECT a.space_id FROM spaces a LEFT JOIN spaces p ON p.space_id = a.parent_space_id WHERE a.parent_space_id <> '' AND (p.space_id IS NULL OR p.is_deleted = TRUE)")
+	if err != nil {
+		db.logger.WithError(err).Error("failed to find the alternative names of deleted spaces")
+		return
+	}
+	defer rows.Close()
+
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			db.logger.WithError(err).Error("failed to find the alternative names of deleted spaces")
+			return
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		db.logger.WithError(err).Error("failed to find the alternative names of deleted spaces")
+		return
+	}
+
+	for _, id := range ids {
+		if _, err := db.connection.Exec("DELETE FROM spaces WHERE space_id = ? AND parent_space_id <> ''", id); err != nil {
+			db.logger.WithError(err).Error("failed to remove the alternative names of deleted spaces")
+			return
+		}
+	}
+	if len(ids) > 0 {
+		db.logger.Info("removed the alternative names of deleted spaces", "names", len(ids))
+	}
 }
 
 func (db *MySQLDriver) DeleteSpace(space *model.Space) error {

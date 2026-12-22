@@ -40,8 +40,8 @@ type Server struct {
 	DataDir string
 	LogPath string
 
-	// database is the server's own database when the run uses PostgreSQL
-	// or MySQL.
+	// database is the server's own database when the run uses PostgreSQL,
+	// MySQL or Redis.
 	database *testDatabase
 
 	cmd     *exec.Cmd
@@ -178,6 +178,13 @@ func StartServerAt(cfg *Config, bins *Binaries, name, hostAddr string, extraArgs
 		args = append(args, dbArgs...)
 	case cfg.MySQLDSN != "":
 		db, dbArgs, err := createMySQLDatabase(cfg.MySQLDSN, name)
+		if err != nil {
+			return nil, err
+		}
+		srv.database = db
+		args = append(args, dbArgs...)
+	case cfg.RedisDSN != "":
+		db, dbArgs, err := createRedisDatabase(cfg.RedisDSN, name)
 		if err != nil {
 			return nil, err
 		}
