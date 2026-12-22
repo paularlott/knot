@@ -15,7 +15,7 @@ sources:
 ---
 # knot.event_sink
 
-The `knot.event_sink` library manages [event sinks](https://getknot.dev/reference/events/#event-sinks): a **webhook** sink POSTs each matching event to a URL, a **script** sink runs a scriptling script, and a **json-rpc** sink is a named formatter that shapes event data for [methods](https://getknot.dev/reference/events/json-rpc-sinks/) that subscribe to events. A sink is the current user's own (needs the **Manage Events** permission) or global, receiving every user's events (needs **Manage Global Events**). To raise events, use [`knot.event.emit`](../event/) or [`knot.space.emit_event`](../space/#emit_eventname-event_type-payloadnone).
+The `knot.event_sink` library manages [event sinks](https://getknot.dev/reference/events/#event-sinks): a **webhook** sink POSTs each matching event to a URL, a **script** sink runs a scriptling script, and a **json-rpc** sink is a named formatter that shapes event data for [methods](https://getknot.dev/reference/events/json-rpc-sinks/) that subscribe to events. A sink is the current user's own (needs the **Manage Own Event Sinks** permission) or global, receiving every user's events (needs **Manage Global Event Sinks**). To raise events, use [`knot.event.emit`](../event/) or [`knot.space.emit_event`](../space/#emit_eventname-event_type-payloadnone).
 
 ---
 
@@ -35,7 +35,7 @@ Sinks are found by name or ID. A name shared by a global sink and one of your ow
 
 ### list()
 
-List the event sinks you may manage: your own with **Manage Events**, global ones with **Manage Global Events**; an empty list with neither. Webhook secrets are masked here.
+List the event sinks you may manage: your own with **Manage Own Event Sinks**, global ones with **Manage Global Event Sinks**; an empty list with neither. Webhook secrets are masked here.
 
 **Returns:** `list` of [sink dicts](#sink-properties).
 
@@ -65,7 +65,7 @@ Create an event sink.
 - `skip_tls_verify` (bool, optional): Skip TLS certificate checks for the webhook URL
 - `script` (string, optional): Script name or ID to run (script sinks)
 - `active` (bool, optional): Whether the sink receives events (default `True`)
-- `is_global` (bool, optional): Create a global sink (needs **Manage Global Events**); default is a sink of your own
+- `is_global` (bool, optional): Create a global sink (needs **Manage Global Event Sinks**); default is a sink of your own
 
 **Returns:** `string` - The new sink's ID
 

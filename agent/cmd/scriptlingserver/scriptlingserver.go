@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +24,7 @@ import (
 	"github.com/paularlott/knot/build"
 	"github.com/paularlott/knot/internal/agentlink"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/scriptling"
 	"github.com/paularlott/knot/internal/scriptling/pluginfetch"
 	"github.com/paularlott/knot/internal/util/rest"
 	"github.com/paularlott/scriptling/conversion"
@@ -217,20 +219,63 @@ func (a fetcherAdapter) Glob(ctx context.Context, source, pattern string) ([]plu
 // the variant knot.apiclient routes calls through this process and the
 // token never reaches scripts.
 func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
+	// register adds a function whose request is bounded by the timeout the
+	// script gives, in place of the client's own.
+	register := func(name string, fn object.BuiltinFunction) {
+		server.RegisterBuiltin(name, func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+			ctx, cancel, errObj := scriptling.CallContext(ctx, kwargs, nil, 0)
+			if errObj != nil {
+				return errObj
+			}
+			defer cancel()
+			return fn(ctx, kwargs, args...)
+		})
+	}
+
+	// doWithHeaders sends a JSON request with extra headers, which may
+	// replace Content-Type.
+	doWithHeaders := func(ctx context.Context, method, path string, body interface{}, headers map[string]string, result interface{}) (int, error) {
+		rc, ok := client.(rest.RawClient)
+		if !ok {
+			return 0, fmt.Errorf("request headers are not supported by this client")
+		}
+		var reader io.Reader
+		var size int64
+		if body != nil {
+			data, err := json.Marshal(body)
+			if err != nil {
+				return 0, err
+			}
+			reader, size = bytes.NewReader(data), int64(len(data))
+			if headers["Content-Type"] == "" {
+				headers["Content-Type"] = rest.ContentTypeJSON
+			}
+		}
+		resp, err := rc.DoRaw(ctx, method, path, reader, size, headers)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		return resp.StatusCode, rest.DecodeResponse(resp, result)
+	}
+
 	doRequest := func(ctx context.Context, method, path string, kwargs object.Kwargs, hasBody bool) object.Object {
 		var result interface{}
 		var statusCode int
 		var apiErr error
 
-		switch method {
-		case "GET":
-			if params := extractQuery(kwargs); params != "" {
-				if strings.Contains(path, "?") {
-					path += "&" + params
-				} else {
-					path += "?" + params
+		// Extra request headers, such as If-Match for a conditional delete.
+		headers := map[string]string{}
+		if h := kwargs.Get("headers"); h != nil {
+			if d, ok := conversion.ToGo(h).(map[string]interface{}); ok {
+				for k, v := range d {
+					headers[http.CanonicalHeaderKey(k)] = fmt.Sprint(v)
 				}
 			}
+		}
+
+		switch method {
+		case "GET":
 			statusCode, apiErr = client.GetJSON(ctx, path, &result)
 		case "POST":
 			var body interface{}
@@ -241,7 +286,11 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 					}
 				}
 			}
-			statusCode, apiErr = client.PostJSON(ctx, path, body, &result, 0)
+			if len(headers) > 0 {
+				statusCode, apiErr = doWithHeaders(ctx, method, path, body, headers, &result)
+			} else {
+				statusCode, apiErr = client.PostJSON(ctx, path, body, &result, 0)
+			}
 		case "PUT":
 			var body interface{}
 			if hasBody {
@@ -253,30 +302,11 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 			}
 			statusCode, apiErr = client.PutJSON(ctx, path, body, &result, 0)
 		case "DELETE":
-			// Extra request headers, such as If-Match for a conditional delete.
-			headers := map[string]string{}
-			if h := kwargs.Get("headers"); h != nil {
-				if d, ok := conversion.ToGo(h).(map[string]interface{}); ok {
-					for k, v := range d {
-						headers[k] = fmt.Sprint(v)
-					}
-				}
-			}
-			if len(headers) == 0 {
+			if len(headers) > 0 {
+				statusCode, apiErr = doWithHeaders(ctx, method, path, nil, headers, &result)
+			} else {
 				statusCode, apiErr = client.Delete(ctx, path, nil, &result, 0)
-				break
 			}
-			rc, ok := client.(rest.RawClient)
-			if !ok {
-				return &object.Error{Message: "API error: request headers are not supported by this client"}
-			}
-			resp, rerr := rc.DoRaw(ctx, http.MethodDelete, path, nil, 0, headers)
-			if rerr != nil {
-				return &object.Error{Message: fmt.Sprintf("API error: %v", rerr)}
-			}
-			defer resp.Body.Close()
-			statusCode = resp.StatusCode
-			apiErr = rest.DecodeResponse(resp, &result)
 		}
 
 		// HTTP 200 with an empty body yields io.EOF from the JSON decoder —
@@ -295,8 +325,8 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 		return conversion.FromGo(result)
 	}
 
-	register := func(name, method string, hasBody bool) {
-		server.RegisterBuiltin(name, func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+	registerRequest := func(name, method string, hasBody bool) {
+		register(name, func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 			if len(args) < 1 {
 				return &object.Error{Message: fmt.Sprintf("%s: missing path argument", name)}
 			}
@@ -308,10 +338,10 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 		})
 	}
 
-	register("api_get", "GET", false)
-	register("api_post", "POST", true)
-	register("api_put", "PUT", true)
-	register("api_delete", "DELETE", false)
+	registerRequest("api_get", "GET", false)
+	registerRequest("api_post", "POST", true)
+	registerRequest("api_put", "PUT", true)
+	registerRequest("api_delete", "DELETE", false)
 
 	// Raw transfers carry file content, which is bytes rather than JSON.
 	// The plugin protocol has no bytes value, so they cross the wire as
@@ -326,7 +356,7 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 		return hc, nil
 	}
 
-	server.RegisterBuiltin("api_get_bytes", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+	register("api_get_bytes", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 		if len(args) < 1 {
 			return &object.Error{Message: "api_get_bytes: missing path argument"}
 		}
@@ -357,7 +387,7 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 		return object.NewString(base64.StdEncoding.EncodeToString(body))
 	})
 
-	server.RegisterBuiltin("api_put_bytes", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
+	register("api_put_bytes", func(ctx context.Context, kwargs object.Kwargs, args ...object.Object) object.Object {
 		if len(args) < 2 {
 			return &object.Error{Message: "api_put_bytes: missing path or data argument"}
 		}
@@ -421,23 +451,4 @@ func registerAPIFunctions(server *plugin.Server, client rest.RESTClient) {
 			"ai_provider": object.NewString("openai"),
 		})
 	})
-}
-
-func extractQuery(kwargs object.Kwargs) string {
-	params := kwargs.Get("params")
-	if params == nil {
-		return ""
-	}
-	if _, isNull := params.(*object.Null); isNull {
-		return ""
-	}
-	dict, ok := params.(*object.Dict)
-	if !ok {
-		return ""
-	}
-	var parts []string
-	for _, pair := range dict.All() {
-		parts = append(parts, pair.Key.Inspect()+"="+pair.Value.Inspect())
-	}
-	return strings.Join(parts, "&")
 }

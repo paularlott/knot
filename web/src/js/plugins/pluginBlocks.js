@@ -265,9 +265,47 @@ function buildTextareaField(field, inputId) {
 // call this.
 export function resetPluginForm(form) {
   form.reset();
+  form.querySelectorAll('[data-ac-input]').forEach(showAutocompleteInitial);
   form.querySelectorAll('[data-ace-field]').forEach((host) => {
     if (host._aceEditor) host._aceEditor.setValue(host._aceInitial || '', -1);
   });
+}
+
+// autocompleteOptions normalizes suggestions - plain strings or {key, text}
+// pairs - to {key, text}; a plain string is its own key.
+function autocompleteOptions(options) {
+  return (options || []).map((o) => (typeof o === 'object' && o !== null
+    ? { key: String(o.key), text: String(o.text || o.key) }
+    : { key: String(o), text: String(o) }));
+}
+
+// showAutocompleteInitial puts an autocompleter back to its initial value,
+// showing the option's text when that value is a known option's key.
+function showAutocompleteInitial(input) {
+  const initial = JSON.parse(input.dataset.pbOptions).find((o) => o.key === input.defaultValue);
+  input.value = initial ? initial.text : input.defaultValue;
+  if (initial) input.dataset.acKey = initial.key;
+  else delete input.dataset.acKey;
+}
+
+// setAutocompleteOptions stores a field's suggestions; a field the user has
+// not touched shows the text of its initial key once they are known.
+export function setAutocompleteOptions(input, options) {
+  input.dataset.pbOptions = JSON.stringify(autocompleteOptions(options));
+  if (input.dataset.acKey === undefined && input.value === input.defaultValue) showAutocompleteInitial(input);
+}
+
+// formValues answers what a form submits. An autocompleter shows text but
+// submits the chosen option's key; typed text that is exactly an option's
+// text counts as choosing it, any other text is submitted as typed.
+export function formValues(form) {
+  const data = new FormData(form);
+  form.querySelectorAll('[data-ac-input]').forEach((input) => {
+    let key = input.dataset.acKey;
+    if (key === undefined) key = JSON.parse(input.dataset.pbOptions).find((o) => o.text === input.value)?.key;
+    if (key !== undefined) data.set(input.name, key);
+  });
+  return new URLSearchParams(data);
 }
 
 let fieldSeq = 0;
@@ -302,7 +340,7 @@ function buildFormFields(form, block, hooks) {
         const el = document.createElement('option');
         el.value = option;
         el.textContent = option;
-        if (option === field.value) el.selected = true;
+        if (option === field.value) el.defaultSelected = true;
         input.appendChild(el);
       });
       control.appendChild(input);
@@ -311,7 +349,7 @@ function buildFormFields(form, block, hooks) {
       const input = q(ac, '[data-ac-input]');
       input.name = field.name;
       input.id = inputId;
-      input.value = field.value || '';
+      input.defaultValue = field.value || '';
       if (field.placeholder) input.placeholder = field.placeholder;
       const list = q(ac, '[data-ac-list]');
       const listId = `${inputId}-list`;
@@ -320,7 +358,7 @@ function buildFormFields(form, block, hooks) {
       input.setAttribute('aria-autocomplete', 'list');
       input.setAttribute('aria-expanded', 'false');
       input.setAttribute('aria-controls', listId);
-      input.dataset.pbOptions = JSON.stringify(field.options || []);
+      setAutocompleteOptions(input, field.options);
       input.dataset.pbDynamic = field.dynamic_options ? '1' : '';
       if (hooks && hooks.onDynamicOptions && field.dynamic_options) hooks.onDynamicOptions(input, field);
       control.appendChild(ac);
@@ -331,7 +369,7 @@ function buildFormFields(form, block, hooks) {
       input.type = field.type === 'number' ? 'number' : 'text';
       input.name = field.name;
       input.id = inputId;
-      input.value = field.value || '';
+      input.defaultValue = field.value || '';
       if (field.placeholder) input.placeholder = field.placeholder;
       input.className = 'form-field';
       control.appendChild(input);

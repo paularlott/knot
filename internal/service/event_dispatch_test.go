@@ -1,8 +1,11 @@
 package service
 
 import (
+	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -464,5 +467,127 @@ func TestConcurrentZonesAreIndependent(t *testing.T) {
 	}
 	if z2.entry("e-z2", "") == nil || z2.entry("e-z1", "") != nil {
 		t.Fatal("z2 should hold only its own zone's event")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Leadership change: events for subscribed methods
+// ---------------------------------------------------------------------------
+
+func subscribeTestMethod(d *EventDispatcher) {
+	d.subscriptions["space-1"] = []*JSONRPCSubscription{{
+		SpaceId: "space-1", UserId: "user-1", MethodName: "onStart", LocalName: "on_start",
+		Events: []string{"space.*"},
+	}}
+}
+
+func (d *EventDispatcher) entryDone(eventId, sinkId string) bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.isCompleted(eventId, sinkId)
+}
+
+// A method subscribed to an event that was pending when the leader changed
+// receives it from the new leader, once, and the event is then complete.
+func TestReplayPendingDeliversToSubscriptions(t *testing.T) {
+	restoreTransport(t)
+	restoreJSONRPCCaller(t)
+	ft := &fakeTransport{leader: false}
+	SetTransport(ft)
+	rc := &recordingCaller{}
+	SetJSONRPCCaller(rc.call)
+
+	d := newTestDispatcher()
+	subscribeTestMethod(d)
+	d.Dispatch(subEnvelope("e1", "user-1"))
+	d.Dispatch(subEnvelope("finished", "user-1"))
+	d.MarkEventDone("finished")
+
+	SetTransport(&fakeTransport{leader: true})
+	d.ReplayPending()
+	waitFor(t, func() bool { return rc.count() == 1 })
+	waitFor(t, func() bool { return d.entryDone("e1", "") })
+
+	// Leadership lost and regained: nothing is left to replay.
+	d.ReplayPending()
+	time.Sleep(20 * time.Millisecond)
+	if c := rc.count(); c != 1 {
+		t.Fatalf("method calls = %d, want 1", c)
+	}
+}
+
+// The zone is told an event is done only after its methods have been called:
+// followers drop the event on that message, so an early one loses it if the
+// leader then stops.
+func TestEventNotDoneWhileMethodCallRuns(t *testing.T) {
+	restoreTransport(t)
+	restoreJSONRPCCaller(t)
+	ft := &fakeTransport{leader: true}
+	SetTransport(ft)
+	started, release := make(chan struct{}), make(chan struct{})
+	SetJSONRPCCaller(func(string, string, json.RawMessage) error {
+		close(started)
+		<-release
+		return nil
+	})
+
+	d := newTestDispatcher()
+	subscribeTestMethod(d)
+	d.Dispatch(subEnvelope("e1", "user-1"))
+	<-started
+	time.Sleep(20 * time.Millisecond)
+	if c := ft.doneCount("e1"); c != 0 {
+		t.Fatalf("done sent %d times while the method call was running", c)
+	}
+
+	// Still being delivered here, so a new term as leader does not repeat it
+	// (a second call would close started again and panic).
+	d.ReplayPending()
+
+	close(release)
+	waitFor(t, func() bool { return ft.doneCount("e1") == 1 })
+}
+
+// Replay repeats only the part of an event the old leader had not finished.
+func TestReplayPendingSkipsCompletedParts(t *testing.T) {
+	restoreTransport(t)
+	restoreJSONRPCCaller(t)
+	SetTransport(&fakeTransport{leader: true})
+
+	for _, tc := range []struct {
+		name, done, pending string
+		hooks, calls        int
+	}{
+		{"webhook done", "hook", jsonrpcSinkId, 0, 1},
+		{"methods done", jsonrpcSinkId, "hook", 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var hooks atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hooks.Add(1) }))
+			defer srv.Close()
+			rc := &recordingCaller{}
+			SetJSONRPCCaller(rc.call)
+
+			d := newTestDispatcher()
+			subscribeTestMethod(d)
+			d.sinkCache = []*model.EventSink{webhookSink("hook", srv.URL, "")}
+			env := subEnvelope("e1", "user-1")
+
+			// What a follower holds: its own record, and the old leader's
+			// entries received by gossip.
+			d.recordInFlight(env, "")
+			old := newTestDispatcher()
+			old.pendingDeliveries[env.EventId] = 2
+			old.recordInFlight(env, tc.done)
+			old.recordInFlight(env, tc.pending)
+			old.markDone(env.EventId, tc.done)
+			d.MergeInFlight(old.GetEntriesForGossip())
+
+			d.ReplayPending()
+			waitFor(t, func() bool { return d.entryDone("e1", "") })
+			if int(hooks.Load()) != tc.hooks || rc.count() != tc.calls {
+				t.Fatalf("webhook calls = %d, method calls = %d, want %d and %d", hooks.Load(), rc.count(), tc.hooks, tc.calls)
+			}
+		})
 	}
 }

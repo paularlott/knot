@@ -170,7 +170,7 @@ def get(path, params=None, timeout=DEFAULT_TIMEOUT):
             if value is not None:
                 query_parts.append(urllib.parse.quote(str(key), safe='') + "=" + urllib.parse.quote(str(value), safe=''))
         if query_parts:
-            url += "?" + "&".join(query_parts)
+            url += ("&" if "?" in path else "?") + "&".join(query_parts)
 
     resp = req.get(
         url,
