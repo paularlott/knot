@@ -90,6 +90,8 @@ func (c *Cluster) DoConversationFullSync(node *gossip.Node) error {
 // history changes reach browsers on every server.
 func (c *Cluster) mergeConversations(incoming []*model.Conversation) error {
 	c.logger.Trace("Merging conversations", "number_conversations", len(incoming))
+	c.conversationMergeMux.Lock()
+	defer c.conversationMergeMux.Unlock()
 
 	db := database.GetInstance()
 	local, err := db.GetConversations()

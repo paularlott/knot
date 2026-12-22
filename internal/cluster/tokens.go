@@ -82,6 +82,8 @@ func (c *Cluster) DoTokenFullSync(node *gossip.Node) error {
 // Merges the tokens from a cluster member with the local tokens
 func (c *Cluster) mergeTokens(tokens []*model.Token) error {
 	c.logger.Trace("Merging tokens", "number_tokens", len(tokens))
+	c.tokenMergeMux.Lock()
+	defer c.tokenMergeMux.Unlock()
 
 	// Get the list of tokens in the system
 	db := database.GetInstance()

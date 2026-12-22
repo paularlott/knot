@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/paularlott/knot/internal/database/model"
@@ -62,6 +63,9 @@ func (db *BadgerDbDriver) GetPoolDefinition(id string) (*model.PoolDefinition, e
 	return pool, nil
 }
 
+// GetPoolDefinitionByName finds a user's live pool by name, ignoring case, an
+// exact match before any other. The index keys keep the name's case, so any
+// other match is found by going through the user's pools.
 func (db *BadgerDbDriver) GetPoolDefinitionByName(userId, name string) (*model.PoolDefinition, error) {
 	var id string
 	err := db.connection.View(func(txn *badger.Txn) error {
@@ -74,14 +78,26 @@ func (db *BadgerDbDriver) GetPoolDefinitionByName(userId, name string) (*model.P
 			return nil
 		})
 	})
+	if err == nil {
+		if pool, err := db.GetPoolDefinition(id); err == nil && !pool.IsDeleted {
+			return pool, nil
+		}
+	}
+
+	pools, err := db.GetPoolDefinitionsByUser(userId)
 	if err != nil {
 		return nil, err
 	}
-	pool, err := db.GetPoolDefinition(id)
-	if err != nil || pool.IsDeleted {
+	var found *model.PoolDefinition
+	for _, pool := range pools {
+		if strings.EqualFold(pool.Name, name) && (found == nil || pool.Id < found.Id) {
+			found = pool
+		}
+	}
+	if found == nil {
 		return nil, fmt.Errorf("pool not found")
 	}
-	return pool, nil
+	return found, nil
 }
 
 func (db *BadgerDbDriver) GetPoolDefinitions() ([]*model.PoolDefinition, error) {

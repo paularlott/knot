@@ -90,6 +90,8 @@ func (c *Cluster) DoSkillFullSync(node *gossip.Node) error {
 
 func (c *Cluster) mergeSkills(skills []*model.Skill) error {
 	c.logger.Trace("Merging skills", "number_skills", len(skills))
+	c.skillMergeMux.Lock()
+	defer c.skillMergeMux.Unlock()
 
 	db := database.GetInstance()
 	localSkills, err := db.GetSkills()

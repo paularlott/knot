@@ -60,6 +60,27 @@ type Cluster struct {
 	// fingerprint; agentCerts tracks the zone members serving another.
 	agentCertFingerprint string
 	agentCerts           agentCertWatch
+
+	// As spaceMergeMux, for the other record types: the same record can arrive
+	// by gossip and by full sync at once, so nothing else may merge between
+	// comparing the copies and saving. Don't hold one over anything that waits
+	// on an agent, a container runtime or another server.
+	userMergeMux            sync.Mutex
+	groupMergeMux           sync.Mutex
+	roleMergeMux            sync.Mutex
+	templateMergeMux        sync.Mutex
+	templateVarMergeMux     sync.Mutex
+	volumeMergeMux          sync.Mutex
+	tokenMergeMux           sync.Mutex
+	sessionMergeMux         sync.Mutex
+	scriptMergeMux          sync.Mutex
+	skillMergeMux           sync.Mutex
+	commandMergeMux         sync.Mutex
+	stackDefinitionMergeMux sync.Mutex
+	eventSinkMergeMux       sync.Mutex
+	mcpServerMergeMux       sync.Mutex
+	poolMergeMux            sync.Mutex
+	conversationMergeMux    sync.Mutex
 }
 
 func NewCluster(

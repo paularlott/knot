@@ -68,11 +68,14 @@ func TestClusterGossip(t *testing.T) {
 		t.Fatalf("node A sees %d cluster nodes, want >= 2", len(*nodes))
 	}
 
-	// The admin user replicated to B, so B has no first-run window; log
-	// in with the same credentials.
-	adminB, err := harness.LoginUser(nodeB, "admin", "AdminPassw0rd!")
-	if err != nil {
-		t.Fatalf("login on node B: %v", err)
+	// The admin user replicates to B, so B has no first-run window; log
+	// in with the same credentials once it has.
+	var adminB *harness.User
+	if !waitForCond(60, func() bool {
+		adminB, err = harness.LoginUser(nodeB, "admin", "AdminPassw0rd!")
+		return err == nil
+	}) {
+		t.Fatalf("the admin did not reach node B: %v", err)
 	}
 
 	// A web session made on A is accepted by B, as when a load balancer

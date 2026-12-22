@@ -119,6 +119,8 @@ func (c *Cluster) DoEventSinkFullSync(node *gossip.Node) error {
 
 func (c *Cluster) mergeEventSinks(sinks []*model.EventSink) error {
 	c.logger.Trace("Merging event sinks", "number_sinks", len(sinks))
+	c.eventSinkMergeMux.Lock()
+	defer c.eventSinkMergeMux.Unlock()
 
 	db := database.GetInstance()
 	localSinks, err := db.GetEventSinks()

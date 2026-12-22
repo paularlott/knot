@@ -60,9 +60,10 @@ func (db *PostgresDriver) SaveSpace(space *model.Space, updateFields []string) e
 	// If saving the name then check if the name has changed, and if it has is it still unique
 	if len(updateFields) == 0 || util.InArray(updateFields, "Name") {
 		if !doUpdate || existingSpaces[0].Name != space.Name {
-			// Check if the space name already in use by another space
+			// Check if the space name already in use by another space, ignoring
+			// case; the space itself is left out so the case can be changed
 			var exists bool
-			err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM spaces WHERE user_id=? AND name=?)", space.UserId, space.Name).Scan(&exists)
+			err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM spaces WHERE user_id=? AND lower(name)=lower(?) AND space_id<>?)", space.UserId, space.Name, space.Id).Scan(&exists)
 			if err != nil {
 				tx.Rollback()
 				return err
@@ -81,13 +82,13 @@ func (db *PostgresDriver) SaveSpace(space *model.Space, updateFields []string) e
 			updateFields = append(updateFields, "UpdatedAt")
 		}
 
-		err = db.update("spaces", space, updateFields)
+		err = db.updateWithExecutor(tx, "spaces", space, updateFields)
 		if err != nil {
 			tx.Rollback()
 			return err
 		}
 	} else {
-		err = db.create("spaces", space)
+		err = db.createWithExecutor(tx, "spaces", space)
 		if err != nil {
 			tx.Rollback()
 			return err
@@ -139,6 +140,20 @@ func (db *PostgresDriver) SaveSpace(space *model.Space, updateFields []string) e
 				}
 			}
 			if !found {
+				// Check if the alt name already in use, ignoring case; one this
+				// replaces with only the case changed was deleted above
+				var exists bool
+				err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM spaces WHERE user_id=? AND lower(name)=lower(?))", space.UserId, name.Name).Scan(&exists)
+				if err != nil {
+					tx.Rollback()
+					return err
+				}
+
+				if exists {
+					tx.Rollback()
+					return fmt.Errorf("space name already used")
+				}
+
 				altId, err := uuid.NewV7()
 				if err != nil {
 					tx.Rollback()
@@ -154,9 +169,7 @@ func (db *PostgresDriver) SaveSpace(space *model.Space, updateFields []string) e
 		}
 	}
 
-	tx.Commit()
-
-	return nil
+	return tx.Commit()
 }
 
 func (db *PostgresDriver) DeleteSpace(space *model.Space) error {
@@ -221,9 +234,11 @@ func (db *PostgresDriver) GetSpacesForUser(userId string) ([]*model.Space, error
 	return spaces, nil
 }
 
+// GetSpaceByName finds a space by name or alt name, ignoring case: the user's
+// own before one shared with them, then an exact match before any other.
 func (db *PostgresDriver) GetSpaceByName(userId string, spaceName string) (*model.Space, error) {
 	var spaces []model.Space
-	err := db.read("spaces", &spaces, nil, "(user_id = ? OR shares @> jsonb_build_array(?::text)) AND name = ? ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END ASC LIMIT 1", userId, userId, spaceName, userId)
+	err := db.read("spaces", &spaces, nil, "(user_id = ? OR shares @> jsonb_build_array(?::text)) AND lower(name) = lower(?) ORDER BY CASE WHEN user_id = ? THEN 0 ELSE 1 END ASC, CASE WHEN name = ? THEN 0 ELSE 1 END ASC, space_id ASC LIMIT 1", userId, userId, spaceName, userId, spaceName)
 	if err != nil {
 		return nil, err
 	}

@@ -61,9 +61,10 @@ func (db *MySQLDriver) SaveSpace(space *model.Space, updateFields []string) erro
 	// If saving the name then check if the name has changed, and if it has is it still unique
 	if len(updateFields) == 0 || util.InArray(updateFields, "Name") {
 		if !doUpdate || existingSpaces[0].Name != space.Name {
-			// Check if the space name already in use by another space
+			// Check if the space name already in use by another space; the
+			// space itself is left out so the case can be changed
 			var exists bool
-			err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM spaces WHERE user_id=? AND name=?)", space.UserId, space.Name).Scan(&exists)
+			err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM spaces WHERE user_id=? AND name=? AND space_id<>?)", space.UserId, space.Name, space.Id).Scan(&exists)
 			if err != nil {
 				tx.Rollback()
 				return err
@@ -82,13 +83,13 @@ func (db *MySQLDriver) SaveSpace(space *model.Space, updateFields []string) erro
 			updateFields = append(updateFields, "UpdatedAt")
 		}
 
-		err = db.update("spaces", space, updateFields)
+		err = db.updateWithExecutor(tx, "spaces", space, updateFields)
 		if err != nil {
 			tx.Rollback()
 			return err
 		}
 	} else {
-		err = db.create("spaces", space)
+		err = db.createWithExecutor(tx, "spaces", space)
 		if err != nil {
 			tx.Rollback()
 			return err
@@ -155,9 +156,7 @@ func (db *MySQLDriver) SaveSpace(space *model.Space, updateFields []string) erro
 		}
 	}
 
-	tx.Commit()
-
-	return nil
+	return tx.Commit()
 }
 
 func (db *MySQLDriver) DeleteSpace(space *model.Space) error {
