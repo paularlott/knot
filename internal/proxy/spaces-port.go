@@ -5,10 +5,10 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"strings"
 
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
@@ -62,36 +62,38 @@ func HandleSpacesPortProxy(w http.ResponseWriter, r *http.Request) {
 func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 	var token *string = nil
 
-	domainParts := strings.Split(r.Host, ".")
-	if len(domainParts) < 1 {
-		w.WriteHeader(http.StatusNotFound)
-		return
-	}
-
-	domainParts = strings.Split(domainParts[0], "--")
-	if len(domainParts) != 3 {
+	cfg := config.GetServerConfig()
+	host, ok := parseWebHost(r.Host, cfg.WildcardHostDomain(), cfg.UserSubdomainsEnabled())
+	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
 	// VNC subdomains are auth-gated by PortRoutes and resolved against the
 	// authenticated viewer so that shared spaces work. Web ports stay open.
-	if domainParts[2] == "vnc" {
-		handleVNCProxy(w, r, domainParts)
+	if host.Port == "vnc" {
+		handleVNCProxy(w, r, host.Name)
 		return
 	}
 
 	db := database.GetInstance()
 
-	user, err := db.GetUserByUsername(domainParts[0])
-	if err != nil {
+	user, err := db.GetUserByUsername(host.User)
+	if err != nil || user == nil {
+		w.WriteHeader(http.StatusNotFound)
+		return
+	}
+
+	// A per-user host only serves a user the server gives one, by the
+	// setting and group membership as they are now.
+	if host.PerUser && !service.UserSubdomainsFor(user) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
 	// The space, its alt name or the pool to pick a member of, by name or
 	// by the shortened name a host too long for DNS gets.
-	space := service.ResolveWebHostName(user.Id, domainParts[1])
+	space := service.ResolveWebHostName(user.Id, host.Name)
 	if space == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
@@ -103,7 +105,17 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if _, ok := agentSession.HttpPorts[domainParts[2]]; !ok {
+	// A host without a port serves the space's default web port.
+	portStr := host.Port
+	if portStr == "" {
+		var tmpl *model.Template
+		if space.TemplateId != "" {
+			tmpl, _ = db.GetTemplate(space.TemplateId)
+		}
+		portStr = service.DefaultWebPort(tmpl, agentSession.DefaultHttpPort, agentSession.HttpPorts)
+	}
+
+	if _, ok := agentSession.HttpPorts[portStr]; !ok || portStr == "" {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -119,7 +131,7 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
 	}
-	port, err := strconv.ParseUint(domainParts[2], 10, 16)
+	port, err := strconv.ParseUint(portStr, 10, 16)
 	if err != nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		return
@@ -147,7 +159,7 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 // is granted to the space owner and any user the space is shared with, matching
 // the SSH and terminal proxies. The VNC server inside the space authenticates
 // against the space owner's service password.
-func handleVNCProxy(w http.ResponseWriter, r *http.Request, domainParts []string) {
+func handleVNCProxy(w http.ResponseWriter, r *http.Request, name string) {
 	viewer, ok := r.Context().Value("user").(*model.User)
 	if !ok || viewer == nil {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -163,7 +175,7 @@ func handleVNCProxy(w http.ResponseWriter, r *http.Request, domainParts []string
 
 	// Resolve the space by name for the viewer, among spaces they own and
 	// spaces shared with them.
-	space := service.ResolveWebHostName(viewer.Id, domainParts[1])
+	space := service.ResolveWebHostName(viewer.Id, name)
 	if space == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return

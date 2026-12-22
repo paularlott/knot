@@ -9155,6 +9155,20 @@ components:
           additionalProperties:
             type: string
           description: A list of the available HTTP ports exposed by the space.
+        default_http_port:
+          type: string
+          description: The space's default web port, the one its host without a port (<user>--<space>, or <space>.<user> with per-user subdomains) serves. Empty when it has none or no wildcard domain is set. For a running space it is a port of http_ports.
+        default_url:
+          type: string
+          description: The URL of the space's default web port; empty when default_http_port is.
+        http_urls:
+          type: object
+          additionalProperties:
+            type: string
+          description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
+        user_subdomains:
+          type: boolean
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
         shared_ports:
           type: object
           additionalProperties:
@@ -9472,6 +9486,20 @@ components:
           additionalProperties:
             type: string
           description: Map of HTTP port names to URLs.
+        default_http_port:
+          type: string
+          description: The space's default web port, the one its host without a port (<user>--<space>, or <space>.<user> with per-user subdomains) serves. Empty when it has none or no wildcard domain is set. For a running space it is a port of http_ports.
+        default_url:
+          type: string
+          description: The URL of the space's default web port; empty when default_http_port is.
+        http_urls:
+          type: object
+          additionalProperties:
+            type: string
+          description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
+        user_subdomains:
+          type: boolean
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
         has_vscode_tunnel:
           type: boolean
           description: Whether the space has VS Code tunnel enabled.
@@ -9746,6 +9774,13 @@ components:
             every user in the same zone can reach it through a port forward
             as user--space, while all other ports are forwardable by the
             owner only.
+        default:
+          type: boolean
+          description: >
+            Marks the http or https port a space's default web host,
+            <user>--<space> under the wildcard domain, serves. At most one
+            port may be marked; with none marked the first http or https
+            port is the default. Omitted when false.
 
     CustomFieldDef:
       type: object

@@ -20,7 +20,12 @@ type Form struct {
 	URL            string `json:"url" msgpack:"url"`
 	AgentEndpoint  string `json:"agent_endpoint" msgpack:"agent_endpoint"`
 	WildcardDomain string `json:"wildcard_domain" msgpack:"wildcard_domain"`
-	Timezone       string `json:"timezone" msgpack:"timezone"`
+	// UserSubdomains is off, on or group: per-user web hosts
+	// <space>.<user>.<wildcard domain>, for UserSubdomainGroup's members
+	// when group.
+	UserSubdomains     string `json:"user_subdomains" msgpack:"user_subdomains"`
+	UserSubdomainGroup string `json:"user_subdomain_group" msgpack:"user_subdomain_group"`
+	Timezone           string `json:"timezone" msgpack:"timezone"`
 
 	NomadAddr   string `json:"nomad_addr" msgpack:"nomad_addr"`
 	NomadToken  string `json:"nomad_token" msgpack:"nomad_token"`

@@ -1081,6 +1081,8 @@ window.spacesListComponent = function (
       target.health_known = space.health_known === true;
       target.tcp_ports = space.tcp_ports;
       target.http_ports = space.http_ports;
+      target.default_http_port = space.default_http_port || "";
+      target.user_subdomains = space.user_subdomains === true;
       target.alt_names = space.alt_names || [];
       target.has_http_vnc = space.has_http_vnc;
       target.has_vscode_tunnel = space.has_vscode_tunnel;
@@ -1598,20 +1600,40 @@ window.spacesListComponent = function (
       this.spaceFormModal.forUserUsername = space.username;
       this.spaceFormModal.show = true;
     },
-    openWindowForPort(spaceUsername, spaceId, spaceName, port) {
+    openWindowForPort(spaceUsername, spaceId, spaceName, port, perUser) {
       popup.openPortWindow(
         spaceId,
         wildcardDomain,
         spaceUsername === "" ? username : spaceUsername,
         spaceName,
         port,
+        perUser === true,
       );
     },
+    // The port the space's single port button opens: its default web host
+    // when it has a default web port, else its only port.
+    primaryHttpPort(space) {
+      if (space.default_http_port) {
+        return "";
+      }
+      return Object.keys(space.http_ports || {})[0] || "";
+    },
+    // The web ports of a space for its ports menu, the default web port
+    // first, opened at the host without a port, then the others, then the
+    // alt names.
     getHttpPortEntries(space) {
       const entries = [];
       const routeName = space.pool_name || space.name;
       if (space.http_ports) {
+        const def = space.default_http_port;
+        if (def && space.http_ports[def] !== undefined) {
+          const value = space.http_ports[def];
+          entries.push({ key: "", value, name: routeName, label: (def == value ? def : value + ' (' + def + ')') + ' (default)' });
+        }
         for (const [key, value] of Object.entries(space.http_ports)) {
+          if (key === def) {
+            continue;
+          }
           entries.push({ key, value, name: routeName, label: key == value ? key : value + ' (' + key + ')' });
         }
         if (space.alt_names) {

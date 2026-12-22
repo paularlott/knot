@@ -282,6 +282,17 @@
     </div>
 
     <div class="field-group">
+      <label>Per-user subdomains</label>
+      <select id="user_subdomains">
+        <option value="off">Off</option>
+        <option value="on">All users</option>
+        <option value="group">Members of a group</option>
+      </select>
+      <input type="text" id="user_subdomain_group" value="{{ .Form.UserSubdomainGroup }}" placeholder="Group name" style="margin-top:0.4rem">
+      <div class="explain">Also serve each space at <code>&lt;space&gt;.&lt;user&gt;.wildcard_domain</code>, and its ports at <code>&lt;space&gt;--&lt;port&gt;.&lt;user&gt;.wildcard_domain</code>, for all users or the members of the named group. TLS for these hosts needs a certificate for <code>*.&lt;user&gt;.wildcard_domain</code> per user.</div>
+    </div>
+
+    <div class="field-group">
       <label>Agent endpoint</label>
       <input type="text" id="agent_endpoint" value="{{ .Form.AgentEndpoint }}" placeholder="server.example.com:3010 or IP:3010">
       <div class="explain">Agents connect to the server on this address to manage spaces. For local setups, use your hostname and port 3010. For Nomad, use a Consul SRV address like <code>srv+knot-server-agent.service.consul</code>.</div>
@@ -870,6 +881,11 @@ function generateTOML() {
   L.push('agent_endpoint = "' + E($("agent_endpoint").value) + '"');
   L.push('url = "' + E($("url").value) + '"');
   var wd = $("wildcard_domain").value.trim(); if (wd) L.push('wildcard_domain = "' + E(wd) + '"');
+  var us = $("user_subdomains").value;
+  if (wd && us && us !== "off") {
+    L.push('user_subdomains = "' + E(us) + '"');
+    var usg = $("user_subdomain_group").value.trim(); if (us === "group" && usg) L.push('user_subdomain_group = "' + E(usg) + '"');
+  }
   var tz = $("timezone").value.trim(); if (tz) L.push('timezone = "' + E(tz) + '"');
   L.push('encrypt = "' + E($("encryption_key").value) + '"');
   L.push('auth_ip_rate_limiting = ' + $("auth_ip_rate_limiting").checked);
@@ -1003,6 +1019,7 @@ window.addEventListener("DOMContentLoaded", function() {
   editor.$blockScrolling = Infinity;
   editor.setReadOnly({{ if .EditorWritable }}false{{ else }}true{{ end }});
   $("chat_type").value = "{{ .Form.ChatType }}";
+  $("user_subdomains").value = "{{ if .Form.UserSubdomains }}{{ .Form.UserSubdomains }}{{ else }}off{{ end }}";
   $("log_output_format").value = "{{ .Form.LogOutputFormat }}";
   $("audit_routing").value = "{{ .Form.AuditRouting }}";
 

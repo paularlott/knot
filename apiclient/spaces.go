@@ -82,6 +82,16 @@ type SpaceInfo struct {
 	RegistrationKey string            `json:"registration_key,omitempty" msgpack:"registration_key,omitempty"`
 	TcpPorts        map[string]string `json:"tcp_ports" msgpack:"tcp_ports"`
 	HttpPorts       map[string]string `json:"http_ports" msgpack:"http_ports"`
+	// DefaultHttpPort is the space's default web port, the one its host
+	// without a port (<user>--<space>) serves, and DefaultURL that host's
+	// URL; both empty when there is none or no wildcard domain.
+	DefaultHttpPort string `json:"default_http_port" msgpack:"default_http_port"`
+	DefaultURL      string `json:"default_url" msgpack:"default_url"`
+	// HttpURLs is the URL of each of HttpPorts, keyed by port number.
+	HttpURLs map[string]string `json:"http_urls" msgpack:"http_urls"`
+	// UserSubdomains says the space's URLs take the per-user form,
+	// <space>.<user>.<wildcard domain>.
+	UserSubdomains bool `json:"user_subdomains" msgpack:"user_subdomains"`
 	// Template-declared shared ports ("public ports"), the only ports users
 	// other than the space's owner may forward to. Keyed by port number as
 	// a string, like TcpPorts. Nil when the template declares none.
@@ -175,12 +185,22 @@ type SpaceDefinition struct {
 	HasState           bool                         `json:"has_state" msgpack:"has_state"`
 	TcpPorts           map[string]string            `json:"tcp_ports" msgpack:"tcp_ports"`
 	HttpPorts          map[string]string            `json:"http_ports" msgpack:"http_ports"`
-	UpdateAvailable    bool                         `json:"update_available" msgpack:"update_available"`
-	HasVSCodeTunnel    bool                         `json:"has_vscode_tunnel" msgpack:"has_vscode_tunnel"`
-	VSCodeTunnel       string                       `json:"vscode_tunnel_name" msgpack:"vscode_tunnel_name"`
-	Healthy            bool                         `json:"healthy" msgpack:"healthy"`
-	HealthKnown        bool                         `json:"health_known" msgpack:"health_known"`
-	IsRemote           bool                         `json:"is_remote" msgpack:"is_remote"`
+	// DefaultHttpPort is the space's default web port, the one its host
+	// without a port (<user>--<space>) serves, and DefaultURL that host's
+	// URL; both empty when there is none or no wildcard domain.
+	DefaultHttpPort string `json:"default_http_port" msgpack:"default_http_port"`
+	DefaultURL      string `json:"default_url" msgpack:"default_url"`
+	// HttpURLs is the URL of each of HttpPorts, keyed by port number.
+	HttpURLs map[string]string `json:"http_urls" msgpack:"http_urls"`
+	// UserSubdomains says the space's URLs take the per-user form,
+	// <space>.<user>.<wildcard domain>.
+	UserSubdomains  bool   `json:"user_subdomains" msgpack:"user_subdomains"`
+	UpdateAvailable bool   `json:"update_available" msgpack:"update_available"`
+	HasVSCodeTunnel bool   `json:"has_vscode_tunnel" msgpack:"has_vscode_tunnel"`
+	VSCodeTunnel    string `json:"vscode_tunnel_name" msgpack:"vscode_tunnel_name"`
+	Healthy         bool   `json:"healthy" msgpack:"healthy"`
+	HealthKnown     bool   `json:"health_known" msgpack:"health_known"`
+	IsRemote        bool   `json:"is_remote" msgpack:"is_remote"`
 	// Exclusive pool-member lease, set while the member is held (or its
 	// lease has ended but in-flight work is still draining).
 	LeaseId        string              `json:"lease_id,omitempty" msgpack:"lease_id,omitempty"`

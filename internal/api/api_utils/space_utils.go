@@ -260,6 +260,13 @@ func GetSpaceDetails(spaceId string, user *model.User) (*apiclient.SpaceDefiniti
 		PoolName:           service.PoolNameForSpace(space),
 	}
 
+	agentDefault := ""
+	if state != nil {
+		agentDefault = state.DefaultHttpPort
+	}
+	links, defaultPort, defaultURL, urls := service.SpaceWebLinks(space, owner, template, state != nil, agentDefault, httpPorts)
+	response.UserSubdomains, response.DefaultHttpPort, response.DefaultURL, response.HttpURLs = links.PerUser, defaultPort, defaultURL, urls
+
 	if state != nil {
 		response.ResourceUsage = &apiclient.SpaceResourceUsage{
 			CPUPercent:       state.CPUPercent,

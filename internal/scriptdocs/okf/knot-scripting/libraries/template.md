@@ -147,7 +147,7 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 - `disable_user_activity` - Whether filesystem user activity collection is disabled for spaces created from this template {{< pro-badge >}}
 - `disable_file_storage` - Whether file storage is refused from spaces created from this template
 - `disable_user_secrets` - Whether personal secrets are refused from spaces created from this template {{< pro-badge >}}
-- `ports` - List of port dicts (`name`, `port`, `protocol`) defining the web ports exposed by spaces created from this template. These are injected as `KNOT_HTTP_PORT`, `KNOT_HTTPS_PORT`, and `KNOT_TCP_PORT` environment variables.
+- `ports` - List of port dicts (`name`, `port`, `protocol`, and `default` when true) defining the web ports exposed by spaces created from this template. These are injected as `KNOT_HTTP_PORT`, `KNOT_HTTPS_PORT`, and `KNOT_TCP_PORT` environment variables.
 
 ## Create and Update Arguments
 
@@ -179,7 +179,7 @@ Each definition takes `name`, `description`, `type` (`text`, `masked`, `number`,
 | `health_check_auto_restart` | `False` | Restart the space when the health check fails |
 | `max_uptime` / `max_uptime_unit` | `0` / `'disabled'` | Maximum uptime before the space is stopped |
 | `idle_timeout` / `idle_timeout_unit` | `0` / `'disabled'` | Stop the space after this long without user activity |
-| `ports` | `None` | List of `{"name", "port", "protocol"}` dicts; `protocol` is `http`, `https`, `tcp` or `shared` (reachable by every user in the zone through a port forward as `user--space`) |
+| `ports` | `None` | List of `{"name", "port", "protocol"}` dicts; `protocol` is `http`, `https`, `tcp` or `shared` (reachable by every user in the zone through a port forward as `user--space`). Add `"default": True` to one http or https port to make it the port a space's host without a port (`user--space`) opens; with none marked the first http or https port is the default |
 | `jobs` | `None` | Scheduled jobs seeded into spaces created from the template: list of `{"name", "command", "schedule", "enabled"}` dicts — `schedule` is a 5-field cron expression (empty for manual-only), `enabled` gates automatic firing (see [knot.jobs](../jobs/)) |
 | `port_forwards` | `None` | List of `{"local_port", "space", "remote_port"}` dicts seeded into every space created from the template; `space` is a space or pool name you own, or `user--name` for another user's shared port |
 | `custom_fields` | `None` | Custom field definitions — see [Custom fields](#custom-fields) |

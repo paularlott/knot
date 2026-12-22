@@ -91,6 +91,7 @@ type Session struct {
 	HasTerminal           bool
 	TcpPorts              map[string]string
 	HttpPorts             map[string]string
+	DefaultHttpPort       string // the agent's first web port, as it reports it; empty from older agents
 	HasVSCodeTunnel       bool
 	VSCodeTunnelName      string
 	CPUPercent            float64

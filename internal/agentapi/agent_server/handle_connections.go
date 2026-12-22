@@ -408,7 +408,8 @@ func handleAgentSession(stream net.Conn, session *Session) {
 					session.HasVSCodeTunnel != state.HasVSCodeTunnel ||
 					session.VSCodeTunnelName != state.VSCodeTunnelName ||
 					!mapsEqual(session.TcpPorts, state.TcpPorts) ||
-					!mapsEqual(session.HttpPorts, state.HttpPorts)
+					!mapsEqual(session.HttpPorts, state.HttpPorts) ||
+					session.DefaultHttpPort != state.DefaultHttpPort
 
 				session.HasCodeServer = state.HasCodeServer
 				session.SSHPort = state.SSHPort
@@ -416,6 +417,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				session.HasTerminal = state.HasTerminal
 				session.TcpPorts = state.TcpPorts
 				session.HttpPorts = state.HttpPorts
+				session.DefaultHttpPort = state.DefaultHttpPort
 				session.HasVSCodeTunnel = state.HasVSCodeTunnel
 				session.VSCodeTunnelName = state.VSCodeTunnelName
 				session.CPUPercent = state.CPUPercent

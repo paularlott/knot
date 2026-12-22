@@ -1,9 +1,7 @@
 package proxy
 
 import (
-	"net"
 	"net/http"
-	"strings"
 
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/middleware"
@@ -39,12 +37,8 @@ func PortRoutes() *http.ServeMux {
 }
 
 // isVNCSubdomain reports whether the wildcard host targets web VNC, i.e. the
-// subdomain has the shape "<owner>--<space>--vnc".
+// host is "<owner>--<space>--vnc" directly under the wildcard domain.
 func isVNCSubdomain(host string) bool {
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	first := strings.SplitN(host, ".", 2)[0]
-	parts := strings.Split(first, "--")
-	return len(parts) == 3 && parts[2] == "vnc"
+	h, ok := parseWebHost(host, config.GetServerConfig().WildcardHostDomain(), false)
+	return ok && h.Port == "vnc"
 }

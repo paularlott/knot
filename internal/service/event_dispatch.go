@@ -16,14 +16,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/paularlott/gossip/hlc"
-	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/methods"
 	"github.com/paularlott/knot/internal/sse"
-	"github.com/paularlott/knot/internal/util/hostlabel"
 	"github.com/paularlott/scriptling/conversion"
 	"github.com/paularlott/scriptling/object"
 )
@@ -1032,7 +1030,7 @@ func (d *EventDispatcher) envelopeToRenderData(env *EventEnvelope) *model.EventR
 				}
 			}
 
-			data.PortURLs = buildPortURLs(space, data.Username, data.PoolName)
+			data.PortURLs, data.DefaultURL = SpaceTemplateURLs(space)
 
 			if space.CustomFields != nil {
 				data.CustomFields = make(map[string]string, len(space.CustomFields))
@@ -1044,73 +1042,6 @@ func (d *EventDispatcher) envelopeToRenderData(env *EventEnvelope) *model.EventR
 	}
 
 	return data
-}
-
-func resolveSpaceURLs(space *model.Space) map[string]string {
-	db := database.GetInstance()
-
-	username := ""
-	if user, err := db.GetUser(space.UserId); err == nil && user != nil {
-		username = user.Username
-	}
-
-	poolName := ""
-	if space.PoolId != "" {
-		if pool, err := db.GetPoolDefinition(space.PoolId); err == nil && pool != nil && !pool.IsDeleted {
-			poolName = pool.Name
-		}
-	}
-
-	return buildPortURLs(space, username, poolName)
-}
-
-func buildPortURLs(space *model.Space, username, poolName string) map[string]string {
-	urls := map[string]string{}
-
-	if username == "" {
-		log.Debug("buildPortURLs: empty username, skipping")
-		return urls
-	}
-
-	routingName := space.Name
-	if poolName != "" {
-		routingName = poolName
-	}
-
-	cfg := config.GetServerConfig()
-	wildcardDomain := cfg.WildcardDomain
-	if wildcardDomain == "" {
-		log.Debug("buildPortURLs: empty wildcard domain, skipping")
-		return urls
-	}
-	if wildcardDomain[0] == '*' {
-		wildcardDomain = wildcardDomain[1:]
-	}
-	if wildcardDomain != "" && wildcardDomain[0] != '.' {
-		wildcardDomain = "." + wildcardDomain
-	}
-
-	if space.TemplateId == "" {
-		log.Debug("buildPortURLs: space has no template_id", "space_id", space.Id)
-		return urls
-	}
-
-	db := database.GetInstance()
-	tmpl, err := db.GetTemplate(space.TemplateId)
-	if err != nil || tmpl == nil {
-		log.Warn("buildPortURLs: failed to load template", "template_id", space.TemplateId, "error", err)
-		return urls
-	}
-
-	log.Trace("buildPortURLs", "template", tmpl.Name, "port_count", len(tmpl.Ports), "username", username, "routing_name", routingName, "wildcard_domain", wildcardDomain)
-
-	for _, port := range tmpl.Ports {
-		url := "https://" + hostlabel.Label(username, routingName, fmt.Sprintf("%d", port.Port)) + wildcardDomain
-		urls[port.Name] = url
-		log.Trace("buildPortURLs: added", "port_name", port.Name, "port", port.Port, "url", url)
-	}
-
-	return urls
 }
 
 func logAudit(event, details string, properties map[string]interface{}) {

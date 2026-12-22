@@ -795,7 +795,13 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
         platform: this.formData.platform,
         icon_url: this.formData.icon_url,
         custom_fields: this.formData.custom_fields,
-        ports: this.formData.ports,
+        // Only a web port can be the default; drop the mark from a port
+        // switched to tcp or shared after it was set.
+        ports: this.formData.ports.map((p) =>
+          p.default && p.protocol !== "http" && p.protocol !== "https"
+            ? { name: p.name, port: p.port, protocol: p.protocol }
+            : p,
+        ),
         port_forwards: this.formData.port_forwards,
         jobs: this.formData.jobs,
         health_check_type: this.formData.platform === "manual" ? "none" : this.formData.health_check_type,
@@ -1078,6 +1084,21 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
     },
     removePort(index) {
       this.formData.ports.splice(index, 1);
+    },
+    isWebPort(index) {
+      const port = this.formData.ports[index];
+      return !!port && (port.protocol === "http" || port.protocol === "https");
+    },
+    // Mark one web port as the default, clearing any other: at most one
+    // port may be the default web port.
+    setDefaultPort(index, on) {
+      this.formData.ports.forEach((port, i) => {
+        if (i === index && on) {
+          port.default = true;
+        } else {
+          delete port.default;
+        }
+      });
     },
     addJob() {
       this.formData.jobs.push({ name: "", command: "", schedule: "", enabled: true });

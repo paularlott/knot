@@ -288,6 +288,9 @@ def create(name, job="", description="", platform="", volumes="", active=True,
     are published on the host, and a shared port is reachable by every
     user in the same zone through a port forward (as user--space), not
     just the space's owner.
+    An http/https port may carry "default": True to be the port a space's
+    host without a port (user--space) opens; at most one may, and with
+    none marked the first http/https port is the default.
 
     port_forwards is a list of {"local_port", "space", "remote_port"} dicts
     seeded into every space created from the template; the space connects

@@ -91,3 +91,59 @@ func TestCheckTunnel(t *testing.T) {
 		t.Errorf("a tunnel one character too long: %v", err)
 	}
 }
+
+func TestDefaultLabel(t *testing.T) {
+	if got := DefaultLabel("Alice", "Web-App"); got != "alice--web-app" {
+		t.Errorf("short label: %q", got)
+	}
+	long := "Ticket123456-review-the-quarterly-report-and-sign-off-the-plan"
+	for _, user := range []string{"bob", strings.Repeat("u", 30)} {
+		got := DefaultLabel(user, long)
+		if len(got) > MaxLen {
+			t.Errorf("%s: %d characters: %q", user, len(got), got)
+		}
+		parts := strings.Split(got, "--")
+		if len(parts) != 2 || parts[0] != user || !Matches(parts[1], long) {
+			t.Errorf("%s: the label does not split into user and the shortened name: %q", user, got)
+		}
+	}
+	exact := strings.Repeat("a", MaxLen-len("bob--"))
+	if got := DefaultLabel("bob", exact); got != "bob--"+exact {
+		t.Errorf("a label of exactly %d characters was changed: %q", MaxLen, got)
+	}
+}
+
+func TestUserLabel(t *testing.T) {
+	if got := UserLabel("Web-App", ""); got != "web-app" {
+		t.Errorf("default port label: %q", got)
+	}
+	if got := UserLabel("Web-App", "8080"); got != "web-app--8080" {
+		t.Errorf("port label: %q", got)
+	}
+	// A name of 64 characters, the most a name may be, does not fit alone.
+	long := "A-name-of-sixty-four-characters-which-is-the-most-a-name-may-be"
+	long += "x"
+	if got := UserLabel(long, ""); len(got) > MaxLen || !Matches(got, long) {
+		t.Errorf("long name, default port: %q", got)
+	}
+	got := UserLabel(long, "65535")
+	parts := strings.Split(got, "--")
+	if len(got) > MaxLen || len(parts) != 2 || parts[1] != "65535" || !Matches(parts[0], long) {
+		t.Errorf("long name with a port: %q", got)
+	}
+}
+
+func TestUserSubdomain(t *testing.T) {
+	for user, want := range map[string]bool{
+		"alice":                 true,
+		"Alice-2":               true,
+		"alice.smith":           false,
+		"":                      false,
+		strings.Repeat("u", 63): true,
+		strings.Repeat("u", 64): false,
+	} {
+		if got := UserSubdomain(user); got != want {
+			t.Errorf("UserSubdomain(%q) = %v, want %v", user, got, want)
+		}
+	}
+}

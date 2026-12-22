@@ -194,6 +194,10 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 			s.VSCodeTunnel = ""
 			s.HasState = false
 			s.ResourceUsage = api_utils.GetLatestSpaceResourceUsage(space.Id)
+
+			// A stopped space's default web port comes from its template.
+			links, defaultPort, defaultURL, urls := service.SpaceWebLinks(space, u, template, false, "", s.HttpPorts)
+			s.UserSubdomains, s.DefaultHttpPort, s.DefaultURL, s.HttpURLs = links.PerUser, defaultPort, defaultURL, urls
 		} else {
 			s.HasCodeServer = state.HasCodeServer
 			s.HasSSH = state.SSHPort > 0
@@ -208,6 +212,9 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 			} else {
 				s.HttpPorts = state.HttpPorts
 			}
+
+			links, defaultPort, defaultURL, urls := service.SpaceWebLinks(space, u, template, true, state.DefaultHttpPort, s.HttpPorts)
+			s.UserSubdomains, s.DefaultHttpPort, s.DefaultURL, s.HttpURLs = links.PerUser, defaultPort, defaultURL, urls
 
 			s.HasVSCodeTunnel = state.HasVSCodeTunnel
 			s.VSCodeTunnel = state.VSCodeTunnelName

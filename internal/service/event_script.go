@@ -9,7 +9,6 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
-	"github.com/paularlott/knot/internal/util/hostlabel"
 	scriptlingmcp "github.com/paularlott/scriptling/extlibs/mcp"
 	"github.com/paularlott/scriptling/object"
 )
@@ -63,8 +62,9 @@ func buildEventMetaDict(envelope *EventEnvelope) *object.Dict {
 	}
 
 	spaceDict := map[string]object.Object{
-		"id":   object.NewString(envelope.SpaceId),
-		"name": object.NewString(""),
+		"id":          object.NewString(envelope.SpaceId),
+		"name":        object.NewString(""),
+		"default_url": object.NewString(""),
 	}
 
 	spaceUrls := map[string]object.Object{}
@@ -75,41 +75,11 @@ func buildEventMetaDict(envelope *EventEnvelope) *object.Dict {
 		if err == nil && space != nil {
 			spaceDict["name"] = object.NewString(space.Name)
 
-			routingName := space.Name
-			username := ""
-			user, err := db.GetUser(space.UserId)
-			if err == nil && user != nil {
-				username = user.Username
+			urls, defaultURL := SpaceTemplateURLs(space)
+			for name, url := range urls {
+				spaceUrls[name] = object.NewString(url)
 			}
-
-			if space.PoolId != "" {
-				pool, err := db.GetPoolDefinition(space.PoolId)
-				if err == nil && pool != nil && !pool.IsDeleted {
-					routingName = pool.Name
-				}
-			}
-
-			cfg := config.GetServerConfig()
-			wildcardDomain := cfg.WildcardDomain
-			if wildcardDomain != "" {
-				if wildcardDomain[0] == '*' {
-					wildcardDomain = wildcardDomain[1:]
-				}
-				if wildcardDomain[0] != '.' {
-					wildcardDomain = "." + wildcardDomain
-				}
-
-				if username != "" && routingName != "" && space.TemplateId != "" {
-					tmpl, err := db.GetTemplate(space.TemplateId)
-					if err == nil && tmpl != nil {
-						for _, port := range tmpl.Ports {
-							spaceUrls[port.Name] = object.NewString(
-								"https://" + hostlabel.Label(username, routingName, fmt.Sprintf("%d", port.Port)) + wildcardDomain,
-							)
-						}
-					}
-				}
-			}
+			spaceDict["default_url"] = object.NewString(defaultURL)
 
 			if space.CustomFields != nil {
 				for _, field := range space.CustomFields {

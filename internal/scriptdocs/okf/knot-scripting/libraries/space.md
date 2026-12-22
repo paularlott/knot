@@ -674,6 +674,9 @@ Get detailed information about a space.
 - `has_code_server` / `has_ssh` / `has_terminal` / `has_http_vnc` / `has_vscode_tunnel` (bool): Services the agent reports as available
 - `vscode_tunnel_name` (string): VS Code tunnel name, if any
 - `tcp_ports` / `http_ports` (dict): Ports the space exposes
+- `http_urls` (dict): The URL of each of `http_ports`, keyed by port number
+- `default_http_port` (string) / `default_url` (string): The space's default web port, the one its host without a port opens, and that host's URL; empty when it has none
+- `user_subdomains` (bool): True when the space's URLs take the per-user form, `<space>.<user>.<wildcard domain>`
 - `created_at` (string): Creation timestamp
 - `started_at` (string): When the space was last started
 - `alt_names` (list of objects): Additional space names, each with `name` (string) and `port` (string, the HTTP port number to route to)

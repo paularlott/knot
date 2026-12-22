@@ -60,6 +60,7 @@ type AgentClient struct {
 	withRunCommand         bool
 	httpPortMap            map[string]string
 	httpsPortMap           map[string]string
+	defaultHttpPort        string // the first http port configured, else the first https port
 	tcpPortMap             map[string]string
 	logChannel             chan *msg.LogMessage
 
@@ -227,6 +228,14 @@ func (c *AgentClient) discoverNewServersLocked(endpoints []string) []string {
 func (c *AgentClient) ConnectAndServe() {
 	cfg := config.GetAgentConfig()
 	c.sshPort = cfg.Port.SSH
+
+	// The default web port is the first configured, http before https.
+	c.defaultHttpPort = ""
+	if len(cfg.Port.HTTPPorts) > 0 {
+		c.defaultHttpPort = strings.SplitN(cfg.Port.HTTPPorts[0], "=", 2)[0]
+	} else if len(cfg.Port.HTTPSPorts) > 0 {
+		c.defaultHttpPort = strings.SplitN(cfg.Port.HTTPSPorts[0], "=", 2)[0]
+	}
 
 	// Build a map of available http ports
 	ports := cfg.Port.HTTPPorts

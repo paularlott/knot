@@ -46,6 +46,12 @@ description = "Ports the space exposes (registered for URL/env-var injection). E
 required = false
 
 [[parameters]]
+name = "default_port"
+type = "int"
+description = "Port number of the http/https port a space's host without a port (user--space) opens. Omit to use the first http/https port."
+required = false
+
+[[parameters]]
 name = "memory"
 type = "string"
 description = "Memory limit, e.g. '512M', '1G', '2G'. Omit for the platform default."

@@ -34,6 +34,7 @@ with_run_command = tool.get_bool("with_run_command", False)
 active = tool.get_bool("active", True)
 compute_units = tool.get_int("compute_units", 0)
 storage_units = tool.get_int("storage_units", 0)
+default_port = tool.get_int("default_port", 0)
 
 restricted = tool.get_bool("restricted", False) or len(allow) > 0
 ssh_key = tool.get_bool("ssh_key", False)
@@ -93,6 +94,16 @@ for port in port_args:
         tool.return_error("port protocol must be http, https, or tcp (got: %s)" % protocol)
 
     ports.append({"name": port_name, "port": port_number, "protocol": protocol})
+
+if default_port:
+    marked = False
+    for p in ports:
+        if p["port"] == default_port and p["protocol"] in ("http", "https"):
+            p["default"] = True
+            marked = True
+            break
+    if not marked:
+        tool.return_error("default_port %d is not one of the http/https ports" % default_port)
 
 if platform not in ("nomad", "container", "docker", "podman", "apple", "kvm", "manual"):
     tool.return_error("platform must be nomad, container, docker, podman, apple, kvm or manual (got: %s)" % platform)

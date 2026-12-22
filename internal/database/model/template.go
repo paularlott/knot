@@ -228,6 +228,34 @@ type TemplatePort struct {
 	Name     string `json:"name" msgpack:"name"`
 	Port     uint16 `json:"port" msgpack:"port"`
 	Protocol string `json:"protocol" msgpack:"protocol"`
+	// Default marks the http or https port a space's default web host,
+	// <user>--<space>, serves. At most one port is marked.
+	Default bool `json:"default,omitempty" msgpack:"default,omitempty" yaml:"default,omitempty"`
+}
+
+// IsWeb reports whether the port is an http or https port, one with dev
+// URLs under the wildcard domain.
+func (p TemplatePort) IsWeb() bool {
+	return p.Protocol == "http" || p.Protocol == "https"
+}
+
+// DefaultWebPort is the port a space's default web host serves: the web
+// port marked default, else the first web port. False when the template
+// declares no web ports.
+func (t *Template) DefaultWebPort() (uint16, bool) {
+	var first uint16
+	for _, p := range t.Ports {
+		if !p.IsWeb() {
+			continue
+		}
+		if p.Default {
+			return p.Port, true
+		}
+		if first == 0 {
+			first = p.Port
+		}
+	}
+	return first, first != 0
 }
 
 // IsPortShared reports whether the template declares the given port shared:

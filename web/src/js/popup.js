@@ -14,6 +14,13 @@ function nameHash(name) {
   return h.toString(16).padStart(hashLen, "0");
 }
 
+// shortName is name in at most max characters: as much as fits, then a
+// hyphen and the hash of all of it.
+function shortName(name, max) {
+  const keep = Math.max(1, Math.min(max - hashLen - 1, name.length));
+  return `${name.slice(0, keep).replace(/-+$/, "")}-${nameHash(name)}`;
+}
+
 export function hostLabel(user, name, port) {
   user = String(user).toLowerCase();
   name = String(name).toLowerCase();
@@ -22,8 +29,44 @@ export function hostLabel(user, name, port) {
   if (full.length <= maxLabel) {
     return full;
   }
-  const keep = Math.max(1, Math.min(maxLabel - user.length - port.length - 4 - hashLen - 1, name.length));
-  return `${user}--${name.slice(0, keep).replace(/-+$/, "")}-${nameHash(name)}--${port}`;
+  return `${user}--${shortName(name, maxLabel - user.length - port.length - 4)}--${port}`;
+}
+
+// The label of the host for a space's default web port: <user>--<name>.
+export function defaultHostLabel(user, name) {
+  user = String(user).toLowerCase();
+  name = String(name).toLowerCase();
+  const full = `${user}--${name}`;
+  if (full.length <= maxLabel) {
+    return full;
+  }
+  return `${user}--${shortName(name, maxLabel - user.length - 2)}`;
+}
+
+// The first label of a host under the owner's own subdomain: <name>--<port>,
+// or <name> for the default web port when port is empty.
+export function userHostLabel(name, port) {
+  name = String(name).toLowerCase();
+  port = port ? String(port).toLowerCase() : "";
+  if (!port) {
+    return name.length <= maxLabel ? name : shortName(name, maxLabel);
+  }
+  const full = `${name}--${port}`;
+  if (full.length <= maxLabel) {
+    return full;
+  }
+  return `${shortName(name, maxLabel - port.length - 2)}--${port}`;
+}
+
+// The labels of a space's web host before the wildcard domain: the flat
+// forms <user>--<name>--<port> and <user>--<name>, or with perUser
+// <name>--<port>.<user> and <name>.<user>. An empty port is the default
+// web port.
+export function webHostLabels(user, name, port, perUser) {
+  if (perUser) {
+    return `${userHostLabel(name, port)}.${String(user).toLowerCase()}`;
+  }
+  return port ? hostLabel(user, name, port) : defaultHostLabel(user, name);
 }
 
 export const popup = {
@@ -78,10 +121,11 @@ export const popup = {
     return false;
   },
 
-  openPortWindow(spaceId, domain, username, spaceName, port) {
-    const subdomain = `${window.location.protocol}//${hostLabel(username, spaceName, port)}`;
+  // Open a space's web port, or its default web port when port is empty.
+  openPortWindow(spaceId, domain, username, spaceName, port, perUser) {
+    const subdomain = `${window.location.protocol}//${webHostLabels(username, spaceName, port, perUser)}`;
     const portSuffix = window.location.port ? `:${window.location.port}` : '';
-    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_http_port_${port}`);
+    window.open(domain.replace(/^\*/, subdomain) + portSuffix, `spaces_${spaceId}_http_port_${port || "default"}`);
     return false;
   },
 

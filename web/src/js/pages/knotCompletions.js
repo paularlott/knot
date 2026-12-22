@@ -1454,6 +1454,18 @@ export const knotLibraries = [
         "returns": "string"
       },
       {
+        "name": "default_host_label",
+        "signature": "default_host_label(user, name)",
+        "description": "The first label of the host a space's default web port is reached at, before the wildcard domain: \"<user>--<name>\", lowercased, shortened as host_label does. The default web port is the template's http/https port marked default, else its first http/https port",
+        "returns": "string"
+      },
+      {
+        "name": "user_host_label",
+        "signature": "user_host_label(name, port)",
+        "description": "The first label of a host under the owner's own subdomain, for owners the server's user_subdomains setting gives per-user hosts (a space's user_subdomains is True): \"<name>--<port>\", or \"<name>\" for the default web port when port is empty; the owner's username and the wildcard domain follow it, e.g. web-app--8080.alice.knot.example.com",
+        "returns": "string"
+      },
+      {
         "name": "ping",
         "signature": "ping()",
         "description": "Check the server is reachable and the credentials work: status, version, zone",
@@ -1570,7 +1582,7 @@ export const knotLibraries = [
       {
         "name": "get",
         "signature": "get(name)",
-        "description": "Get space details as a dict",
+        "description": "Get space details as a dict. Web hosts: http_ports, http_urls (the URL of each, by port number), default_http_port and default_url (the port and URL of the host without a port, empty when none) and user_subdomains (True when the URLs take the per-user form <space>.<user>.<domain>)",
         "returns": "dict"
       },
       {
@@ -2026,7 +2038,7 @@ export const knotLibraries = [
       {
         "name": "create",
         "signature": "create(name, job, description, platform, volumes, active, compute_units, storage_units, with_terminal, with_vscode_tunnel, with_code_server, with_ssh, with_run_command, allow_node_migration, schedule_enabled, icon_url, with_vnc, groups, zones, paths, disable_user_activity, disable_file_storage, disable_user_secrets, health_check_type, health_check_config, health_check_skip_ssl_verify, health_check_timeout, health_check_interval, health_check_max_failures, health_check_auto_restart, ports, jobs, max_uptime, max_uptime_unit, idle_timeout, idle_timeout_unit, port_forwards, custom_fields)",
-        "description": "Create a new template. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\", \"kvm\" or \"manual\" (no job: a template knot does not run itself). health_check_type can be none, agent, tcp, http, program, or custom. ports is a list of {name, port, protocol} objects, protocol one of \"http\", \"https\", \"tcp\" or \"shared\" (a shared port is reachable by every user in the same zone through a port forward as user--space, not just the space's owner; http/https get dev URLs, tcp is published on the host); port_forwards is a list of {local_port, space, remote_port} dicts seeded into spaces created from the template and connected when they start (space: a space or pool name, or user--name for another user's shared port); jobs is a list of {name, command, schedule, enabled} objects copied into new spaces; custom_fields declares the template's custom fields. max_uptime / max_uptime_unit and idle_timeout / idle_timeout_unit control the max-runtime and idle auto-stops (unit one of \"minute\", \"hour\", \"day\"; \"disabled\" or a 0 value turns the stop off). disable_file_storage refuses file storage (knot file, the files API) from the template's spaces; disable_user_secrets refuses personal secrets (knot secret get, knot.secret.get()) from them (Knot Pro); disable_user_activity stops filesystem user activity collection (Knot Pro).\n\n    custom_fields declares the template's custom fields: a list of dicts with\n    name, description, type (\"text\", \"masked\", \"number\", \"bool\", \"select\", \"autocomplete\"\n    or \"textarea\"), handler (a plugin field handler id) or options (a manual\n    option list) — select and autocomplete take exactly one of the two,\n    language (the editor language, textarea only), default — a bool default\n    becomes the string \"true\"/\"false\"; values are stored as strings — and\n    required (bool): a required field cannot be blank when creating or editing\n    a space, and the default can satisfy the requirement — and show_on_create\n    (bool): an optional field shown on the create-space form without opening\n    its optional fields toggle. The list order is the order the form shows\n    the fields in.",
+        "description": "Create a new template. platform is \"nomad\", \"container\", \"docker\", \"podman\", \"apple\", \"kvm\" or \"manual\" (no job: a template knot does not run itself). health_check_type can be none, agent, tcp, http, program, or custom. ports is a list of {name, port, protocol, default} objects, protocol one of \"http\", \"https\", \"tcp\" or \"shared\" (a shared port is reachable by every user in the same zone through a port forward as user--space, not just the space's owner; http/https get dev URLs, tcp is published on the host); default, optional, marks the one http/https port a space's host without a port (user--space) opens, else the first http/https port does; port_forwards is a list of {local_port, space, remote_port} dicts seeded into spaces created from the template and connected when they start (space: a space or pool name, or user--name for another user's shared port); jobs is a list of {name, command, schedule, enabled} objects copied into new spaces; custom_fields declares the template's custom fields. max_uptime / max_uptime_unit and idle_timeout / idle_timeout_unit control the max-runtime and idle auto-stops (unit one of \"minute\", \"hour\", \"day\"; \"disabled\" or a 0 value turns the stop off). disable_file_storage refuses file storage (knot file, the files API) from the template's spaces; disable_user_secrets refuses personal secrets (knot secret get, knot.secret.get()) from them (Knot Pro); disable_user_activity stops filesystem user activity collection (Knot Pro).\n\n    custom_fields declares the template's custom fields: a list of dicts with\n    name, description, type (\"text\", \"masked\", \"number\", \"bool\", \"select\", \"autocomplete\"\n    or \"textarea\"), handler (a plugin field handler id) or options (a manual\n    option list) — select and autocomplete take exactly one of the two,\n    language (the editor language, textarea only), default — a bool default\n    becomes the string \"true\"/\"false\"; values are stored as strings — and\n    required (bool): a required field cannot be blank when creating or editing\n    a space, and the default can satisfy the requirement — and show_on_create\n    (bool): an optional field shown on the create-space form without opening\n    its optional fields toggle. The list order is the order the form shows\n    the fields in.",
         "returns": "string"
       },
       {
