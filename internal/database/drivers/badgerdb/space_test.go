@@ -140,16 +140,17 @@ func TestSpaceMissingAltNameIndexed(t *testing.T) {
 		mustSaveNamed(t, db, "s1", "u1", "app", fields, "web")
 		wantNamed(t, db, "u1", "web", "s1")
 
-		// Taken since: s1 can still be saved, but the name stays with s2.
+		// Taken since: s1 can still be saved, but loses the name to s2.
 		setNameEntry(t, db, "u1", "web", "")
 		mustSaveNamed(t, db, "s2", "u1", "web", nil)
 		mustSaveNamed(t, db, "s1", "u1", "app", fields, "web", "extra")
 		wantNamed(t, db, "u1", "web", "s2")
 		wantNamed(t, db, "u1", "extra", "s1")
+		if space, err := db.GetSpace("s1"); err != nil || len(space.AltNames) != 1 || space.AltNames[0].Name != "extra" {
+			t.Fatalf("alt names after losing one: %+v %v", space, err)
+		}
 
-		// Nor does dropping it from s1, or deleting s1, take it from s2.
-		mustSaveNamed(t, db, "s1", "u1", "app", fields, "extra")
-		wantNamed(t, db, "u1", "web", "s2")
+		// Nor does deleting a space still listing it take it from s2.
 		if err := db.DeleteSpace(&model.Space{Id: "s1", UserId: "u1", Name: "app", AltNames: []model.AltNameEntry{{Name: "web"}}}); err != nil {
 			t.Fatal(err)
 		}

@@ -61,6 +61,7 @@ func (db *BadgerDbDriver) Connect() error {
 		if err := db.migrateSpaceShares(); err != nil {
 			return err
 		}
+		db.repairSpaceNames()
 
 		// Start the garbage collector
 		go func() {
