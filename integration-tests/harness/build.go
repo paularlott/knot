@@ -18,6 +18,10 @@ type Binaries struct {
 	// from /agents/ are embedded by go:embed and always match the server
 	// build — the agent handshake enforces major.minor equality.
 	Server string
+
+	// Previous marks an earlier release's binary: the harness leaves out
+	// the flags added since that release, which it would refuse.
+	Previous bool
 }
 
 // BuildBinaries runs `task build`, which compiles the server for the host

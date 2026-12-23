@@ -266,6 +266,13 @@ func (s *Server) Restart() error { return s.restart(false) }
 // does.
 func (s *Server) Crash() error { return s.restart(true) }
 
+// RestartWith is Restart, or with kill Crash, starting another build's
+// binary in place of the server's own: an upgrade where it stands.
+func (s *Server) RestartWith(bins *Binaries, kill bool) error {
+	s.bins = bins
+	return s.restart(kill)
+}
+
 func (s *Server) restart(kill bool) error {
 	s.mu.Lock()
 	if s.stopped {
@@ -290,8 +297,8 @@ func (s *Server) restart(kill bool) error {
 	}
 	s.mu.Unlock()
 
-	// Re-exec with the same path, arguments, working dir and environment.
-	cmd := exec.Command(oldCmd.Path, oldCmd.Args[1:]...)
+	// Re-exec with the same arguments, working dir and environment.
+	cmd := exec.Command(s.bins.Server, oldCmd.Args[1:]...)
 	cmd.Dir = oldCmd.Dir
 	cmd.Env = oldCmd.Env
 	logFile, err := os.OpenFile(s.LogPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
