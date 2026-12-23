@@ -4,6 +4,7 @@ package suites
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -57,12 +58,14 @@ func TestLeafNode(t *testing.T) {
 	}
 	t.Cleanup(leaf.Stop)
 
-	// The leaf rejects local user management (leaf nodes proxy the origin's
-	// user store); its admin pages are limited. Provisioning a *local* admin
-	// should fail — the leaf has no first-run window of its own.
-	if _, err := harness.ProvisionAdmin(leaf, "admin", "LeafPassw0rd!"); err == nil {
-		// Some editions may allow it; not the primary assertion.
-		t.Log("note: leaf allowed local first-run admin creation")
+	// A leaf's users come from its origin, so it has no first-run window:
+	// creating a first admin on it is refused, synced or not.
+	_, err = harness.ProvisionAdmin(leaf, "admin", "LeafPassw0rd!")
+	if err == nil {
+		t.Fatal("leaf allowed a local first admin to be created")
+	}
+	if msg := err.Error(); !strings.HasPrefix(msg, "first-run create admin: status 401:") && !strings.HasPrefix(msg, "first-run create admin: status 403:") {
+		t.Fatalf("creating a first admin on the leaf: %v, want a 401 or 403", err)
 	}
 
 	// Leaf nodes authenticate against the replicated user store: log in

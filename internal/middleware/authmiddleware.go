@@ -36,7 +36,8 @@ func Initialize() {
 		log.WithError(err).Fatal("failed to get user count:")
 	}
 
-	if hasUsers || err != nil {
+	// A leaf gets its users from its origin, so it has no first-run window.
+	if hasUsers || err != nil || config.GetServerConfig().LeafNode {
 		HasUsers = true
 	} else {
 		HasUsers = false

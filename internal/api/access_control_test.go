@@ -697,3 +697,45 @@ func TestFirstUserStillBecomesAdmin(t *testing.T) {
 		t.Errorf("first user: %+v, %v", user, err)
 	}
 }
+
+// A new server lets its first user be created without a sign-in. A leaf gets
+// its users from its origin, so it refuses even while it has none.
+func TestFirstUserWindow(t *testing.T) {
+	db := setupAccessTest(t)
+	send := func(leaf bool, method, path string, body []byte) *httptest.ResponseRecorder {
+		t.Helper()
+		users, err := db.GetUsers()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, user := range users {
+			if err := db.DeleteUser(user); err != nil {
+				t.Fatal(err)
+			}
+		}
+		cfg := *config.GetServerConfig()
+		cfg.LeafNode = leaf
+		config.SetServerConfig(&cfg)
+		middleware.Initialize()
+
+		router := http.NewServeMux()
+		ApiRoutes(router)
+		req := httptest.NewRequest(method, path, bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		rr := httptest.NewRecorder()
+		router.ServeHTTP(rr, req)
+		return rr
+	}
+
+	name := "first" + uuid.NewString()[:8]
+	body, _ := json.Marshal(map[string]any{"username": name, "email": name + "@test.local", "password": "long-password", "preferred_shell": "bash", "timezone": "UTC"})
+
+	wantStatus(t, "create on a leaf", send(true, "POST", "/api/users", body), http.StatusUnauthorized)
+	if user, err := db.GetUserByUsername(name); err == nil && user != nil {
+		t.Error("the leaf saved the user")
+	}
+	for _, path := range []string{"/api/users", "/api/users/whoami", "/api/events", "/api/spaces", "/api/templates"} {
+		wantStatus(t, "GET "+path+" on a leaf", send(true, "GET", path, nil), http.StatusUnauthorized)
+	}
+	wantStatus(t, "create on a new server", send(false, "POST", "/api/users", body), http.StatusCreated)
+}
