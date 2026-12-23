@@ -27,6 +27,7 @@ import (
 	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/diskspace"
 	"github.com/paularlott/knot/internal/dns"
 	knotlmchatkit "github.com/paularlott/knot/internal/lmchatkit"
 	internal_mcp "github.com/paularlott/knot/internal/mcp"
@@ -1517,6 +1518,9 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	// Create a cancellable context for the server to enable fast shutdown of SSE connections
 	serverCtx, serverCancel := context.WithCancel(context.Background())
 
+	// Warn when a disk holding a BadgerDB database runs low on space
+	go diskspace.Watch(serverCtx, logger, badgerDirs(cfg)...)
+
 	// Run the http server
 	server := &http.Server{
 		Addr:              listen,
@@ -1651,6 +1655,19 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	fmt.Print("\r")
 	logger.Info("shutdown")
 	return nil
+}
+
+// badgerDirs returns the directories of the BadgerDB databases in use. MySQL and
+// PostgreSQL are used before BadgerDB when several databases are enabled.
+func badgerDirs(cfg *config.ServerConfig) []string {
+	var dirs []string
+	if cfg.BadgerDB.Enabled && !cfg.MySQL.Enabled && !cfg.Postgres.Enabled {
+		dirs = append(dirs, cfg.BadgerDB.Path)
+	}
+	if cfg.FilesPath != "" {
+		dirs = append(dirs, filepath.Join(cfg.FilesPath, "db"))
+	}
+	return dirs
 }
 
 // envFallback returns v when non-empty, otherwise the named environment

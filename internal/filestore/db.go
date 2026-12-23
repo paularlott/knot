@@ -9,6 +9,7 @@ import (
 	"github.com/dgraph-io/badger/v4/options"
 	"github.com/google/uuid"
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/diskspace"
 	"github.com/shamaton/msgpack/v3"
 )
 
@@ -99,6 +100,9 @@ func decodeBucket(data []byte) (*Bucket, error) {
 }
 
 func openDB(dir string, noSync bool) (*badger.DB, error) {
+	if err := diskspace.Check(dir); err != nil {
+		return nil, err
+	}
 	opts := badger.DefaultOptions(dir).
 		WithLogger(nil).
 		WithSyncWrites(!noSync).
