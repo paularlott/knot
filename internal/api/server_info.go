@@ -19,6 +19,7 @@ func HandleGetServerInfo(w http.ResponseWriter, r *http.Request) {
 		Version:        build.Version,
 		FilesEnabled:   filestore.Get() != nil,
 		WildcardDomain: cfg.WildcardDomain,
+		UserDomain:     cfg.PerUserDomain(),
 		TunnelDomain:   cfg.TunnelDomain,
 		// A gossip cluster only forms when an advertise address is configured.
 		Clustered: cfg.Cluster.AdvertiseAddr != "",

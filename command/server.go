@@ -114,10 +114,17 @@ var ServerCmd = &cli.Command{
 		},
 		&cli.StringFlag{
 			Name:         "user-subdomains",
-			Usage:        "Serve spaces' web ports at per-user hosts, <space>.<user>.<wildcard domain>: off, on (all users) or the name of a group (its members).",
+			Usage:        "Serve spaces' web ports at per-user hosts, <space>.<user>.<user domain>: off, on (all users) or the name of a group (its members).",
 			ConfigPath:   []string{"server.user_subdomains"},
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_SUBDOMAINS"},
 			DefaultValue: "off",
+		},
+		&cli.StringFlag{
+			Name:         "user-domain",
+			Usage:        "The domain for per-user hosts, <space>.<user>.<user domain>; the wildcard domain if not given.",
+			ConfigPath:   []string{"server.user_domain"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_USER_DOMAIN"},
+			DefaultValue: "",
 		},
 		&cli.StringFlag{
 			Name:         "encrypt",
@@ -1078,6 +1085,10 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		}
 	}
 
+	if cfg.UserDomain != "" && !cfg.UserSubdomainsEnabled() {
+		logger.Warn("user_domain does nothing: per-user hosts need both wildcard_domain and user_subdomains set", "user_domain", cfg.UserDomain)
+	}
+
 	// Load MCP tools
 	if err := mcptools.LoadTools(cfg.MCPToolsPath, cfg.MCPToolsDisabled); err != nil {
 		logger.Error("Failed to load mcp-tools", "error", err)
@@ -1375,10 +1386,10 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 				wildcardDomain = host
 			}
 			// Create a regex to match the wildcard domain; with per-user
-			// subdomains a host may also hold the username as a second label,
-			// <space>.<user>.<domain>.
+			// subdomains under it a host may also hold the username as a
+			// second label, <space>.<user>.<domain>.
 			labels := "[a-zA-Z0-9-]+"
-			if cfg.UserSubdomainsEnabled() {
+			if cfg.UserSubdomainsEnabled() && cfg.SeparateUserDomain() == "" {
 				labels = "[a-zA-Z0-9-]+(\\.[a-zA-Z0-9-]+)?"
 			}
 			wildcardMatch = regexp.MustCompile("^" + labels + strings.TrimLeft(strings.Replace(wildcardDomain, ".", "\\.", -1), "*") + "$")
@@ -1409,7 +1420,7 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 				tunnelRoutes.ServeHTTP(w, r)
 			} else if requestHost == hostname || (tunnelServerUrl != nil && requestHost == tunnelServerUrl.Hostname()) {
 				appRoutes.ServeHTTP(w, r)
-			} else if wildcardMatch != nil && wildcardMatch.MatchString(requestHost) {
+			} else if (wildcardMatch != nil && wildcardMatch.MatchString(requestHost)) || cfg.IsUserDomainHost(requestHost) {
 				wildcardRoutes.ServeHTTP(w, r)
 			} else {
 				if r.URL.Path == "/health" {
@@ -1791,6 +1802,7 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 		AgentEndpoint:          cmd.GetString("agent-endpoint"),
 		WildcardDomain:         cmd.GetString("wildcard-domain"),
 		UserSubdomains:         config.NormalizeUserSubdomains(cmd.GetString("user-subdomains")),
+		UserDomain:             cmd.GetString("user-domain"),
 		HTMLPath:               cmd.GetString("html-path"),
 		TemplatePath:           cmd.GetString("template-path"),
 		AgentPath:              cmd.GetString("agent-path"),

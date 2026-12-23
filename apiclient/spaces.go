@@ -84,7 +84,7 @@ type SpaceInfo struct {
 	// HttpURLs is the URL of each of HttpPorts, keyed by port number.
 	HttpURLs map[string]string `json:"http_urls" msgpack:"http_urls"`
 	// UserSubdomains says the space's URLs take the per-user form,
-	// <space>.<user>.<wildcard domain>.
+	// <space>.<user>.<user domain>.
 	UserSubdomains bool `json:"user_subdomains" msgpack:"user_subdomains"`
 	// Template-declared shared ports ("public ports"), the only ports users
 	// other than the space's owner may forward to. Keyed by port number as
@@ -187,7 +187,7 @@ type SpaceDefinition struct {
 	// HttpURLs is the URL of each of HttpPorts, keyed by port number.
 	HttpURLs map[string]string `json:"http_urls" msgpack:"http_urls"`
 	// UserSubdomains says the space's URLs take the per-user form,
-	// <space>.<user>.<wildcard domain>.
+	// <space>.<user>.<user domain>.
 	UserSubdomains  bool   `json:"user_subdomains" msgpack:"user_subdomains"`
 	UpdateAvailable bool   `json:"update_available" msgpack:"update_available"`
 	HasVSCodeTunnel bool   `json:"has_vscode_tunnel" msgpack:"has_vscode_tunnel"`

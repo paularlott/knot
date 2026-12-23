@@ -293,6 +293,12 @@
     </div>
 
     <div class="field-group">
+      <label>Per-user domain (optional)</label>
+      <input type="text" id="user_domain" value="{{ .Form.UserDomain }}" placeholder="*.example.com">
+      <div class="explain">Serve the per-user addresses under this domain instead of the wildcard domain: <code>&lt;space&gt;.&lt;user&gt;.user_domain</code>.</div>
+    </div>
+
+    <div class="field-group">
       <label>Agent endpoint</label>
       <input type="text" id="agent_endpoint" value="{{ .Form.AgentEndpoint }}" placeholder="server.example.com:3010 or IP:3010">
       <div class="explain">Agents connect to the server on this address to manage spaces. For local setups, use your hostname and port 3010. For Nomad, use a Consul SRV address like <code>srv+knot-server-agent.service.consul</code>.</div>
@@ -880,6 +886,8 @@ function generateTOML() {
   var us = $("user_subdomains").value;
   if (us === "group") us = $("user_subdomains_group").value.trim();
   L.push('user_subdomains = "' + E(us) + '"');
+  // Written empty when cleared, for the same reason.
+  var ud = $("user_domain").value.trim(); if (ud || $("user_domain").defaultValue) L.push('user_domain = "' + E(ud) + '"');
   var tz = $("timezone").value.trim(); if (tz) L.push('timezone = "' + E(tz) + '"');
   L.push('encrypt = "' + E($("encryption_key").value) + '"');
   L.push('auth_ip_rate_limiting = ' + $("auth_ip_rate_limiting").checked);

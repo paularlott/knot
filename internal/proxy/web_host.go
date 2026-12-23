@@ -3,14 +3,33 @@ package proxy
 import (
 	"net"
 	"strings"
+
+	"github.com/paularlott/knot/internal/config"
 )
 
-// webHost is what a host under the wildcard domain names.
+// webHost is what a host under the wildcard or user domain names.
 type webHost struct {
 	User    string // the space's owner, by username or its form without a dot
 	Name    string // the space, alt name or pool, possibly shortened
 	Port    string // a port number, "vnc", "code", or empty for the default web port
 	PerUser bool   // the per-user form, <name>[--<port>].<user>.<domain>
+}
+
+// readWebHost reads a host of a space's web port, under the server's
+// wildcard domain or its user_domain. Once user_domain is set per-user hosts
+// are read under it alone, and nothing else is.
+func readWebHost(host string, cfg *config.ServerConfig) (webHost, bool) {
+	if cfg.SeparateUserDomain() == "" {
+		return parseWebHost(host, cfg.WildcardHostDomain(), cfg.UserSubdomainsEnabled())
+	}
+	name := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		name = h
+	}
+	if cfg.IsUserDomainHost(name) {
+		return parseWebHost(host, cfg.SeparateUserDomain(), true)
+	}
+	return parseWebHost(host, cfg.WildcardHostDomain(), false)
 }
 
 // parseWebHost reads a host under the wildcard domain, domain as hosts end

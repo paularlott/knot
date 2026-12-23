@@ -10270,6 +10270,10 @@ components:
           type: string
           example: "*.knot.example.com"
           description: The server's wildcard domain used to build space web-port URLs. Empty when not configured.
+        user_domain:
+          type: string
+          example: "*.example.com"
+          description: The domain of per-user web hosts, <space>.<user>.<user domain>, in the same form as wildcard_domain, which it is unless the server's user_domain setting names another. Empty when the server serves no per-user hosts.
         tunnel_domain:
           type: string
           example: ".tunnel.example.com"
@@ -10509,7 +10513,7 @@ components:
           description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
         user_subdomains:
           type: boolean
-          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<user domain> and <space>--<port>.<user>.<user domain>, which the server's user_subdomains setting gives its owner.
         shared_ports:
           type: object
           additionalProperties:
@@ -11139,7 +11143,7 @@ components:
           description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
         user_subdomains:
           type: boolean
-          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<user domain> and <space>--<port>.<user>.<user domain>, which the server's user_subdomains setting gives its owner.
         has_vscode_tunnel:
           type: boolean
           description: Whether the space has VS Code tunnel enabled.

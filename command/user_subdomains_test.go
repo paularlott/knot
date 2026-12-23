@@ -59,3 +59,58 @@ func TestUserSubdomainsFlag(t *testing.T) {
 		}
 	}
 }
+
+// user_domain is read from the config file, the environment and the flag,
+// and is empty by default.
+func TestUserDomainFlag(t *testing.T) {
+	var flag cli.Flag
+	for _, f := range ServerCmd.Flags {
+		if s, ok := f.(*cli.StringFlag); ok && s.Name == "user-domain" {
+			flag = s
+		}
+	}
+	if flag == nil {
+		t.Fatal("no user-domain flag")
+	}
+	t.Setenv("KNOT_USER_DOMAIN", "") // restored after the test
+
+	for _, c := range []struct {
+		toml, env string
+		args      []string
+		want      string
+	}{
+		{"", "", nil, ""},
+		{`user_domain = "*.file.example.com"`, "", nil, "*.file.example.com"},
+		{"", "*.env.example.com", nil, "*.env.example.com"},
+		{"", "", []string{"--user-domain", "flag.example.com:8443"}, "flag.example.com:8443"},
+	} {
+		os.Unsetenv("KNOT_USER_DOMAIN")
+		if c.env != "" {
+			os.Setenv("KNOT_USER_DOMAIN", c.env)
+		}
+		path := filepath.Join(t.TempDir(), "knot.toml")
+		if err := os.WriteFile(path, []byte("[server]\n"+c.toml+"\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got := "unread"
+		cmd := &cli.Command{
+			Name:       "test",
+			ConfigFile: cli_toml.NewConfigFile(&path, nil),
+			Flags:      []cli.Flag{flag},
+			Run: func(ctx context.Context, cmd *cli.Command) error {
+				got = cmd.GetString("user-domain")
+				return nil
+			},
+		}
+		args := os.Args
+		os.Args = append([]string{"test"}, c.args...)
+		err := cmd.Execute(context.Background())
+		os.Args = args
+		if err != nil {
+			t.Fatalf("%+v: %v", c, err)
+		}
+		if got != c.want {
+			t.Errorf("%+v: %q", c, got)
+		}
+	}
+}

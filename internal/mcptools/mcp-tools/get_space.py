@@ -14,15 +14,15 @@ try:
     server_info = knot.server.info()
     wildcard_domain = server_info.get("wildcard_domain", "")
     if wildcard_domain:
-        domain = wildcard_domain
+        username = space.get("username", "")
+        name = space.get("name", "") or space_name
+        per_user = space.get("user_subdomains", False)
+        # Per-user hosts may be under a domain of their own.
+        domain = server_info.get("user_domain", "") if per_user else wildcard_domain
         if domain.startswith("*"):
             domain = domain[1:]
         elif not domain.startswith("."):
             domain = "." + domain
-
-        username = space.get("username", "")
-        name = space.get("name", "") or space_name
-        per_user = space.get("user_subdomains", False)
         template_name = space.get("template_name", "") or space.get("template_id", "")
 
         def host(port):

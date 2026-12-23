@@ -20,6 +20,7 @@ type prefillConfig struct {
 		URL           string `toml:"url"`
 		Wildcard      string `toml:"wildcard_domain"`
 		UserSubs      any    `toml:"user_subdomains"` // a string, or a boolean for on and off
+		UserDomain    string `toml:"user_domain"`
 		Timezone      string `toml:"timezone"`
 		Encrypt       string `toml:"encrypt"`
 		ListenTunnel  string `toml:"listen_tunnel"`
@@ -193,6 +194,9 @@ func FormFromConfig(base Form, path string) Form {
 	}
 	if s.UserSubs != nil {
 		base.UserSubdomains = config.NormalizeUserSubdomains(fmt.Sprint(s.UserSubs))
+	}
+	if s.UserDomain != "" {
+		base.UserDomain = s.UserDomain
 	}
 	if s.Timezone != "" {
 		base.Timezone = s.Timezone

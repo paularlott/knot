@@ -10,6 +10,9 @@ def info():
     Returns a dict with:
     - wildcard_domain - the server's wildcard domain for space web-port URLs
       (e.g. "*.knot.example.com"); empty when none is configured.
+    - user_domain - the domain of per-user hosts, <name>.<user>.<user domain>,
+      in the same form; the wildcard domain unless the server sets another,
+      and empty when it serves no per-user hosts.
     - tunnel_domain - the server's tunnel domain as a dot-prefixed suffix
       (e.g. ".tunnel.example.com") that appends straight after a tunnel
       name; empty when none is configured.
@@ -18,6 +21,7 @@ def info():
     return {
         "version": response.get("version", ""),
         "wildcard_domain": response.get("wildcard_domain", ""),
+        "user_domain": response.get("user_domain", ""),
         "tunnel_domain": response.get("tunnel_domain", "")
     }
 
@@ -232,14 +236,14 @@ def user_host_label(name, port=""):
     the server's user_subdomains setting gives the owner per-user hosts
     (a space's user_subdomains is True): "<name>--<port>", or "<name>" for
     the default web port when port is empty. The owner's username and the
-    wildcard domain follow it.
+    user_domain of info() follow it.
 
     Args:
         name: The space's name, one of its alt names, or a pool's name
         port: The port number; empty for the default web port
 
     Returns:
-        The label, e.g. "web-app--8080"; with the username and the wildcard
+        The label, e.g. "web-app--8080"; with the username and the user
         domain, https://web-app--8080.alice.knot.example.com
     """
     name = str(name).lower()

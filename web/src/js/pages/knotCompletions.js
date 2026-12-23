@@ -1444,7 +1444,7 @@ export const knotLibraries = [
       {
         "name": "info",
         "signature": "info()",
-        "description": "Get server-wide information: version, wildcard_domain (space web-port URLs, e.g. \"*.knot.example.com\") and tunnel_domain (dot-prefixed suffix, e.g. \".tunnel.example.com\", appended straight after a tunnel name) — the domains are empty when not configured.",
+        "description": "Get server-wide information: version, wildcard_domain (space web-port URLs, e.g. \"*.knot.example.com\"), user_domain (the domain of per-user hosts, in the same form: the wildcard domain unless the server sets another) and tunnel_domain (dot-prefixed suffix, e.g. \".tunnel.example.com\", appended straight after a tunnel name) — the domains are empty when not configured.",
         "returns": "dict"
       },
       {
@@ -1462,7 +1462,7 @@ export const knotLibraries = [
       {
         "name": "user_host_label",
         "signature": "user_host_label(name, port)",
-        "description": "The first label of a host under the owner's own subdomain, for owners the server's user_subdomains setting gives per-user hosts (a space's user_subdomains is True): \"<name>--<port>\", or \"<name>\" for the default web port when port is empty; the owner's username and the wildcard domain follow it, e.g. web-app--8080.alice.knot.example.com",
+        "description": "The first label of a host under the owner's own subdomain, for owners the server's user_subdomains setting gives per-user hosts (a space's user_subdomains is True): \"<name>--<port>\", or \"<name>\" for the default web port when port is empty; the owner's username and the user_domain of info() follow it, e.g. web-app--8080.alice.knot.example.com",
         "returns": "string"
       },
       {

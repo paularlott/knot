@@ -70,7 +70,7 @@ export function userHostLabel(name, port) {
   return `${shortName(name, maxLabel - port.length - 2)}--${port}`;
 }
 
-// The labels of a space's web host before the wildcard domain: the flat
+// The labels of a space's web host before its domain: the flat
 // forms <user>--<name>--<port> and <user>--<name>, or with perUser
 // <name>--<port>.<user> and <name>.<user>. An empty port is the default
 // web port.
@@ -81,7 +81,7 @@ export function webHostLabels(user, name, port, perUser) {
   return port ? hostLabel(user, name, port) : defaultHostLabel(user, name);
 }
 
-// The URL of a label's host under the wildcard domain: at the domain's port,
+// The URL of a label's host under a wildcard or user domain: at the domain's port,
 // as the server makes it, or at this page's when it has none.
 function webHostURL(label, domain) {
   const { protocol, port } = window.location;

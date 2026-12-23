@@ -64,6 +64,7 @@ window.spacesListComponent = function (
   forUserId,
   canManageSpaces,
   wildcardDomain,
+  userDomain,
   zone,
   canTransferSpaces,
   canShareSpaces,
@@ -1607,7 +1608,7 @@ window.spacesListComponent = function (
     openWindowForPort(spaceUsername, spaceId, spaceName, port, perUser) {
       popup.openPortWindow(
         spaceId,
-        wildcardDomain,
+        perUser === true ? userDomain : wildcardDomain,
         spaceUsername === "" ? username : spaceUsername,
         spaceName,
         port,

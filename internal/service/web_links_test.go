@@ -153,6 +153,29 @@ func TestWebLinks(t *testing.T) {
 		}
 	}
 
+	// A user_domain has its own port, and a user it can't serve keeps the
+	// flat form under the wildcard domain.
+	config.SetServerConfig(&config.ServerConfig{URL: "https://knot.example.com", WildcardDomain: "*.knot.example.com:8443", UserDomain: "Example.com:9443", UserSubdomains: config.UserSubdomainsOn})
+	for _, c := range []struct{ user, port, want string }{
+		{"Alice", "8080", "https://web--8080.alice.Example.com:9443"},
+		{"Alice", "", "https://web.alice.Example.com:9443"},
+		{"Knot", "8080", "https://knot--web--8080.knot.example.com:8443"},
+		{"Knot", "", "https://knot--web.knot.example.com:8443"},
+		{"John.Smith", "", "https://" + hostlabel.DefaultLabel("John.Smith", "web") + ".knot.example.com:8443"},
+	} {
+		if got := NewWebLinks(&model.User{Username: c.user}).URL("Web", c.port); got != c.want {
+			t.Errorf("user_domain: %s's URL(%q) = %s, want %s", c.user, c.port, got, c.want)
+		}
+	}
+	config.GetServerConfig().UserDomain = "*.example.com" // no port: none, not the wildcard domain's
+	if got := NewWebLinks(alice).URL("Web", ""); got != "https://web.alice.example.com" {
+		t.Errorf("user_domain without a port: %s", got)
+	}
+	config.GetServerConfig().UserDomain = "knot.example.com" // the wildcard domain
+	if got := NewWebLinks(alice).URL("Web", ""); got != "https://web.alice.knot.example.com:8443" {
+		t.Errorf("user_domain the wildcard domain: %s", got)
+	}
+
 	config.SetServerConfig(&config.ServerConfig{})
 	if got := NewWebLinks(alice).URL("web", "80"); got != "" {
 		t.Errorf("URL without a wildcard domain: %s", got)

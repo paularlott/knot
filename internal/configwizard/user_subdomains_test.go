@@ -45,3 +45,19 @@ func TestRenderUserSubdomainsGroup(t *testing.T) {
 		}
 	}
 }
+
+func TestPrefillUserDomain(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "knot.toml")
+	if err := os.WriteFile(path, []byte("[server]\nuser_domain = \"*.example.com\"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	form := FormFromConfig(DefaultForm(), path)
+	if form.UserDomain != "*.example.com" {
+		t.Errorf("user domain %q", form.UserDomain)
+	}
+	rec := httptest.NewRecorder()
+	renderWizard(rec, form, "knot.toml", true, Options{})
+	if want := `id="user_domain" value="*.example.com"`; !strings.Contains(rec.Body.String(), want) {
+		t.Errorf("the page does not hold %s", want)
+	}
+}
