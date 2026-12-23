@@ -29,13 +29,7 @@ import (
 // rewritten by knot admin file fsck --repair, as the upgrade notes say.
 func TestRestoreFromPreviousRelease(t *testing.T) {
 	harness.Feature(t, "admin")
-	prev := os.Getenv("KNOT_TEST_PREV_BIN")
-	if prev == "" {
-		t.Skip("set KNOT_TEST_PREV_BIN to an earlier release's knot binary")
-	}
-	if _, err := os.Stat(prev); err != nil {
-		t.Fatalf("KNOT_TEST_PREV_BIN: %v", err)
-	}
+	prev := previousRelease(t)
 	ctx, cancel := testCtx(120)
 	defer cancel()
 	const key = "0123456789abcdef0123456789abcdef"
@@ -49,23 +43,7 @@ func TestRestoreFromPreviousRelease(t *testing.T) {
 	// This build's client refuses a server of another version: it fills
 	// the earlier release through a proxy that answers as this version.
 	// The backup itself is made by the earlier release's own command.
-	target, err := url.Parse(old.BaseURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	director := proxy.Director
-	proxy.Director = func(r *http.Request) {
-		director(r)
-		r.Header.Set("User-Agent", "knot-integration-test") // no version for the server to check
-	}
-	proxy.ModifyResponse = func(resp *http.Response) error {
-		resp.Header.Set(build.VersionHeader, build.Version)
-		return nil
-	}
-	front := httptest.NewServer(proxy)
-	t.Cleanup(front.Close)
-	oldFront := &harness.Server{Name: old.Name, Config: old.Config, BaseURL: front.URL, DataDir: old.DataDir, LogPath: old.LogPath}
+	oldFront := versionMaskingFront(t, old, "")
 	admin, err := harness.ProvisionAdmin(oldFront, "admin", "AdminPassw0rd!")
 	if err != nil {
 		t.Fatalf("provision the earlier release's admin: %v", err)
@@ -189,6 +167,48 @@ func TestRestoreFromPreviousRelease(t *testing.T) {
 	if mode, ok := apiclient.ParseFileMode(map[string]string{apiclient.FileModeMeta: modeOf()}); !ok || mode.Perm() != 0755 {
 		t.Errorf("the script's mode reads %v %v, want 0755", mode, ok)
 	}
+}
+
+// previousRelease returns the path of the earlier release's knot binary, and
+// skips the test when there is none.
+func previousRelease(t *testing.T) string {
+	t.Helper()
+	prev := os.Getenv("KNOT_TEST_PREV_BIN")
+	if prev == "" {
+		t.Skip("set KNOT_TEST_PREV_BIN to an earlier release's knot binary")
+	}
+	if _, err := os.Stat(prev); err != nil {
+		t.Fatalf("KNOT_TEST_PREV_BIN: %v", err)
+	}
+	return prev
+}
+
+// versionMaskingFront returns s as reached through a proxy that answers as
+// this build's version, for this build's client to use an earlier release.
+// The proxy sends requests on with host as their Host, or, when it is empty,
+// the one they came with.
+func versionMaskingFront(t *testing.T, s *harness.Server, host string) *harness.Server {
+	t.Helper()
+	target, err := url.Parse(s.BaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	director := proxy.Director
+	proxy.Director = func(r *http.Request) {
+		director(r)
+		if host != "" {
+			r.Host = host
+		}
+		r.Header.Set("User-Agent", "knot-integration-test") // no version for the server to check
+	}
+	proxy.ModifyResponse = func(resp *http.Response) error {
+		resp.Header.Set(build.VersionHeader, build.Version)
+		return nil
+	}
+	front := httptest.NewServer(proxy)
+	t.Cleanup(front.Close)
+	return &harness.Server{Name: s.Name, Config: s.Config, BaseURL: front.URL, DataDir: s.DataDir, LogPath: s.LogPath}
 }
 
 // runBin runs a knot binary in dir, with dir as its home.
