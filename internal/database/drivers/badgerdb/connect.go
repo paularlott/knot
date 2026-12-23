@@ -54,17 +54,25 @@ func (db *BadgerDbDriver) keyExists(key string) (bool, error) {
 	return exists, err
 }
 
+// badgerOptions keeps the files small, as the database is. MemTableSize must stay
+// at its default: BadgerDB can't open a write log left by a larger setting, and
+// there always is one as the database isn't closed on stop.
+func badgerOptions(path string) badger.Options {
+	options := badger.DefaultOptions(path)
+	options.Logger = badgerdbLogger()
+	options.IndexCacheSize = 100 << 20   // 100MB
+	options.ValueLogFileSize = 256 << 20 // 256MB, also the largest value; files are reserved at twice this
+	options.NumLevelZeroTables = 2       // Clear old versions of records sooner
+	return options
+}
+
 func (db *BadgerDbDriver) Connect() error {
 	db.logger = log.WithGroup("db")
 	db.logger.Debug("connecting to BadgerDB")
 
 	var err error
 	cfg := config.GetServerConfig()
-	options := badger.DefaultOptions(cfg.BadgerDB.Path)
-	options.Logger = badgerdbLogger()
-	options.IndexCacheSize = 100 << 20 // 100MB
-
-	db.connection, err = badger.Open(options)
+	db.connection, err = badger.Open(badgerOptions(cfg.BadgerDB.Path))
 	if err == nil {
 		if err := db.migrateSpaceShares(); err != nil {
 			return err
