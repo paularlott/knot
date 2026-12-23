@@ -49,6 +49,9 @@ type Config struct {
 	// RedisDSN is PostgresDSN for a Redis or Valkey server, where each
 	// server gets its own key prefix, e.g. redis://:secret@127.0.0.1:6379/0.
 	RedisDSN string
+	// KVMImage is the path of a cloud image (qcow2) on this host; when set,
+	// the tests that need a KVM space run, whatever Runtime is.
+	KVMImage string
 
 	// DockerHost is the resolved docker endpoint for the daemon in use
 	// (DOCKER_HOST env or the active docker context). Passed to the server
@@ -109,6 +112,7 @@ func LoadConfig() *Config {
 		PostgresDSN:              envOr("KNOT_TEST_POSTGRES", ""),
 		MySQLDSN:                 envOr("KNOT_TEST_MYSQL", ""),
 		RedisDSN:                 envOr("KNOT_TEST_REDIS", ""),
+		KVMImage:                 envOr("KNOT_TEST_KVM_IMAGE", ""),
 	}
 
 	if cfg.Runtime == "docker" {

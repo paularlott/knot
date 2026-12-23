@@ -3,10 +3,18 @@
 package suites
 
 import (
+	"crypto/ecdsa"
 	"crypto/ed25519"
+	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -151,6 +160,64 @@ def call(method, path, body=None, extra=None):
         print(method, path, e.code, e.read().decode().strip()[:300])
 `
 
+// newTLSSite serves body over HTTPS on a free port of ip, with a self-signed
+// certificate for that address, and counts the connections it accepts.
+func newTLSSite(t *testing.T, ip, body string) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "knot test site"}, IPAddresses: []net.IP{net.ParseIP(ip)},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(24 * time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, BasicConstraintsValid: true, IsCA: true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, key.Public(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort(ip, "0"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns := &atomic.Int32{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, body)
+	}))
+	srv.Listener.Close()
+	srv.Listener = ln
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, conns
+}
+
+// allowedSite is a public site the restricted test templates allow.
+const allowedSite = "getknot.dev"
+
+// checkAllowedSite checks that plain curl in a restricted space whose
+// template allows allowedSite, on the space's own proxy settings and CA
+// certificates, fetches it, and is refused a site that is not allowed.
+func checkAllowedSite(t *testing.T, client *apiclient.ApiClient, spaceId string) {
+	t.Helper()
+	out := harness.RunCommand(t, client, spaceId, 60,
+		"curl -sS --max-time 40 -o /tmp/allowed.html -w 'status=%{http_code}\n' https://"+allowedSite+"/ 2>&1 || true; "+
+			"grep -iqE '<title>[^<]*knot' /tmp/allowed.html && echo title-ok || head -c 500 /tmp/allowed.html")
+	mustContain(t, "allowed public site", out, "status=200")
+	mustContain(t, "allowed public site", out, "title-ok")
+	out = harness.RunCommand(t, client, spaceId, 30,
+		"curl -s -o /dev/null --max-time 20 -w '%{http_connect}' https://example.com/ || true")
+	if strings.TrimSpace(out) != "403" {
+		t.Fatalf("unlisted destination: CONNECT status %q, want 403", out)
+	}
+}
+
 func TestRestrictedSpaces(t *testing.T) {
 	harness.Feature(t, "restricted-spaces")
 	img := restrictedImage(t)
@@ -158,10 +225,21 @@ func TestRestrictedSpaces(t *testing.T) {
 	// File storage on, for the bucket grant checks below.
 	s, admin := bootDedicated(t, "restricted", "--files-path", t.TempDir())
 
-	// The template allows one destination and lets the space update one of
-	// its custom fields.
+	// Two HTTPS sites on this host, of which the template allows the first.
+	// They use the LAN address: a loopback one is in the space's NO_PROXY,
+	// so curl there would not use the proxy.
+	lan := harness.LanIP()
+	if net.ParseIP(lan).IsLoopback() {
+		t.Fatal("the allowed site check needs a host address other than loopback")
+	}
+	localSite, _ := newTLSSite(t, lan, "allowed-site-body")
+	unlistedSite, unlistedConns := newTLSSite(t, lan, "unlisted-site-body")
+
+	// The template allows that site, a public one and a made-up one, and
+	// lets the space update one of its custom fields.
 	isoTpl, err := harness.CreateTemplate(s, admin.Client, uniqueName("it_iso_tpl"), harness.TemplateOptions{
-		Image: img, Restricted: true, Allow: []string{"allowed.invalid:443"}, UpdateCustomFields: []string{"status"},
+		Image: img, Restricted: true, UpdateCustomFields: []string{"status"},
+		Allow:        []string{"allowed.invalid:443", allowedSite + ":443", localSite.Listener.Addr().String()},
 		Mounts:       restrictedMounts(),
 		CustomFields: []apiclient.CustomFieldDef{{Name: "status"}, {Name: "note", Default: "unchanged"}},
 	})
@@ -181,11 +259,22 @@ func TestRestrictedSpaces(t *testing.T) {
 		t.Fatalf("restricted space has network devices: %q", links)
 	}
 
-	// The egress proxy refuses destinations off the allow list...
-	out := harness.RunCommand(t, admin.Client, id, 30,
-		"curl -s -o /dev/null -w '%{http_connect}' -x http://127.0.0.1:3128 https://example.com/ || true")
+	// The egress proxy allows only what is on the allow list...
+	checkAllowedSite(t, admin.Client, id)
+	// ...which may name a private address...
+	sitePEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: localSite.Certificate().Raw})
+	out := harness.RunCommand(t, admin.Client, id, 60, "cat > /tmp/site.pem <<'PEM'\n"+string(sitePEM)+"PEM\n"+
+		"curl -sS --max-time 20 --cacert /tmp/site.pem -w '\nconnect=%{http_connect}\n' "+localSite.URL+"/ 2>&1 || true")
+	mustContain(t, "allowed local site", out, "allowed-site-body")
+	mustContain(t, "allowed local site", out, "connect=200")
+	// ...but not another port of the same address...
+	out = harness.RunCommand(t, admin.Client, id, 30,
+		"curl -s -o /dev/null --max-time 20 -w '%{http_connect}' "+unlistedSite.URL+"/ || true")
 	if strings.TrimSpace(out) != "403" {
-		t.Fatalf("unlisted destination: CONNECT status %q, want 403", out)
+		t.Fatalf("unlisted port of an allowed address: CONNECT status %q, want 403", out)
+	}
+	if n := unlistedConns.Load(); n != 0 {
+		t.Fatalf("the unlisted site got %d connections, want none", n)
 	}
 	// ...and always reaches the knot server.
 	out = harness.RunCommand(t, admin.Client, id, 30,
