@@ -196,7 +196,7 @@
                 <!-- Wizard button (opens modal) -->
                 <button type="button"
                   x-ref="wizardButton"
-                  x-show="formData.platform !== 'manual'"
+                  x-show="formData.platform && formData.platform !== 'manual'"
                   x-cloak
                   @click="openSpecWizard()"
                   class="flex items-center gap-1.5 text-xs font-medium text-blue-600 dark:text-blue-400 hover:text-blue-800 dark:hover:text-blue-300 hover:bg-blue-50 dark:hover:bg-blue-900/20 border border-blue-200 dark:border-blue-800 focus:outline-none focus:ring-2 focus:ring-blue-500 rounded-lg px-2.5 py-1"
