@@ -43,24 +43,34 @@
               <div class="relative w-full" @click.outside="specWizard.imageDropdownOpen = false">
                 <input type="text"
                   class="form-field"
+                  :class="isKvm() && 'pr-10'"
+                  x-ref="imageField"
                   x-model="specWizard.spec.image"
+                  @input="isKvm() && suggestCloudImages($event.target.value)"
+                  @keydown="imageFieldKeydown($event)"
+                  :autocomplete="isKvm() ? 'off' : null"
+                  :role="isKvm() ? 'combobox' : null"
+                  :aria-autocomplete="isKvm() ? 'list' : null"
+                  x-effect="$el.toggleAttribute('aria-expanded', isKvm()) && $el.setAttribute('aria-expanded', specWizard.imageDropdownOpen)"
+                  :aria-controls="isKvm() ? 'sw-image-list' : null"
+                  :aria-activedescendant="isKvm() && specWizard.imageDropdownOpen && specWizard.imageActiveIndex >= 0 ? 'sw-image-opt-' + specWizard.imageActiveIndex : null"
                   :placeholder="formData.platform === 'kvm' ? 'ubuntu-24.04 (from the node\u0027s cloud images), a URL or a path' : 'registry.example.com/image:tag'"
                   :aria-label="formData.platform === 'kvm' ? 'VM base image' : 'Container image'">
                 <button type="button"
                   x-ref="baseImageButton"
-                  x-show="formData.platform !== 'kvm'"
-                  @click="specWizard.imageDropdownOpen = !specWizard.imageDropdownOpen; if (specWizard.imageDropdownOpen) { specWizard.imageActiveIndex = 0; $nextTick(() => $refs.baseImageSearch.focus()) }"
+                  x-show="!isKvm() || specWizard.cloudImages.length > 0"
+                  @click="toggleImagePicker()"
                   class="absolute right-1 top-1 bottom-1 px-2 text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded"
-                  title="Pick from base images"
-                  aria-label="Pick from base images">
+                  :title="isKvm() ? 'Pick from cloud images' : 'Pick from base images'"
+                  :aria-label="isKvm() ? 'Pick from cloud images' : 'Pick from base images'">
                   <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5"/>
                   </svg>
                 </button>
 
                 <!-- Image picker dropdown -->
-                <div x-show="formData.platform !== 'kvm' && specWizard.imageDropdownOpen" x-cloak class="absolute z-[80] mt-1 w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl max-h-72 overflow-auto">
-                  <div class="sticky top-0 bg-white dark:bg-gray-800 p-2 border-b border-gray-200 dark:border-gray-700">
+                <div x-show="specWizard.imageDropdownOpen" x-cloak class="absolute z-[80] mt-1 w-full bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-xl max-h-72 overflow-auto">
+                  <div x-show="!isKvm()" class="sticky top-0 bg-white dark:bg-gray-800 p-2 border-b border-gray-200 dark:border-gray-700">
                     <input type="search"
                       x-ref="baseImageSearch"
                       class="form-field"
@@ -72,17 +82,21 @@
                       placeholder="Search base images…"
                       aria-label="Search base images">
                   </div>
-                  <div class="p-1" x-ref="imageList">
+                  <div class="p-1" x-ref="imageList" id="sw-image-list" :role="isKvm() ? 'listbox' : null" :aria-label="isKvm() ? 'Cloud images' : null">
                     <template x-for="(img, idx) in filteredBaseImages()" :key="img.name">
                       <button type="button"
                         :data-img-idx="idx"
+                        :id="'sw-image-opt-' + idx"
+                        :role="isKvm() ? 'option' : null"
+                        x-effect="$el.toggleAttribute('aria-selected', isKvm()) && $el.setAttribute('aria-selected', specWizard.imageActiveIndex === idx)"
+                        :tabindex="isKvm() ? -1 : null"
                         :class="specWizard.imageActiveIndex === idx ? 'bg-gray-100 dark:bg-gray-700' : ''"
                         @click="pickBaseImage(img)"
                         @mousemove="specWizard.imageActiveIndex = idx"
                         class="w-full text-left p-2 rounded hover:bg-gray-100 dark:hover:bg-gray-700 flex items-start gap-3">
                         <img x-show="img.icon" :src="img.icon" alt="" class="size-10 rounded shrink-0">
                         <div class="flex-grow min-w-0">
-                          <div class="text-sm font-medium text-gray-900 dark:text-white truncate" x-text="img.display_name || img.name"></div>
+                          <div class="text-sm font-medium text-gray-900 dark:text-white" :class="isKvm() ? 'break-all' : 'truncate'" x-text="img.display_name || img.name"></div>
                           <div class="text-xs text-gray-500 dark:text-gray-400 line-clamp-2" x-text="img.description"></div>
                           <div class="mt-1 flex flex-wrap gap-1">
                             <span x-show="img.category" class="app-badge-info" x-text="img.category"></span>
@@ -99,7 +113,7 @@
               </div>
             </div>
             <div x-show="specWizard.baseImagesError" class="text-xs text-amber-700 dark:text-amber-400" x-text="specWizard.baseImagesError"></div>
-            <p x-show="formData.platform === 'kvm'" x-cloak class="description">A cloud-init capable qcow2 image matching the node's architecture. A bare name resolves in the node's cloud images directory (<code>.qcow2</code> appended when missing); URLs are downloaded and cached on the node.</p>
+            <p x-show="formData.platform === 'kvm'" x-cloak class="description">A cloud-init capable qcow2 image matching the node's architecture. A bare name resolves in the node's cloud images directory (<code>.qcow2</code> appended when missing); URLs are downloaded and cached on the node. Suggestions come from this server's directory: the image must be on every node that runs the template.</p>
           </div>
         </fieldset>
 

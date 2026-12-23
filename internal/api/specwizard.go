@@ -5,7 +5,9 @@ import (
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container/kvm"
 	"github.com/paularlott/knot/internal/container/nomad"
+	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/specwizard"
 	"github.com/paularlott/knot/internal/util/rest"
 )
@@ -53,6 +55,18 @@ func HandleRefreshBaseImages(w http.ResponseWriter, r *http.Request) {
 		ActiveVersion: specwizard.ActiveManifestVersion(),
 		UpdateURL:     url,
 	})
+}
+
+// HandleGetCloudImages returns the names the wizard suggests for a KVM spec's
+// image: those in this server's own cloud image library. Every node has its
+// own, so another may hold different images. The list is empty when KVM isn't
+// enabled here or the library can't be read.
+func HandleGetCloudImages(w http.ResponseWriter, r *http.Request) {
+	images := []string{}
+	if cfg := config.GetServerConfig(); cfg != nil && model.BackendEnabled(model.PlatformKvm, cfg.EnabledBackends) {
+		images = kvm.ListCloudImages()
+	}
+	rest.WriteResponse(http.StatusOK, w, r, apiclient.CloudImagesResponse{Images: images})
 }
 
 // HandleGetCapabilities returns the Linux capability catalog the wizard's

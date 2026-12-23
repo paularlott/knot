@@ -2,12 +2,14 @@ package kvm
 
 import (
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +63,107 @@ func TestResolveBaseImageAbsolutePaths(t *testing.T) {
 	}
 	if want := filepath.Join(cloudDir, "exact.img"); base != want {
 		t.Fatalf("exact name resolved to %q, want %q", base, want)
+	}
+}
+
+// TestListCloudImages pins that every name offered for the wizard resolves to
+// the file it stands for, short where it can be, and that nothing else in the
+// library is offered.
+func TestListCloudImages(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "library")
+	config.SetServerConfig(&config.ServerConfig{KVM: config.KVMConfig{ImagesPath: root, CloudImagePath: dir}})
+
+	if got := ListCloudImages(); got == nil || len(got) != 0 {
+		t.Fatalf("missing library: got %#v, want an empty list", got)
+	}
+
+	outside := filepath.Join(root, "outside.qcow2")
+	if err := os.WriteFile(outside, nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{dir, filepath.Join(dir, "folder.qcow2"), filepath.Join(dir, "sub"), filepath.Join(dir, "taken")} {
+		if err := os.Mkdir(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, file := range []string{
+		"ubuntu-26.04.qcow2", "Debian-13.qcow2", "noble.img", // offered
+		"clash.qcow2", "clash", // the bare file wins "clash"
+		"taken.qcow2",                // a directory called "taken" doesn't
+		"both.img", "both.img.qcow2", // "both.img" is the first file
+		"lone.img.qcow2",                  // "lone.img" never gets .qcow2 appended
+		"trailing .qcow2", " leading.img", // resolving trims the name
+		"~home.qcow2", "var-${{ .user.username }}.qcow2",
+		".hidden.qcow2", ".qcow2", "fetch.qcow2.part", "README.md", "SHA256SUMS", "extensionless",
+		"sub/nested.qcow2",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, file), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for link, target := range map[string]string{
+		"linked.qcow2":    outside,
+		"broken.qcow2":    filepath.Join(root, "gone.qcow2"),
+		"linkedsub.qcow2": filepath.Join(dir, "sub"),
+		"relative.qcow2":  "noble.img",
+		"looping.qcow2":   "looping.qcow2",
+		"shadowed.qcow2":  "noble.img",
+		"shadowed":        filepath.Join(root, "gone.qcow2"),
+		"linkclash.qcow2": "noble.img",
+		"linkclash":       outside,
+	} {
+		if err := os.Symlink(target, filepath.Join(dir, link)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	want := map[string]string{
+		"both.img":        "both.img",
+		"both.img.qcow2":  "both.img.qcow2",
+		"clash.qcow2":     "clash.qcow2",
+		"Debian-13":       "Debian-13.qcow2",
+		"linkclash.qcow2": "linkclash.qcow2",
+		"linked":          "linked.qcow2",
+		"lone.img.qcow2":  "lone.img.qcow2",
+		"noble.img":       "noble.img",
+		"relative":        "relative.qcow2",
+		"shadowed":        "shadowed.qcow2",
+		"taken":           "taken.qcow2",
+		"trailing .qcow2": "trailing .qcow2",
+		"ubuntu-26.04":    "ubuntu-26.04.qcow2",
+	}
+	got := ListCloudImages()
+	if !slices.IsSortedFunc(got, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
+		t.Errorf("not sorted: %q", got)
+	}
+	client := NewClient()
+	for _, name := range got {
+		file, ok := want[name]
+		if !ok {
+			t.Errorf("%q should not be offered", name)
+			continue
+		}
+		delete(want, name)
+		if path, err := client.resolveBaseImage(context.Background(), name); err != nil || path != filepath.Join(dir, file) {
+			t.Errorf("%q resolves to %q (%v), want %s", name, path, err, file)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("not offered: %v", want)
+	}
+}
+
+func TestListCloudImagesCap(t *testing.T) {
+	dir := t.TempDir()
+	config.SetServerConfig(&config.ServerConfig{KVM: config.KVMConfig{CloudImagePath: dir}})
+	for i := range maxCloudImages + 1 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("image-%d.qcow2", i)), nil, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := len(ListCloudImages()); got != maxCloudImages {
+		t.Fatalf("offered %d images, want %d", got, maxCloudImages)
 	}
 }
 

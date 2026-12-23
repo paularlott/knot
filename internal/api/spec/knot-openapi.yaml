@@ -6165,6 +6165,26 @@ paths:
                 $ref: "#/components/schemas/error"
       security: [BearerAuth: []]
 
+  /api/cloud-images:
+    get:
+      summary: List Cloud Images
+      description: Return the names the template spec wizard suggests for a KVM template's `image`, taken from the cloud image library (`server.kvm.cloud_image_path`) of the server that answers. Each node has its own library, so another node may hold different images. Only `.qcow2` and `.img` files at the top level of the library are listed, up to 500. The list is empty when KVM isn't enabled on the server or the library is missing, unreadable or empty. Requires the `manage-templates` permission.
+      operationId: listCloudImages
+      tags:
+        - Templates
+      responses:
+        "200":
+          description: Cloud image names
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudImagesResponse"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+      security: [BearerAuth: []]
+
   /api/capabilities:
     get:
       summary: List Linux Capabilities
@@ -12086,6 +12106,17 @@ components:
         registry_auth:
           type: boolean
           description: Set by the server when `server.base_image.registry_user` and `registry_password` are both configured, so the wizard can inject an auth block when picking an image.
+
+    CloudImagesResponse:
+      type: object
+      description: The images in the answering server's cloud image library.
+      properties:
+        images:
+          type: array
+          description: Names to use as a KVM template's `image`, without the `.qcow2` extension unless it's needed to tell two files apart.
+          items:
+            type: string
+          example: [debian-13, ubuntu-26.04]
 
     BaseImageRefreshResponse:
       type: object

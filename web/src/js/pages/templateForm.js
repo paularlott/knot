@@ -1206,6 +1206,8 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       baseImages: [],
       baseImagesLoaded: false,
       baseImagesError: "",
+      // Names in the server's cloud image library, suggested for KVM.
+      cloudImages: [],
       registryAuth: false,
       imageSearch: "",
       imageDropdownOpen: false,
@@ -1287,12 +1289,17 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       this.specWizard.loading = true;
       this.specWizard.error = "";
       this.specWizard.icon = ""; // cleared on every open per design
+      this.specWizard.imageSearch = "";
+      this.specWizard.imageDropdownOpen = false;
 
       this.specWizard.capPicker.cap_add = { open: false, search: "" };
       this.specWizard.capPicker.cap_drop = { open: false, search: "" };
 
       if (!this.specWizard.baseImagesLoaded) {
         await this.loadBaseImages();
+      }
+      if (this.isKvm()) {
+        await this.loadCloudImages();
       }
       if (!this.specWizard.capabilitiesLoaded) {
         await this.loadCapabilities();
@@ -1356,6 +1363,26 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
         this.specWizard.baseImagesLoaded = true;
       } catch (err) {
         this.specWizard.baseImagesError = await window.knotErrorMessage("load the base images", err);
+      }
+    },
+
+    // Loaded on every open, as images come and go. Only suggestions: without
+    // them the field is a plain text box, so a failure isn't reported.
+    async loadCloudImages() {
+      this.specWizard.cloudImages = [];
+      try {
+        const resp = await fetch("/api/cloud-images", {
+          headers: { "Content-Type": "application/json" },
+        });
+        if (resp.status === 401) {
+          window.location.href = "/logout";
+          return;
+        }
+        if (!resp.ok) return;
+        const data = await resp.json();
+        this.specWizard.cloudImages = (data.images || []).map((name) => ({ name, image: name }));
+      } catch {
+        // Leave the list empty.
       }
     },
 
@@ -1476,7 +1503,7 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
 
     filteredBaseImages() {
       const term = (this.specWizard.imageSearch || "").toLowerCase();
-      let list = this.specWizard.baseImages;
+      let list = this.isKvm() ? this.specWizard.cloudImages : this.specWizard.baseImages;
       if (term) {
         list = list.filter(
           (i) =>
@@ -1492,6 +1519,55 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
         if (!!a.recommended !== !!b.recommended) return a.recommended ? -1 : 1;
         return coll.compare(a.display_name || "", b.display_name || "");
       });
+    },
+
+    toggleImagePicker() {
+      const sw = this.specWizard;
+      if (this.isKvm()) {
+        if (sw.imageDropdownOpen) sw.imageDropdownOpen = false;
+        else this.suggestCloudImages("");
+        this.$refs.imageField.focus();
+        return;
+      }
+      sw.imageDropdownOpen = !sw.imageDropdownOpen;
+      if (sw.imageDropdownOpen) {
+        sw.imageActiveIndex = 0;
+        this.$nextTick(() => this.$refs.baseImageSearch.focus());
+      }
+    },
+
+    // KVM has no search box in the dropdown: the image field itself filters
+    // the list. No row is active until an arrow key or the mouse picks one,
+    // so Enter leaves free text alone.
+    suggestCloudImages(term) {
+      this.specWizard.imageSearch = term.trim();
+      this.specWizard.imageActiveIndex = -1;
+      this.specWizard.imageDropdownOpen = this.filteredBaseImages().length > 0;
+    },
+    imageFieldKeydown(e) {
+      if (!this.isKvm()) return;
+      const sw = this.specWizard;
+      if (!sw.imageDropdownOpen) {
+        if (e.key !== "ArrowDown") return;
+        this.suggestCloudImages("");
+        if (!sw.imageDropdownOpen) return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        this.imageMoveDown();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        this.imageMoveUp();
+      } else if (e.key === "Enter" && sw.imageActiveIndex >= 0) {
+        e.preventDefault();
+        this.imagePickActive();
+      } else if (e.key === "Escape") {
+        // Close just the list, not the wizard.
+        e.stopPropagation();
+        sw.imageDropdownOpen = false;
+      } else if (e.key === "Tab") {
+        sw.imageDropdownOpen = false;
+      }
     },
 
     // Keyboard navigation for the base-image picker: ↑/↓ move the active row,
@@ -1545,6 +1621,10 @@ window.templateForm = function (isEdit, templateId, isDuplicate = false) {
       this.specWizard.icon = image.icon || "";
       this.specWizard.imageSearch = "";
       this.specWizard.imageDropdownOpen = false;
+      if (this.isKvm()) {
+        this.$refs.imageField.focus();
+        return;
+      }
       // Auto-fill the template name if empty.
       if (!this.formData.name && image.display_name) {
         this.formData.name = image.display_name;

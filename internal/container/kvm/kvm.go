@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/log"
@@ -230,21 +232,81 @@ func (c *KVMClient) resolveBaseImage(ctx context.Context, image string) (string,
 		return image, nil
 	}
 
-	// Bare name: resolve against the cloud image library. The name as given
-	// wins; a name not ending in a disk image suffix also tries <name>.qcow2
-	// (so "ubuntu-24.04" finds ubuntu-24.04.qcow2 — version-numbered names
-	// look like extensions to filepath.Ext).
 	dir := cloudImagesDir()
-	candidates := []string{filepath.Join(dir, image)}
-	if !strings.HasSuffix(image, ".qcow2") && !strings.HasSuffix(image, ".img") {
-		candidates = append(candidates, filepath.Join(dir, image+".qcow2"))
+	found, tried := findCloudImage(dir, image)
+	if found == "" {
+		return "", fmt.Errorf("no cloud image %q in %s (tried %s) — place cloud images there or set --kvm-cloud-image-path, or use an absolute path or URL", image, dir, strings.Join(tried, ", "))
+	}
+	return found, nil
+}
+
+// findCloudImage resolves a bare name against the cloud image library. The
+// name as given wins; a name not ending in a disk image suffix also tries
+// <name>.qcow2 (so "ubuntu-24.04" finds ubuntu-24.04.qcow2 — version-numbered
+// names look like extensions to filepath.Ext). Returns "" when nothing
+// matches, and the paths it tried.
+func findCloudImage(dir, name string) (string, []string) {
+	candidates := []string{filepath.Join(dir, name)}
+	if !strings.HasSuffix(name, ".qcow2") && !strings.HasSuffix(name, ".img") {
+		candidates = append(candidates, filepath.Join(dir, name+".qcow2"))
 	}
 	for _, candidate := range candidates {
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			return candidate, nil
+			return candidate, candidates
 		}
 	}
-	return "", fmt.Errorf("no cloud image %q in %s (tried %s) — place cloud images there or set --kvm-cloud-image-path, or use an absolute path or URL", image, dir, strings.Join(candidates, ", "))
+	return "", candidates
+}
+
+// maxCloudImages caps how many images ListCloudImages offers.
+const maxCloudImages = 500
+
+// ListCloudImages returns the bare names of the .qcow2 and .img files in this
+// node's cloud image library, each of which resolveBaseImage resolves to the
+// file it stands for: the name without .qcow2, or the full file name when the
+// short one would find another file. Only the top level is listed, as the
+// library may sit above other directories (the space disks, for one). A
+// library that can't be read is logged and gives an empty list.
+func ListCloudImages() []string {
+	names := []string{}
+	dir := cloudImagesDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.WithGroup("kvm").WithError(err).Debug("cannot list the cloud images")
+		return names
+	}
+
+	for _, entry := range entries {
+		file := entry.Name()
+		if strings.HasPrefix(file, ".") || (!strings.HasSuffix(file, ".qcow2") && !strings.HasSuffix(file, ".img")) {
+			continue
+		}
+		path := filepath.Join(dir, file)
+		// Stat, not entry.Type(): symlinks are followed, as when resolving.
+		if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		for _, name := range []string{strings.TrimSuffix(file, ".qcow2"), file} {
+			// Skip names that don't reach findCloudImage as they are: ones
+			// resolveBaseImage trims or reads as a path, template variables,
+			// and bytes JSON can't carry.
+			if name != strings.TrimSpace(name) || strings.HasPrefix(name, "~") || strings.Contains(name, "${{") || !utf8.ValidString(name) {
+				continue
+			}
+			if found, _ := findCloudImage(dir, name); found == path {
+				names = append(names, name)
+				break
+			}
+		}
+		if len(names) == maxCloudImages {
+			break
+		}
+	}
+
+	slices.SortStableFunc(names, func(a, b string) int {
+		return strings.Compare(strings.ToLower(a), strings.ToLower(b))
+	})
+	return names
 }
 
 func (c *KVMClient) downloadFile(ctx context.Context, url, dest string) error {
