@@ -145,6 +145,9 @@ func (s *TemplateService) CreateTemplate(template *model.Template, user *model.U
 	template.CreatedUserId = user.Id
 	template.UpdatedUserId = user.Id
 
+	// Fields set since NewTemplate, such as the KVM network, feed the hash.
+	template.UpdateHash()
+
 	// Save to database
 	db := database.GetInstance()
 	if err := db.SaveTemplate(template, nil); err != nil {
