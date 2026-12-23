@@ -7,6 +7,7 @@ import (
 
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/diskspace"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/logger"
 
@@ -72,6 +73,9 @@ func (db *BadgerDbDriver) Connect() error {
 
 	var err error
 	cfg := config.GetServerConfig()
+	if err := diskspace.Check(cfg.BadgerDB.Path); err != nil {
+		return err
+	}
 	db.connection, err = badger.Open(badgerOptions(cfg.BadgerDB.Path))
 	if err == nil {
 		if err := db.migrateSpaceShares(); err != nil {
