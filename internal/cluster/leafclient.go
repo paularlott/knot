@@ -329,7 +329,7 @@ func (c *Cluster) handleLeafGossipUser(msg *leafmsg.Message) {
 	db := database.GetInstance()
 	for _, user := range users {
 		if err := db.SaveUser(user, nil); err != nil {
-			c.logger.Error("error while updating user  from leaf", "username", user.Username)
+			c.logger.WithError(err).Error("error while updating user from leaf", "username", user.Username)
 		}
 	}
 
