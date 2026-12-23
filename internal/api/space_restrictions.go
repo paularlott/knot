@@ -83,6 +83,7 @@ func restrictionsResponse(space *model.Space) *apiclient.SpaceRestrictions {
 		}
 	}
 	if tr := service.SpaceRestrictions(space); tr != nil {
+		out.TemplateNoSecrets = out.TemplateNoSecrets || !tr.UserSecrets
 		out.TemplateRestrictions = &apiclient.SpaceTemplateRestrictions{
 			Allow:              nonNil(tr.Network.Allow),
 			UserSecrets:        tr.UserSecrets,

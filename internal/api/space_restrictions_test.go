@@ -52,6 +52,39 @@ func TestRestrictionsResponseTemplate(t *testing.T) {
 	}
 }
 
+// Personal secrets are off by the template when it disables them or
+// restricts the space without giving them.
+func TestRestrictionsResponseTemplateNoSecrets(t *testing.T) {
+	setupDataAccessAudit(t)
+	db := database.GetInstance()
+	user := &model.User{Id: uuid.NewString(), Username: "nosecrets", Email: "nosecrets@test.local"}
+	if err := db.SaveUser(user, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, job string
+		disabled  bool
+		want      bool
+	}{
+		{"restricted, withheld", "image: x\nrestrictions: {}\n", false, true},
+		{"restricted, allowed", "image: x\nrestrictions:\n  user_secrets: true\n", false, false},
+		{"restricted, allowed but disabled", "image: x\nrestrictions:\n  user_secrets: true\n", true, true},
+		{"unrestricted", "image: x\n", false, false},
+		{"unrestricted, disabled", "image: x\n", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tpl := &model.Template{Id: uuid.NewString(), Name: "t", Platform: model.PlatformDocker, Job: tc.job, DisableUserSecrets: tc.disabled}
+			if err := db.SaveTemplate(tpl, nil); err != nil {
+				t.Fatal(err)
+			}
+			space := &model.Space{Id: uuid.NewString(), Name: "s-" + uuid.NewString()[:8], UserId: user.Id, TemplateId: tpl.Id}
+			if got := restrictionsResponse(space).TemplateNoSecrets; got != tc.want {
+				t.Errorf("TemplateNoSecrets = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // A restricted space reaches no bucket it is not granted, granted ones as
 // granted, and never manages buckets. An ordinary space is not limited
 // until it is restricted at run time.
