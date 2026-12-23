@@ -73,7 +73,7 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 	var token *string = nil
 
 	cfg := config.GetServerConfig()
-	host, ok := parseWebHost(r.Host, cfg.WildcardHostDomain(), cfg.UserSubdomainsEnabled())
+	host, ok := readWebHost(r.Host, cfg)
 	if !ok {
 		w.WriteHeader(http.StatusNotFound)
 		return

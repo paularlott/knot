@@ -49,6 +49,7 @@ print(info['wildcard_domain'])
 `info()` returns:
 - `version` - The knot server version string.
 - `wildcard_domain` - The server's wildcard domain for space web-port URLs (e.g. `*.knot.example.com`); empty when none is configured.
+- `user_domain` - The domain of per-user hosts, `<name>.<user>.<user domain>`, in the same form as `wildcard_domain`. It is the wildcard domain unless the server's `user_domain` setting names another; empty when the server serves no per-user hosts.
 - `tunnel_domain` - The server's tunnel domain as a dot-prefixed suffix (e.g. `.tunnel.example.com`) that appends straight after a tunnel name; empty when none is configured.
 
 ---
@@ -87,7 +88,7 @@ The first label of the host a space's default web port is reached at, before the
 
 ## user_host_label(name, port="")
 
-The first label of a space's host under its owner's own subdomain, for owners the server's `user_subdomains` setting gives per-user hosts (`knot.space.get()` returns `user_subdomains` as `True`): `<name>--<port>`, or `<name>` for the default web port when `port` is empty. The owner's username and the wildcard domain follow it. Shortened as `host_label` does when longer than 63 characters.
+The first label of a space's host under its owner's own subdomain, for owners the server's `user_subdomains` setting gives per-user hosts (`knot.space.get()` returns `user_subdomains` as `True`): `<name>--<port>`, or `<name>` for the default web port when `port` is empty. The owner's username and `info()`'s `user_domain` follow it. Shortened as `host_label` does when longer than 63 characters.
 
 **Parameters:**
 - `name` (string): The space's name, one of its alt names, or a pool's name
@@ -100,11 +101,11 @@ import knot.server as server
 import knot.space as space
 
 s = space.get("web-app")
-domain = server.info()["wildcard_domain"].lstrip("*")
+info = server.info()
 if s["user_subdomains"]:
-    url = "https://" + server.user_host_label("web-app") + "." + s["username"].lower() + domain
+    url = "https://" + server.user_host_label("web-app") + "." + s["username"].lower() + info["user_domain"].lstrip("*")
 else:
-    url = "https://" + server.default_host_label(s["username"], "web-app") + domain
+    url = "https://" + server.default_host_label(s["username"], "web-app") + info["wildcard_domain"].lstrip("*")
 # The server works these out too: s["default_url"] and s["http_urls"]
 ```
 

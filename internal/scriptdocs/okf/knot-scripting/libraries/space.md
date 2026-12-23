@@ -678,7 +678,7 @@ Get detailed information about a space.
 - `tcp_ports` / `http_ports` (dict): Ports the space exposes
 - `http_urls` (dict): The URL of each of `http_ports`, keyed by port number
 - `default_http_port` (string) / `default_url` (string): The space's default web port, the one its host without a port opens, and that host's URL; empty when it has none
-- `user_subdomains` (bool): True when the space's URLs take the per-user form, `<space>.<user>.<wildcard domain>`
+- `user_subdomains` (bool): True when the space's URLs take the per-user form, `<space>.<user>.<user domain>` (`user_domain` of [`knot.server.info()`](https://getknot.dev/reference/libraries/server/#info-properties))
 - `created_at` (string): Creation timestamp
 - `started_at` (string): When the space was last started
 - `alt_names` (list of objects): Additional space names, each with `name` (string) and `port` (string, the HTTP port number to route to)

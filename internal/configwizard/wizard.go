@@ -21,9 +21,11 @@ type Form struct {
 	AgentEndpoint  string `json:"agent_endpoint" msgpack:"agent_endpoint"`
 	WildcardDomain string `json:"wildcard_domain" msgpack:"wildcard_domain"`
 	// UserSubdomains is off, on or the name of a group: who gets per-user
-	// web hosts, <space>.<user>.<wildcard domain>.
+	// web hosts, <space>.<user>.<user domain>.
 	UserSubdomains string `json:"user_subdomains" msgpack:"user_subdomains"`
-	Timezone       string `json:"timezone" msgpack:"timezone"`
+	// UserDomain is the domain of those hosts; empty is the wildcard domain.
+	UserDomain string `json:"user_domain" msgpack:"user_domain"`
+	Timezone   string `json:"timezone" msgpack:"timezone"`
 
 	NomadAddr   string `json:"nomad_addr" msgpack:"nomad_addr"`
 	NomadToken  string `json:"nomad_token" msgpack:"nomad_token"`

@@ -91,3 +91,107 @@ func TestWebPortDefaultAndUserHosts(t *testing.T) {
 		}
 	}
 }
+
+// TestWebPortUserDomain serves per-user hosts under a user_domain that holds
+// the wildcard domain: there alone, with the API's URLs giving them, while
+// the flat hosts stay under the wildcard domain. The space is sent the host
+// the visitor asked for, and other names under user_domain are not served.
+func TestWebPortUserDomain(t *testing.T) {
+	harness.Feature(t, "web-ports")
+	lan := harness.LanIP()
+	const wildcard, userDomain = "knot.userdomain.test", "userdomain.test"
+	s, err := harness.StartServerAt(cfg, bins, "userdomain", lan, "--wildcard-domain", "*."+wildcard, "--user-subdomains", "on", "--user-domain", "*.UserDomain.test:8443")
+	if err != nil {
+		t.Fatalf("boot server: %v", err)
+	}
+	t.Cleanup(s.Stop)
+	admin, err := harness.ProvisionAdmin(s, "admin", "AdminPassw0rd!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl, err := harness.CreateTemplate(s, admin.Client, uniqueName("it_user_domain"), harness.TemplateOptions{Port: 8080})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const name = "userdomain"
+	space := harness.CreateSpace(t, admin.Client, name, tmpl, admin.Id)
+	// Synchronous: see TestWebPortDefaultAndUserHosts.
+	t.Cleanup(func() { harness.DeleteSpaceAndWait(t, admin.Client, space) })
+	harness.WaitForSpaceReady(t, s, admin.Client, space)
+
+	// Answers with the Host it was sent.
+	harness.RunCommand(t, admin.Client, space, 30, "sh", "-c", `cat > /tmp/host.py <<'EOF'
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        body = ("host=" + self.headers.get("Host", "") + ";").encode()
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+HTTPServer(("0.0.0.0", 8080), H).serve_forever()
+EOF
+(nohup python3 /tmp/host.py >/dev/null 2>&1 &)`)
+
+	client := &http.Client{Timeout: 30 * time.Second}
+	get := func(host string) (int, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", s.BaseURL+"/", nil)
+		req.Host = host
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("GET %s: %v", host, err)
+		}
+		defer resp.Body.Close()
+		body, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(body)
+	}
+
+	var code int
+	var body string
+	if !waitForCond(60, func() bool { code, body = get(name + ".admin." + userDomain); return code == http.StatusOK }) {
+		t.Fatalf("the per-user host = %d %q", code, body)
+	}
+	for _, host := range []string{
+		name + ".admin." + userDomain,
+		name + "--8080.admin." + userDomain + ":8443",
+		name + ".Admin.UserDomain.test",
+		"admin--" + name + "." + wildcard,
+		"admin--" + name + "--8080." + wildcard,
+	} {
+		if code, body := get(host); code != http.StatusOK || !strings.Contains(body, "host="+host+";") {
+			t.Errorf("%s = %d %q", host, code, body)
+		}
+	}
+	for _, host := range []string{
+		name + ".admin." + wildcard,
+		name + "--8080.admin." + wildcard,
+		"admin--" + name + "." + userDomain,
+		"admin--" + name + "--8080." + userDomain,
+		name + "--vnc.admin." + userDomain,
+		name + "--code.admin." + userDomain,
+		"x." + name + ".admin." + userDomain,
+		name + ".nobody." + userDomain,
+		name + ".knot." + userDomain,
+		"admin." + userDomain,
+		"uptime." + userDomain,
+		userDomain,
+	} {
+		if code, body := get(host); code != http.StatusNotFound || strings.Contains(body, "host=") {
+			t.Errorf("%s = %d %q, want 404", host, code, body)
+		}
+	}
+
+	def, _, err := admin.Client.GetSpace(context.Background(), space)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := ".admin.UserDomain.test:8443"; !def.UserSubdomains || def.DefaultURL != "https://"+name+want || def.HttpURLs["8080"] != "https://"+name+"--8080"+want {
+		t.Errorf("space web links: user_subdomains %v, default_url %q, http_urls %v", def.UserSubdomains, def.DefaultURL, def.HttpURLs)
+	}
+	info, _, err := admin.Client.GetServerInfo(context.Background())
+	if err != nil || info.UserDomain != "*.UserDomain.test:8443" || info.WildcardDomain != "*."+wildcard {
+		t.Errorf("server info: %+v, %v", info, err)
+	}
+}

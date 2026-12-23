@@ -52,16 +52,16 @@ try:
     server_info = knot.server.info()
     wildcard_domain = server_info.get("wildcard_domain", "")
     if wildcard_domain:
-        domain = wildcard_domain
-        if domain.startswith("*"):
-            domain = domain[1:]
-        elif not domain.startswith("."):
-            domain = "." + domain
-
         template = knot.template.get(template_name)
         space = knot.space.get(name)
         username = space.get("username", "")
         per_user = space.get("user_subdomains", False)
+        # Per-user hosts may be under a domain of their own.
+        domain = server_info.get("user_domain", "") if per_user else wildcard_domain
+        if domain.startswith("*"):
+            domain = domain[1:]
+        elif not domain.startswith("."):
+            domain = "." + domain
 
         def host(port):
             # The per-user form when the server gives the owner one, else

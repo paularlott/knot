@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -572,6 +573,48 @@ func TestExecute_GetSpace_AgentURLs(t *testing.T) {
 				t.Errorf("urls = %v", urls)
 			}
 		})
+	}
+}
+
+// Both tools put per-user hosts under the server's user domain, at its own
+// port, and flat ones under the wildcard domain.
+func TestExecute_SpaceURLsUserDomain(t *testing.T) {
+	mustLoadTools(t)
+
+	for perUser, want := range map[string][]string{
+		"true":  {"https://web.tester.example.com:9443", "https://web--8080.tester.example.com:9443"},
+		"false": {"https://tester--web.knot.example.com", "https://tester--web--8080.knot.example.com"},
+	} {
+		server := mockAPIServer(t, map[string]func(w http.ResponseWriter, r *http.Request){
+			"GET /api/server-info": func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"wildcard_domain":"*.knot.example.com","user_domain":"example.com:9443"}`))
+			},
+			"GET /api/templates/ubuntu": func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"template_id":"tpl-1","name":"ubuntu","ports":[{"name":"app","port":8080,"protocol":"http"}]}`))
+			},
+			"POST /api/spaces": func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusCreated)
+				w.Write([]byte(`{"status":true,"space_id":"s1"}`))
+			},
+			"GET /api/spaces/web": func(w http.ResponseWriter, r *http.Request) {
+				w.Write([]byte(`{"space_id":"s1","name":"web","username":"Tester","template_name":"ubuntu","user_subdomains":` + perUser + `}`))
+			},
+		})
+		for _, tool := range []string{"get_space", "create_space"} {
+			response, err := runTool(t, tool, server.URL, map[string]interface{}{"name": "web", "template_name": "ubuntu"})
+			if err != nil {
+				t.Fatalf("%s: %v", tool, err)
+			}
+			urls, _ := decodeJSON(t, response)["urls"].([]interface{})
+			var got []string
+			for _, u := range urls {
+				got = append(got, u.(map[string]interface{})["url"].(string))
+			}
+			if !slices.Equal(got, want) {
+				t.Errorf("%s, per-user %s: urls = %v, want %v", tool, perUser, got, want)
+			}
+		}
+		server.Close()
 	}
 }
 

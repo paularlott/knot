@@ -11,13 +11,14 @@ import (
 )
 
 // UserSubdomainsFor says whether the per-user web hosts,
-// <space>.<user>.<wildcard domain>, apply to a user: the server serves them
+// <space>.<user>.<user domain>, apply to a user: the server serves them
 // to everyone, or to members of the configured group, and the username is
-// a DNS label of its own. Group membership is read on each call, so a change
-// applies at once.
+// a DNS label of its own that does not clash with another of the server's
+// domains. Group membership is read on each call, so a change applies at
+// once.
 func UserSubdomainsFor(user *model.User) bool {
 	cfg := config.GetServerConfig()
-	if user == nil || !cfg.UserSubdomainsEnabled() || !hostlabel.UserSubdomain(user.Username) {
+	if user == nil || !cfg.UserSubdomainsEnabled() || !hostlabel.UserSubdomain(user.Username) || cfg.UserDomainClash(user.Username) {
 		return false
 	}
 	if cfg.UserSubdomains == config.UserSubdomainsOn {
@@ -88,10 +89,10 @@ func DefaultWebPort(tmpl *model.Template, agentDefault string, httpPorts map[str
 }
 
 // WebLinks builds the URLs of a user's spaces' web ports under the wildcard
-// domain, in the per-user form when it applies to the user.
+// domain, or in the per-user form when it applies to the user.
 type WebLinks struct {
 	user    string
-	suffix  string // the wildcard domain from its first dot, with any port
+	suffix  string // the domain from its first dot, with any port
 	PerUser bool
 }
 
@@ -102,11 +103,16 @@ func NewWebLinks(owner *model.User) WebLinks {
 	if owner == nil || cfg == nil || cfg.WildcardDomain == "" {
 		return WebLinks{}
 	}
-	suffix := strings.TrimPrefix(cfg.WildcardDomain, "*")
+	perUser := UserSubdomainsFor(owner)
+	domain := cfg.WildcardDomain
+	if perUser {
+		domain = cfg.PerUserDomain()
+	}
+	suffix := strings.TrimPrefix(domain, "*")
 	if !strings.HasPrefix(suffix, ".") {
 		suffix = "." + suffix
 	}
-	return WebLinks{user: owner.Username, suffix: suffix, PerUser: UserSubdomainsFor(owner)}
+	return WebLinks{user: owner.Username, suffix: suffix, PerUser: perUser}
 }
 
 // Enabled says whether the builder makes URLs at all.

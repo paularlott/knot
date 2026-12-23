@@ -12,6 +12,10 @@ type ServerInfoResponse struct {
 	// WildcardDomain is the server's wildcard domain used to build space
 	// web-port dev URLs (e.g. "*.knot.example.com"). Empty when not configured.
 	WildcardDomain string `json:"wildcard_domain" msgpack:"wildcard_domain"`
+	// UserDomain is the domain of per-user web hosts,
+	// <space>.<user>.<user domain>, in the form of WildcardDomain, which it
+	// is unless the server sets another. Empty when there are no such hosts.
+	UserDomain string `json:"user_domain" msgpack:"user_domain"`
 	// TunnelDomain is the server's tunnel domain as it is stored on the
 	// running config — a dot-prefixed suffix (".tunnel.example.com") that
 	// appends straight after a tunnel name. Empty when not configured.

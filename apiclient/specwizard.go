@@ -81,6 +81,12 @@ type CapabilitiesResponse struct {
 	Capabilities []CapabilityEntry `json:"capabilities" msgpack:"capabilities"`
 }
 
+// CloudImagesResponse is the output of GET /api/cloud-images: the names a KVM
+// spec's image can use from the answering server's cloud image library.
+type CloudImagesResponse struct {
+	Images []string `json:"images" msgpack:"images"`
+}
+
 // BaseImageRefreshResponse is the output of POST /api/base-images/refresh.
 // Updated is true when the fetched manifest was newer than the active one and
 // replaced it (and was therefore gossiped to the cluster). When false the

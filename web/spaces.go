@@ -55,6 +55,7 @@ func HandleListSpaces(w http.ResponseWriter, r *http.Request) {
 	}
 
 	data["wildcard_domain"] = cfg.WildcardDomain
+	data["user_domain"] = cfg.PerUserDomain()
 
 	err = tmpl.Execute(w, data)
 	if err != nil {

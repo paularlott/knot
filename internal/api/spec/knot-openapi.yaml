@@ -6171,6 +6171,26 @@ paths:
                 $ref: "#/components/schemas/error"
       security: [BearerAuth: []]
 
+  /api/cloud-images:
+    get:
+      summary: List Cloud Images
+      description: Return the names the template spec wizard suggests for a KVM template's `image`, taken from the cloud image library (`server.kvm.cloud_image_path`) of the server that answers. Each node has its own library, so another node may hold different images. Only `.qcow2` and `.img` files at the top level of the library are listed, up to 500. The list is empty when KVM isn't enabled on the server or the library is missing, unreadable or empty. Requires the `manage-templates` permission.
+      operationId: listCloudImages
+      tags:
+        - Templates
+      responses:
+        "200":
+          description: Cloud image names
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CloudImagesResponse"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+      security: [BearerAuth: []]
+
   /api/capabilities:
     get:
       summary: List Linux Capabilities
@@ -10276,6 +10296,10 @@ components:
           type: string
           example: "*.knot.example.com"
           description: The server's wildcard domain used to build space web-port URLs. Empty when not configured.
+        user_domain:
+          type: string
+          example: "*.example.com"
+          description: The domain of per-user web hosts, <space>.<user>.<user domain>, in the same form as wildcard_domain, which it is unless the server's user_domain setting names another. Empty when the server serves no per-user hosts.
         tunnel_domain:
           type: string
           example: ".tunnel.example.com"
@@ -10515,7 +10539,7 @@ components:
           description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
         user_subdomains:
           type: boolean
-          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<user domain> and <space>--<port>.<user>.<user domain>, which the server's user_subdomains setting gives its owner.
         shared_ports:
           type: object
           additionalProperties:
@@ -11183,7 +11207,7 @@ components:
           description: The URL of each of http_ports, keyed by port number, in the form that applies to the space's owner.
         user_subdomains:
           type: boolean
-          description: Whether the space's URLs take the per-user form, <space>.<user>.<wildcard domain> and <space>--<port>.<user>.<wildcard domain>, which the server's user_subdomains setting gives its owner.
+          description: Whether the space's URLs take the per-user form, <space>.<user>.<user domain> and <space>--<port>.<user>.<user domain>, which the server's user_subdomains setting gives its owner.
         has_vscode_tunnel:
           type: boolean
           description: Whether the space has VS Code tunnel enabled.
@@ -12129,6 +12153,17 @@ components:
         registry_auth:
           type: boolean
           description: Set by the server when `server.base_image.registry_user` and `registry_password` are both configured, so the wizard can inject an auth block when picking an image.
+
+    CloudImagesResponse:
+      type: object
+      description: The images in the answering server's cloud image library.
+      properties:
+        images:
+          type: array
+          description: Names to use as a KVM template's `image`, without the `.qcow2` extension unless it's needed to tell two files apart.
+          items:
+            type: string
+          example: [debian-13, ubuntu-26.04]
 
     BaseImageRefreshResponse:
       type: object

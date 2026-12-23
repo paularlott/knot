@@ -20,6 +20,9 @@ url = "https://knot.internal"
 # off, on (all users) or the name of a group (its members)
 #user_subdomains = "off"
 
+# Serve the per-user hosts under this domain instead of the wildcard domain
+#user_domain = "*.example.com"
+
 # Encryption key for protected variables (knot genkey)
 #encrypt = "VF9hmdXZyzNF3rcP6M0P"
 
