@@ -17,7 +17,7 @@
     <!-- Buckets -->
     <!-- ============================================================ -->
     <template x-if="view === 'buckets'">
-      <div class="col-span-full grid grid-cols-1 gap-2 xl:gap-4">
+      <div class="@container col-span-full grid grid-cols-1 gap-2 xl:gap-4">
         <form class="app-toolbar" @submit.prevent>
           <div class="flex">
             <div class="w-full sm:w-auto">
@@ -81,10 +81,10 @@
               <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300 border-b dark:border-gray-700">
                 <tr>
                   {{ template "sort-th" (map "sort" "bucketSort" "key" "name" "label" "Bucket") }}
-                  {{ template "sort-th" (map "sort" "bucketSort" "key" "owner" "label" "Owner" "class" "hidden sm:table-cell") }}
-                  <th scope="col" class="px-4 py-3 hidden md:table-cell">Your access</th>
-                  {{ template "sort-th" (map "sort" "bucketSort" "key" "files" "label" "Files" "class" "hidden md:table-cell") }}
-                  {{ template "sort-th" (map "sort" "bucketSort" "key" "size" "label" "Size" "class" "hidden sm:table-cell") }}
+                  {{ template "sort-th" (map "sort" "bucketSort" "key" "owner" "label" "Owner" "class" "hidden @xl:table-cell") }}
+                  <th scope="col" class="px-4 py-3 hidden @4xl:table-cell">Your access</th>
+                  {{ template "sort-th" (map "sort" "bucketSort" "key" "files" "label" "Files" "class" "hidden @4xl:table-cell") }}
+                  {{ template "sort-th" (map "sort" "bucketSort" "key" "size" "label" "Size" "class" "hidden @xl:table-cell") }}
                   <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -92,22 +92,22 @@
                 <template x-for="b in bucketSort.sorted(filteredBuckets)" :key="b.name">
                   <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600/10">
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
-                      <a :href="locationHref(b.name)" @click="knotEditClick($event, () => openBucket(b.name))" class="table-name-link text-base font-semibold"><span class="sr-only">Open bucket </span><span x-text="label(b)"></span></a>
-                      <div class="sm:hidden mt-1 flex flex-wrap gap-1 text-xs">
-                        <span class="app-badge-neutral" x-text="b.owner_name"></span>
+                      <a :href="locationHref(b.name)" @click="knotEditClick($event, () => openBucket(b.name))" class="table-name-link text-base font-semibold wrap-anywhere"><span class="sr-only">Open bucket </span><span x-text="label(b)"></span></a>
+                      <div class="@4xl:hidden mt-1 flex flex-wrap gap-1 text-xs">
+                        <span class="@xl:hidden app-badge-neutral wrap-anywhere" x-text="b.owner_name"></span>
                         <span :class="yourAccessClass(b)" x-text="yourAccess(b)"></span>
-                        <span class="app-badge-neutral" x-text="formatBytes(b.size)"></span>
+                        <span class="@xl:hidden app-badge-neutral" x-text="formatBytes(b.size)"></span>
                       </div>
                     </td>
-                    <td class="align-middle px-4 py-3 hidden sm:table-cell" x-text="b.owner_name"></td>
-                    <td class="align-middle px-4 py-3 hidden md:table-cell">
+                    <td class="align-middle px-4 py-3 hidden @xl:table-cell wrap-anywhere" x-text="b.owner_name"></td>
+                    <td class="align-middle px-4 py-3 hidden @4xl:table-cell">
                       <span :class="yourAccessClass(b)" x-text="yourAccess(b)"></span>
                       <span x-show="b.grants && b.grants.length" class="ml-1 app-badge-neutral" x-text="'Shared (' + b.grants.length + ')'"></span>
                     </td>
-                    <td class="align-middle px-4 py-3 hidden md:table-cell" x-text="b.count"></td>
-                    <td class="align-middle px-4 py-3 hidden sm:table-cell" x-text="formatBytes(b.size)"></td>
+                    <td class="align-middle px-4 py-3 hidden @4xl:table-cell" x-text="b.count"></td>
+                    <td class="align-middle px-4 py-3 hidden @xl:table-cell whitespace-nowrap" x-text="formatBytes(b.size)"></td>
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
-                      <div class="hidden md:flex items-center justify-end gap-2">
+                      <div class="hidden @3xl:flex items-center justify-end gap-2">
                         <button type="button" @click="openBucket(b.name)" class="row-action-button" :aria-label="'Browse files in ' + label(b)" title="Browse files">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z"/></svg>
                         </button>
@@ -123,8 +123,8 @@
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
                         </button>
                       </div>
-                      <!-- Narrow screens: the actions are in a menu, leaving room for the name -->
-                      <div x-data class="md:hidden flex justify-end">
+                      <!-- Narrow: the actions are in a menu, leaving room for the name -->
+                      <div x-data class="@3xl:hidden flex justify-end">
                         <button @click="$refs.panel.toggle($event)" class="row-action-menu-trigger" type="button" aria-expanded="false" :aria-label="'Actions for ' + label(b)" :title="'Actions for ' + label(b)">
                           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true"><path fill-rule="evenodd" d="M10.5 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z" clip-rule="evenodd"/></svg>
                         </button>
@@ -151,48 +151,26 @@
     <!-- Browser -->
     <!-- ============================================================ -->
     <template x-if="view === 'browse' && bucket">
-      <div class="col-span-full grid grid-cols-1 gap-2 xl:gap-4">
-        <div class="app-toolbar">
-          <div class="flex flex-wrap items-center gap-2 text-sm">
+      <div class="@container col-span-full grid grid-cols-1 gap-2 xl:gap-4">
+        <div class="app-toolbar sm:flex-wrap">
+          <div class="min-w-0 flex flex-wrap items-center gap-2 text-sm">
             <span :class="yourAccessClass(bucket)" x-text="yourAccess(bucket)"></span>
-            <span class="text-gray-600 dark:text-gray-400" x-text="'Owner: ' + bucket.owner_name"></span>
+            <span class="min-w-0 wrap-anywhere text-gray-600 dark:text-gray-400" x-text="'Owner: ' + bucket.owner_name"></span>
           </div>
-          <div class="flex flex-wrap items-center gap-2 sm:justify-end">
-          <a :href="snapshotsHref(bucket, snapFilterFor(prefix))" @click="knotEditClick($event, () => openSnapshots(bucket.name, snapFilterFor(prefix)))" class="ui-button-secondary">
-            {{ template "icon-snapshots" "size-4" }}
-            Snapshots
-          </a>
-          <div class="hidden md:contents">
-            <button x-show="canWrite" type="button" @click="takeSnapshot(bucket, prefix)" class="ui-button-secondary" :title="'Take a snapshot of ' + (prefix ? 'this folder' : 'the whole bucket')">
-              {{ template "icon-snapshot" "size-4" }}
-              Take snapshot
+          <!-- Every button is always here: without room for the text, only its icon -->
+          <div x-show="canWrite" class="shrink-0 flex flex-wrap items-center gap-2 sm:justify-end">
+            <button type="button" @click="openNewFile()" class="ui-button-secondary" aria-label="New file" title="New file">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 @md:mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
+              <span class="hidden @md:inline">New file</span>
             </button>
-            <button x-show="canWrite" type="button" @click="openNewFile()" class="ui-button-secondary flex items-center">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
-              New file
+            <button type="button" @click="chooseFolder()" class="ui-button-secondary" aria-label="Upload folder" title="Upload folder">
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 @md:mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg>
+              <span class="hidden @md:inline">Upload folder</span>
             </button>
-            <button x-show="canWrite" type="button" @click="chooseFolder()" class="ui-button-secondary flex items-center">
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg>
-              Upload folder
-            </button>
-            <button x-show="canWrite" type="button" @click="chooseFiles()" class="btn-primary flex items-center">
+            <button type="button" @click="chooseFiles()" class="btn-primary w-auto">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" /></svg>
               Upload files
             </button>
-            </div>
-          <!-- Narrow screens: one Add menu instead of three buttons -->
-          <div x-show="canWrite" x-data class="md:hidden">
-            <button type="button" @click="$refs.panel.toggle($event)" aria-expanded="false" class="btn-primary flex items-center">
-              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4 mr-2" aria-hidden="true"><path fill-rule="evenodd" d="M12 3.75a.75.75 0 0 1 .75.75v6.75h6.75a.75.75 0 0 1 0 1.5h-6.75v6.75a.75.75 0 0 1-1.5 0v-6.75H4.5a.75.75 0 0 1 0-1.5h6.75V4.5a.75.75 0 0 1 .75-.75Z" clip-rule="evenodd" /></svg>
-              Add
-            </button>
-            <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 block whitespace-nowrap min-w-44" x-cloak>
-              <button type="button" @click="$refs.panel.close(); chooseFiles()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" /></svg> Upload files</button>
-              <button type="button" @click="$refs.panel.close(); chooseFolder()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg> Upload folder</button>
-              <button type="button" @click="$refs.panel.close(); openNewFile()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg> New file</button>
-              <button type="button" @click="$refs.panel.close(); takeSnapshot(bucket, prefix)" class="group nav-item text-sm px-4 w-full">{{ template "icon-snapshot" "size-4 mr-2" }} Take snapshot</button>
-            </div>
-          </div>
           </div>
           <input type="file" multiple class="hidden" x-ref="fileInput" @change="filesPicked($event)" aria-hidden="true" tabindex="-1">
             <input type="file" multiple webkitdirectory class="hidden" x-ref="folderInput" @change="filesPicked($event)" aria-hidden="true" tabindex="-1">
@@ -259,8 +237,8 @@
               <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300 border-b dark:border-gray-700">
                 <tr>
                   {{ template "sort-th" (map "sort" "fileSort" "key" "name" "label" "Name") }}
-                  {{ template "sort-th" (map "sort" "fileSort" "key" "size" "label" "Size" "class" "hidden sm:table-cell") }}
-                  {{ template "sort-th" (map "sort" "fileSort" "key" "modified" "label" "Modified" "class" "hidden md:table-cell") }}
+                  {{ template "sort-th" (map "sort" "fileSort" "key" "size" "label" "Size" "class" "hidden @xl:table-cell") }}
+                  {{ template "sort-th" (map "sort" "fileSort" "key" "modified" "label" "Modified" "class" "hidden @3xl:table-cell") }}
                   <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
                 </tr>
               </thead>
@@ -275,15 +253,16 @@
                         <span class="sr-only">Open folder </span>
                         <template x-if="folder.prefix === '.snapshots/'">{{ template "icon-snapshots" "size-5 shrink-0 text-blue-600 dark:text-blue-400" }}</template>
                         <svg x-show="folder.prefix !== '.snapshots/'" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg>
-                        <span x-text="folder.name"></span>
+                        <span class="wrap-anywhere" x-text="folder.name"></span>
                         <span x-show="folder.prefix === '.snapshots/'" class="app-badge-neutral whitespace-nowrap">Read-only</span>
                       </a>
                     </td>
-                    <td class="align-middle px-4 py-3 hidden sm:table-cell" x-text="folder.prefix === '.snapshots/' ? 'Snapshots' : 'Folder'"></td>
-                    <td class="align-middle px-4 py-3 hidden md:table-cell"></td>
+                    <td class="align-middle px-4 py-3 hidden @xl:table-cell" x-text="folder.prefix === '.snapshots/' ? 'Snapshots' : 'Folder'"></td>
+                    <td class="align-middle px-4 py-3 hidden @3xl:table-cell"></td>
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
-                      <div class="hidden md:flex items-center justify-end gap-2">
+                      <div class="hidden @xl:flex items-center justify-end gap-2">
                         <button x-show="folder.prefix === '.snapshots/'" type="button" @click="openSnapshots(bucket.name)" class="row-action-button" aria-label="List the snapshots in this bucket" title="List snapshots">{{ template "icon-snapshots" "size-5" }}</button>
+                        <button x-show="!inSnapshots(folder.prefix)" type="button" @click="openSnapshots(bucket.name, folder.prefix.slice(0, -1))" class="row-action-button" :aria-label="'Snapshots of folder ' + folder.name" title="Snapshots">{{ template "icon-snapshots" "size-5" }}</button>
                         <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="takeSnapshot(bucket, folder.prefix)" class="row-action-button" :aria-label="'Take a snapshot of folder ' + folder.name" title="Take snapshot">{{ template "icon-snapshot" "size-5" }}</button>
                         <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="openRename(folder, true)" class="row-action-button" :aria-label="'Rename or move folder ' + folder.name" title="Rename or move folder">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z"/></svg>
@@ -292,15 +271,17 @@
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
                         </button>
                       </div>
-                      <!-- Narrow screens: the actions are in a menu, leaving room for the name -->
-                      <div x-data x-show="canWrite && !inSnapshots(folder.prefix)" class="md:hidden flex justify-end">
+                      <!-- Narrow: the actions are in a menu, leaving room for the name -->
+                      <div x-data x-show="folder.prefix === '.snapshots/' || !inSnapshots(folder.prefix)" class="@xl:hidden flex justify-end">
                         <button @click="$refs.panel.toggle($event)" class="row-action-menu-trigger" type="button" aria-expanded="false" :aria-label="'Actions for ' + folder.name" :title="'Actions for ' + folder.name">
                           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true"><path fill-rule="evenodd" d="M10.5 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z" clip-rule="evenodd"/></svg>
                         </button>
                         <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 block whitespace-nowrap min-w-44" x-cloak>
-                          <button type="button" @click="$refs.panel.close(); takeSnapshot(bucket, folder.prefix)" class="group nav-item text-sm px-4 w-full" :aria-label="'Take a snapshot of folder ' + folder.name">{{ template "icon-snapshot" "size-4 mr-2" }} <span>Take snapshot</span></button>
-                          <button x-show="canWrite" type="button" @click="$refs.panel.close(); openRename(folder, true)" class="group nav-item text-sm px-4 w-full" :aria-label="'Rename or move folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z"/></svg> <span>Rename or move folder</span></button>
-                          <button x-show="canWrite" type="button" @click="$refs.panel.close(); confirmDeleteFile(folder, true)" class="group nav-item text-sm px-4 w-full text-red-700 dark:text-red-400" :aria-label="'Delete folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg> <span>Delete folder</span></button>
+                          <button x-show="folder.prefix === '.snapshots/'" type="button" @click="$refs.panel.close(); openSnapshots(bucket.name)" class="group nav-item text-sm px-4 w-full" aria-label="List the snapshots in this bucket">{{ template "icon-snapshots" "size-4 mr-2" }} <span>List snapshots</span></button>
+                          <button x-show="!inSnapshots(folder.prefix)" type="button" @click="$refs.panel.close(); openSnapshots(bucket.name, folder.prefix.slice(0, -1))" class="group nav-item text-sm px-4 w-full" :aria-label="'Snapshots of folder ' + folder.name">{{ template "icon-snapshots" "size-4 mr-2" }} <span>Snapshots</span></button>
+                          <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="$refs.panel.close(); takeSnapshot(bucket, folder.prefix)" class="group nav-item text-sm px-4 w-full" :aria-label="'Take a snapshot of folder ' + folder.name">{{ template "icon-snapshot" "size-4 mr-2" }} <span>Take snapshot</span></button>
+                          <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="$refs.panel.close(); openRename(folder, true)" class="group nav-item text-sm px-4 w-full" :aria-label="'Rename or move folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z"/></svg> <span>Rename or move folder</span></button>
+                          <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="$refs.panel.close(); confirmDeleteFile(folder, true)" class="group nav-item text-sm px-4 w-full text-red-700 dark:text-red-400" :aria-label="'Delete folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg> <span>Delete folder</span></button>
                         </div>
                       </div>
                     </td>
@@ -319,12 +300,12 @@
                           <a :href="downloadUrl(f)" :download="f.name" class="table-name-link break-all"><span class="sr-only">Download </span><span x-text="f.name"></span></a>
                         </template>
                       </div>
-                      <div class="sm:hidden mt-1 text-xs text-gray-500 dark:text-gray-400" x-text="formatBytes(f.size) + ' · ' + formatDate(f.modified_at)"></div>
+                      <div class="@3xl:hidden mt-1 text-xs text-gray-500 dark:text-gray-400"><span class="@xl:hidden" x-text="formatBytes(f.size) + ' · '"></span><span x-text="formatDate(f.modified_at)"></span></div>
                     </td>
-                    <td class="align-middle px-4 py-3 hidden sm:table-cell whitespace-nowrap" x-text="formatBytes(f.size)"></td>
-                    <td class="align-middle px-4 py-3 hidden md:table-cell whitespace-nowrap" x-text="formatDate(f.modified_at)"></td>
+                    <td class="align-middle px-4 py-3 hidden @xl:table-cell whitespace-nowrap" x-text="formatBytes(f.size)"></td>
+                    <td class="align-middle px-4 py-3 hidden @3xl:table-cell whitespace-nowrap" x-text="formatDate(f.modified_at)"></td>
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
-                      <div class="hidden md:flex items-center justify-end gap-2">
+                      <div class="hidden @xl:flex items-center justify-end gap-2">
                         <button x-show="isEditable(f)" type="button" @click="openEditor(f)" class="row-action-button" :aria-label="(canWrite ? 'Edit ' : 'View ') + f.name" :title="canWrite ? 'Edit' : 'View'">
                           <svg x-show="canWrite" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L10.582 16.07a4.5 4.5 0 0 1-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 0 1 1.13-1.897l8.932-8.931Zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0 1 15.75 21H5.25A2.25 2.25 0 0 1 3 18.75V8.25A2.25 2.25 0 0 1 5.25 6H10" /></svg>
                           <svg x-show="!canWrite" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.036 12.322a1.012 1.012 0 0 1 0-.639C3.423 7.51 7.36 4.5 12 4.5c4.638 0 8.573 3.007 9.963 7.178.07.207.07.431 0 .639C20.577 16.49 16.64 19.5 12 19.5c-4.638 0-8.573-3.007-9.963-7.178Z" /><path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z" /></svg>
@@ -339,8 +320,8 @@
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
                         </button>
                       </div>
-                      <!-- Narrow screens: the actions are in a menu, leaving room for the name -->
-                      <div x-data class="md:hidden flex justify-end">
+                      <!-- Narrow: the actions are in a menu, leaving room for the name -->
+                      <div x-data class="@xl:hidden flex justify-end">
                         <button @click="$refs.panel.toggle($event)" class="row-action-menu-trigger" type="button" aria-expanded="false" :aria-label="'Actions for ' + f.name" :title="'Actions for ' + f.name">
                           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true"><path fill-rule="evenodd" d="M10.5 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z" clip-rule="evenodd"/></svg>
                         </button>

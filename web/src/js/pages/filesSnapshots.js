@@ -155,13 +155,6 @@ export function filesSnapshots(request) {
       return `${location.pathname}?${q}`;
     },
 
-    // The folder to show snapshots of, from the one being browsed.
-    snapFilterFor(prefix) {
-      const at = snapshotAt(prefix);
-      if (at) return at.path;
-      return (inSnapshots(prefix) ? prefix.slice(SNAPSHOT_ROOT.length) : prefix).replace(/\/+$/, '');
-    },
-
     async openSnapshots(name, path = '', push = true) {
       if (!await this.loadBucket(name)) return;
       this.snap = emptyList(path);

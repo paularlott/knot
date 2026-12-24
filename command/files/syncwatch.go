@@ -206,6 +206,10 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 				s.log.WithError(err).Warn("starting the sync again, deleting nothing for what is missing")
 				return err
 			}
+			// Files held back wait for the bucket to go quiet: ask it whether it has.
+			if s.refilled && len(s.holding) > 0 && time.Since(s.changedAt) >= refillQuiet {
+				remoteDue = true
+			}
 			if (remoteDue || rescan) && settle == nil {
 				settle = time.After(0)
 			}
@@ -346,6 +350,9 @@ func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, re
 	}
 	// Deletions held are looked at with every pass, and so reported.
 	for id := range s.held {
+		seen[id] = true
+	}
+	for id := range s.holding {
 		seen[id] = true
 	}
 	for id, rel := range dirty {
