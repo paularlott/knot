@@ -183,7 +183,11 @@ func TestEmptySideAtStart(t *testing.T) {
 		}
 		refused := func(what string, err error, n int) {
 			t.Helper()
-			if !isRefusal(err) || !strings.Contains(err.Error(), fmt.Sprintf("is empty: refusing to delete %d files in ", n)) {
+			why := "is empty: refusing to delete %d files in "
+			if r.opt.mode == modeTwoWay && !local && strings.HasPrefix(what, "some") {
+				why = "has files again: %d files in " // to be sent, not deleted
+			}
+			if !isRefusal(err) || !strings.Contains(err.Error(), fmt.Sprintf(why, n)) {
 				t.Errorf("%s: not refused: %v", what, err)
 			}
 		}

@@ -41,6 +41,10 @@ type baseEntry struct {
 	// platform has them (see fileStamp).
 	LocalIno   uint64
 	LocalCtime int64
+	// Held: the bucket was empty as a sync started, so its deletion was not
+	// made here. Refilled: files others put there have been seen since, so
+	// the file is to be sent as a new one (see syncheld.go).
+	Held, Refilled bool
 }
 
 // matchesLocal reports whether the local file is as it was when both sides
@@ -51,11 +55,14 @@ func (b *baseEntry) matchesLocal(l *localFile) bool {
 }
 
 // The flags of a state record: the key is the prefix and the path (as it
-// nearly always is), and the checksum is kept as its 32 bytes rather than
-// as text.
+// nearly always is), the checksum is kept as its 32 bytes rather than as
+// text, and the entry is Held and Refilled. A knot from before the last two
+// reads an entry with them as damage, and so deletes nothing.
 const (
 	baseKeyIsPath byte = 1 << iota
 	baseRawSHA
+	baseHeld
+	baseRefilled
 )
 
 // baseCodec writes and reads state entries of a bucket folder with prefix.
@@ -69,6 +76,12 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 			var raw [sha256.Size]byte
 			if n, err := hex.Decode(raw[:], []byte(e.SHA)); err == nil && n == sha256.Size && hex.EncodeToString(raw[:]) == e.SHA {
 				flags |= baseRawSHA
+			}
+			if e.Held {
+				flags |= baseHeld
+			}
+			if e.Refilled {
+				flags |= baseRefilled
 			}
 			b = append(b, flags)
 			if flags&baseKeyIsPath == 0 {
@@ -91,10 +104,11 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 		get: func(r *recReader, path string) baseEntry {
 			var e baseEntry
 			flags := r.byte()
-			if flags&^(baseKeyIsPath|baseRawSHA) != 0 {
+			if flags&^(baseKeyIsPath|baseRawSHA|baseHeld|baseRefilled) != 0 {
 				r.bad = true
 				return e
 			}
+			e.Held, e.Refilled = flags&baseHeld != 0, flags&baseRefilled != 0
 			if flags&baseKeyIsPath != 0 {
 				e.Key = prefix + path
 			} else {
@@ -167,6 +181,10 @@ func (s *syncer) loadBase(bucketName string) error {
 	}
 	for id, e := range held {
 		s.base[id] = &e
+		if e.Held && s.opt.del && !s.opt.allowMassDelete {
+			s.holding[id] = true
+			s.refilled = s.refilled || e.Refilled
+		}
 	}
 	return nil
 }

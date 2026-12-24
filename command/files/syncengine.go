@@ -135,7 +135,15 @@ type syncer struct {
 	held     map[string]bool // deletions it refused, not made since, by identity
 	heldKind actKind
 	heldWhy  string
-	unsent   bool // an upload was left for a later pass
+	// Two ways, the files here held back as the bucket was empty (see
+	// syncheld.go), by identity.
+	holding   map[string]bool
+	refilled  bool      // others have put files in the bucket since
+	release   bool      // it has gone quiet: they are sent
+	changedAt time.Time // when others' changes to the bucket were last seen
+	askedAt   time.Time // when the bucket was last asked for changes
+
+	unsent bool // an upload was left for a later pass
 
 	counts passCounts
 }
@@ -172,6 +180,7 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
+		holding: make(map[string]bool),
 	}
 }
 
@@ -358,6 +367,8 @@ func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	if feed {
 		s.cursor = cursor
 	}
+	s.changedAt = time.Now() // what changed is not known
+	s.askedAt = s.changedAt
 	sort.Slice(files, func(i, j int) bool { return files[i].key < files[j].key })
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -459,6 +470,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 		}
 		return nil, true, nil
 	}
+	asked := time.Now()
 	for {
 		page, err := s.client.ListFileChanges(ctx, s.opt.bucket, s.opt.prefix, s.cursor, 0)
 		if err != nil {
@@ -492,6 +504,10 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 				continue
 			}
 			id := s.identity(f.rel)
+			// What this sync did itself is known already.
+			if have := s.remote[id]; c.Deleted != (have == nil) || (have != nil && have.etag != f.etag) {
+				s.changedAt = time.Now()
+			}
 			if c.Deleted {
 				if have, ok := s.remote[id]; ok && have.key == f.key {
 					s.noteContent(have)
@@ -512,6 +528,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 		s.cursor = page.Cursor
 		s.mu.Unlock()
 		if !page.More {
+			s.askedAt = asked
 			return ids, false, nil
 		}
 	}
@@ -696,6 +713,7 @@ const (
 	actConflict             // changed on both sides: keep both
 	actAgree                // the same on both sides: note it in the base
 	actForget               // gone from both sides: drop it from the base
+	actHold                 // gone from the bucket, which was empty: left alone for now
 )
 
 type action struct {
@@ -798,10 +816,7 @@ func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
 	case r == nil:
 		// Deleted there.
 		if localIsBase {
-			if s.opt.del {
-				return actDeleteLocal
-			}
-			return actUpload // put back
+			return s.goneThere(b)
 		}
 		return actUpload // changed here since: the change wins
 	case localIsBase && !remoteIsBase:
@@ -867,6 +882,8 @@ func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 	if first {
 		switch {
 		case s.opt.allowMassDelete:
+		case s.opt.mode == modeTwoWay && len(s.remote) == 0 && len(s.local) > 0:
+			s.hold(plan)
 		case s.opt.replaced:
 			s.heldKind, s.heldWhy = actDeleteRemote, s.opt.dir+" was replaced or unmounted"
 		case len(s.local) == 0:
@@ -961,8 +978,17 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 			fileIds = append(fileIds, id)
 		}
 	}
+	s.noteRefill()
 	plan := append(s.plan(fileIds), s.planDirs(dirIds)...)
 	plan, guardErr := s.guardDeletes(plan)
+	guardErr = errors.Join(guardErr, s.noteHeld(plan))
+	// What is held is on disk before anything is sent: with a file in the
+	// bucket, a start that did not know would delete the rest.
+	if len(s.holding) > 0 {
+		if err := s.saveBase(); err != nil {
+			return err
+		}
+	}
 	if guardErr != nil && !s.opt.dryRun && !s.opt.watching {
 		// A single pass changes nothing when its deletions are refused.
 		return guardErr
@@ -1018,6 +1044,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		}
 	}
 	errs = append(errs, s.applyDirs(ctx, dirs)...)
+	s.reportReleased()
 	if err := s.saveBase(); err != nil {
 		errs = append(errs, err)
 	}
