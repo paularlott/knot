@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -46,6 +47,11 @@ const (
 	// back as more likely a mistake than a wish.
 	massDeleteMin   = 10
 	massDeleteShare = 0.5
+	// deleteQuiet and deleteWait: while watching, more than massDeleteMin
+	// deletions wait until no more have come for deleteQuiet, deleteWait at
+	// most, so that a big deletion still under way is judged whole.
+	deleteQuiet = 2 * time.Second
+	deleteWait  = time.Minute
 	// recentFor is how long content that left the bucket is offered for
 	// reuse: within the server's hold, with time to spare.
 	recentFor = 50 * time.Minute
@@ -134,6 +140,17 @@ type syncer struct {
 	hashSaved time.Time                   // when it was
 	hashedNow int                         // files read for their checksum this pass
 
+	// While watching, the deletions not made, waiting or refused: every pass
+	// looks at all of them again, so they are judged together.
+	undeleted map[string]bool  // by identity, folders included; nil before the first pass
+	burst     time.Time        // when those waiting began to come, zero when none wait
+	quiet     bool             // none came for deleteQuiet
+	quietC    <-chan time.Time // says when
+	refused   error            // why they were refused, nil when they were not
+
+	now    func() time.Time // the clock deletions wait by; tests replace it
+	unsent bool             // an upload was left for a later pass
+
 	counts passCounts
 }
 
@@ -169,6 +186,7 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
+		now:     time.Now,
 	}
 }
 
@@ -833,15 +851,30 @@ type massDeleteError struct{ msg string }
 
 func (e *massDeleteError) Error() string { return e.msg }
 
+// refuseDeletes says why deleting n of a side's total files is refused, ""
+// when it is not: they are most of the files there, or everything because
+// the other side, holding other files, came up empty (a directory not
+// mounted, a share withdrawn).
+func refuseDeletes(n, total, other int, where string) string {
+	if (n > massDeleteMin && float64(n) > massDeleteShare*float64(total)) || (other == 0 && n > 1) {
+		return fmt.Sprintf("refusing to delete %d of the %d files in %s: run with --allow-mass-delete if that is what you want", n, total, where)
+	}
+	return ""
+}
+
 // guardDeletes holds back a pass's deletions on a side when they look like
-// a mistake: most of the files there, or everything because the other side
-// came up empty (a directory not mounted, a share withdrawn).
+// a mistake (refuseDeletes) and, while watching, a burst of them until it
+// ends.
 func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 	if s.opt.allowMassDelete {
 		return plan, nil
 	}
 	var delLocal, delRemote int
+	dels := make(map[string]bool)
 	for _, a := range plan {
+		if a.kind == actDeleteLocal || a.kind == actDeleteRemote {
+			dels[a.id] = true
+		}
 		if a.dir {
 			continue // folders go with the files: held back when they are
 		}
@@ -852,18 +885,9 @@ func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 			delRemote++
 		}
 	}
-	check := func(n, total, other int, where string) string {
-		if n == 0 {
-			return ""
-		}
-		if (n > massDeleteMin && float64(n) > massDeleteShare*float64(total)) || (other == 0 && n > 1) {
-			return fmt.Sprintf("refusing to delete %d of the %d files in %s: run with --allow-mass-delete if that is what you want", n, total, where)
-		}
-		return ""
-	}
 	msgs := []string{
-		check(delLocal, len(s.local), len(s.remote), s.opt.dir),
-		check(delRemote, len(s.remote), len(s.local), remoteName(s.opt.bucket, s.opt.prefix)),
+		refuseDeletes(delLocal, len(s.local), len(s.remote), s.opt.dir),
+		refuseDeletes(delRemote, len(s.remote), len(s.local), remoteName(s.opt.bucket, s.opt.prefix)),
 	}
 	var refused []string
 	for _, m := range msgs {
@@ -871,18 +895,43 @@ func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 			refused = append(refused, m)
 		}
 	}
-	if len(refused) == 0 {
-		return plan, nil
-	}
-	kept := plan[:0:0]
-	for _, a := range plan {
-		if (a.kind == actDeleteLocal && msgs[0] != "") || (a.kind == actDeleteRemote && msgs[1] != "") {
-			continue
+	hold := func(local, remote bool) []action {
+		s.undeleted = make(map[string]bool)
+		kept := plan[:0:0]
+		for _, a := range plan {
+			if (a.kind == actDeleteLocal && local) || (a.kind == actDeleteRemote && remote) {
+				s.undeleted[a.id] = true
+				continue
+			}
+			kept = append(kept, a)
 		}
-		kept = append(kept, a)
+		return kept
 	}
-	return kept, &massDeleteError{strings.Join(refused, "; ")}
+	if s.opt.watching {
+		if !maps.Equal(dels, s.undeleted) {
+			if s.burst.IsZero() {
+				s.burst = s.now()
+			}
+			s.quiet, s.quietC = false, time.After(deleteQuiet)
+		}
+		// Those refused before wait too, as files are put back. The first
+		// pass refuses at once, for whoever waits on it.
+		many := delLocal > massDeleteMin || delRemote > massDeleteMin || (s.refused != nil && len(dels) > 0)
+		first := s.undeleted == nil
+		if many && s.deletesWaiting() && !s.quiet && s.now().Sub(s.burst) < deleteWait && !(first && len(refused) > 0) {
+			return hold(true, true), s.refused
+		}
+		s.burst, s.quietC = time.Time{}, nil
+	}
+	s.refused = nil
+	if len(refused) > 0 {
+		s.refused = &massDeleteError{strings.Join(refused, "; ")}
+	}
+	return hold(msgs[0] != "", msgs[1] != ""), s.refused
 }
+
+// deletesWaiting reports whether deletions wait for more to come.
+func (s *syncer) deletesWaiting() bool { return !s.burst.IsZero() }
 
 // ---------------------------------------------------------------------------
 // Doing
@@ -1156,6 +1205,9 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 	info, how, err := s.send(ctx, local, key, l, sha, ifMatch, ifAbsent)
 	if err != nil {
 		if apiclient.IsPreconditionFailed(err) {
+			s.mu.Lock()
+			s.unsent = true
+			s.mu.Unlock()
 			s.log.Debug("changed in the bucket meanwhile: looking again", "file", remoteName(s.opt.bucket, key))
 			return nil
 		}

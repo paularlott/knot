@@ -133,7 +133,8 @@ func (r *projectRun) waitFirst(ctx context.Context) error {
 }
 
 // flush has every watching job that sends local changes send them now,
-// waiting until they have, or ctx ends.
+// waiting until they have, or ctx ends. A job still on its first pass is
+// waited for; one that has failed has changes it could not send.
 func (r *projectRun) flush(ctx context.Context) error {
 	var wg sync.WaitGroup
 	errs := make([]error, len(r.jobs))
@@ -142,9 +143,13 @@ func (r *projectRun) flush(ctx context.Context) error {
 			continue
 		}
 		j.mu.Lock()
-		watching := j.st.State == "watching"
+		state, failure := j.st.State, j.st.Error
 		j.mu.Unlock()
-		if !watching {
+		switch state {
+		case "stopped":
+			continue
+		case "failed":
+			errs[i] = fmt.Errorf("%s: not syncing: %s", j.job.Name, failure)
 			continue
 		}
 		wg.Add(1)
