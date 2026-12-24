@@ -282,6 +282,32 @@ func TestChmodAndTruncate(t *testing.T) {
 	}
 }
 
+// A file's mode is not checked when it is written: a client creates a file
+// 0444 and writes it afterwards through its open, as git does its objects,
+// and the write opens the file again by its path.
+func TestWriteReadOnlyFile(t *testing.T) {
+	fsys, _ := newTestFS(t)
+	f, err := fsys.OpenFile("data/object", os.O_RDWR|os.O_CREATE, 0444)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	flushAll(t, fsys)
+	if fi, err := fsys.Stat("data/object"); err != nil || fi.Mode().Perm() != 0444 {
+		t.Fatalf("made with mode %v %v", fi, err)
+	}
+	if f, err = fsys.OpenFile("data/object", os.O_RDWR, 0444); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write([]byte("blob")); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if got := readFile(t, fsys, "data/object"); got != "blob" {
+		t.Fatalf("content = %q", got)
+	}
+}
+
 func TestHandles(t *testing.T) {
 	fsys, _ := newTestFS(t)
 	h := newHandler(fsys)

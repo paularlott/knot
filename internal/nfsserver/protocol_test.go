@@ -11,8 +11,10 @@ import (
 	"time"
 
 	"github.com/paularlott/knot/internal/filestore"
+	nfs "github.com/willscott/go-nfs"
 	nfsc "github.com/willscott/go-nfs-client/nfs"
 	"github.com/willscott/go-nfs-client/nfs/rpc"
+	"github.com/willscott/go-nfs-client/nfs/xdr"
 )
 
 // mountTest serves a store over NFS and mounts it with an NFS client.
@@ -107,5 +109,77 @@ func TestProtocolWriteRead(t *testing.T) {
 	}
 	if got, _ := io.ReadAll(r); string(got) != "written over NFS" {
 		t.Fatalf("read back %q", got)
+	}
+}
+
+// File storage has no hard links: clients are told so, and a LINK is
+// refused as not supported, not as an error of the file or the server.
+func TestHardLinksNotSupported(t *testing.T) {
+	target, _ := mountTest(t)
+	f, err := target.OpenFile("data/source", 0644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	_, source, err := target.Lookup("data/source")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, dir, err := target.Lookup("data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := target.FSInfo()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Properties&nfs.FSInfoPropertyLink != 0 {
+		t.Error("FSINFO says hard links work")
+	}
+
+	r, err := target.Call(&struct {
+		rpc.Header
+		File, Dir []byte
+		Name      string
+	}{rpc.Header{Rpcvers: 2, Vers: nfsc.Nfs3Vers, Prog: nfsc.Nfs3Prog, Proc: uint32(nfs.NFSProcedureLink), Cred: rpc.AuthNull, Verf: rpc.AuthNull}, source, dir, "alias"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply struct {
+		Status nfs.NFSStatus
+		File   nfsc.PostOpAttr
+		Dir    nfsc.WccData
+	}
+	if err := xdr.Read(r, &reply); err != nil {
+		t.Fatalf("LINK's reply cannot be read: %v", err)
+	}
+	if reply.Status != nfs.NFSStatusNotSupp {
+		t.Errorf("LINK answered %d, want NOTSUPP", reply.Status)
+	}
+	if rest, _ := io.ReadAll(r); len(rest) != 0 {
+		t.Errorf("%d bytes after LINK's reply", len(rest))
+	}
+}
+
+// showmount -e, which needs no credentials, is told the root alone: never
+// the names of the user's buckets.
+func TestExportsNameNoBuckets(t *testing.T) {
+	target, _ := mountTest(t)
+	call := func(proc uint32) []byte {
+		t.Helper()
+		r, err := target.Call(&rpc.Header{Rpcvers: 2, Prog: nfsc.MountProg, Vers: nfsc.MountVers, Proc: proc, Cred: rpc.AuthNull, Verf: rpc.AuthNull})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(r)
+		return b
+	}
+	// One export, "/" (its length, then padded to 4 bytes), with no groups.
+	want := "\x00\x00\x00\x01" + "\x00\x00\x00\x01/\x00\x00\x00" + "\x00\x00\x00\x00" + "\x00\x00\x00\x00"
+	if got := call(uint32(nfs.MountProcExport)); string(got) != want {
+		t.Errorf("EXPORT answered %q, want / alone", got)
+	}
+	if got := call(uint32(nfs.MountProcUmntAll)); len(got) != 0 {
+		t.Errorf("UMNTALL answered %q", got)
 	}
 }

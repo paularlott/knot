@@ -11,8 +11,7 @@ import (
 const PathNameMax = 255
 
 func onPathConf(ctx context.Context, w *response, userHandle Handler) error {
-	// knot: readOpaque skips the XDR padding, which xdr.ReadOpaque ignores.
-	roothandle, err := readOpaque(w.req.Body)
+	roothandle, err := xdrReadOpaque(w.req.Body)
 	if err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
@@ -39,7 +38,7 @@ func onPathConf(ctx context.Context, w *response, userHandle Handler) error {
 	}
 
 	defaults := PathConf{
-		LinkMax:         1,
+		LinkMax:         linkMax(userHandle, fs),
 		NameMax:         PathNameMax,
 		NoTrunc:         1,
 		ChownRestricted: 0,

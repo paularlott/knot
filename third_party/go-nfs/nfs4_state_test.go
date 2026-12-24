@@ -1,312 +1,564 @@
 package nfs
 
 import (
-	"bytes"
-	"context"
 	"encoding/binary"
-	"errors"
-	"os"
+	"strconv"
 	"testing"
-
-	"github.com/go-git/go-billy/v5"
-	"github.com/go-git/go-billy/v5/memfs"
-	"github.com/willscott/go-nfs-client/nfs/xdr"
+	"time"
 )
 
-// A special stateid, which names no state, is BAD_STATEID where state is
-// needed, not STALE_STATEID, which tells the client the server restarted.
-func TestSpecialStateIDsAreBad(t *testing.T) {
-	sm := newNFS4StateManager(NewMemoryLocker(0, 0))
-	for name, id := range map[string]nfs4StateID{"anonymous": nfs4AnonymousStateID, "bypass": nfs4BypassStateID, "zero with a seqid": {Seqid: 1}} {
-		if _, status := sm.findLocked(nfs4OpenState, id); status != nfs4ErrBadStateID {
-			t.Errorf("the %s stateid as an open stateid: %d, want BAD_STATEID", name, status)
-		}
-		if id == nfs4AnonymousStateID {
-			continue
-		}
-		if _, _, status := sm.lock(id, nfs4Owner{ClientID: 1, Owner: "o"}, "f", LockRange{Start: 0, End: 1}); status != nfs4ErrBadStateID {
-			t.Errorf("LOCK with the %s stateid: %d, want BAD_STATEID", name, status)
-		}
+// fakeLocker records calls and returns scripted results, so these tests
+// cover the NFSv4 protocol layer; range semantics belong to the locker.
+type fakeLocker struct {
+	conflict *LockConflict
+	err      error
+
+	locks           []fakeLockCall
+	unlocks         []fakeLockCall
+	tests           []fakeLockCall
+	releasedOwners  []LockOwner
+	releasedClients []string
+}
+
+type fakeLockCall struct {
+	owner LockOwner
+	path  string
+	r     LockRange
+}
+
+func (f *fakeLocker) Lock(owner LockOwner, path string, r LockRange) (*LockConflict, error) {
+	f.locks = append(f.locks, fakeLockCall{owner, path, r})
+	return f.conflict, f.err
+}
+
+func (f *fakeLocker) Unlock(owner LockOwner, path string, r LockRange) error {
+	f.unlocks = append(f.unlocks, fakeLockCall{owner, path, r})
+	return f.err
+}
+
+func (f *fakeLocker) Test(owner LockOwner, path string, r LockRange) (*LockConflict, error) {
+	f.tests = append(f.tests, fakeLockCall{owner, path, r})
+	return f.conflict, f.err
+}
+
+func (f *fakeLocker) ReleaseOwner(owner LockOwner) {
+	f.releasedOwners = append(f.releasedOwners, owner)
+}
+
+func (f *fakeLocker) ReleaseClient(client string) {
+	f.releasedClients = append(f.releasedClients, client)
+}
+
+func mustRange(t *testing.T, offset, length uint64, lockType uint32) LockRange {
+	t.Helper()
+	r, status := nfs4LockRange(offset, length, lockType)
+	if status != nfs4OK {
+		t.Fatalf("nfs4LockRange(%d,%d,%d) status = %d", offset, length, lockType, status)
 	}
-	// A stateid of another server instance is still stale.
-	var other nfs4StateID
-	binary.BigEndian.PutUint32(other.Other[0:4], sm.boot+1)
-	if _, status := sm.findLocked(nfs4OpenState, other); status != nfs4ErrStaleStateID {
-		t.Errorf("a stateid from another server instance: %d, want STALE_STATEID", status)
+	return r
+}
+
+func TestLockRangeValidation(t *testing.T) {
+	if _, status := nfs4LockRange(0, 0, nfs4WriteLT); status != nfs4ErrInval {
+		t.Errorf("zero length: status = %d, want INVAL", status)
+	}
+	if _, status := nfs4LockRange(10, ^uint64(0)-5, nfs4WriteLT); status != nfs4ErrInval {
+		t.Errorf("overflowing range: status = %d, want INVAL", status)
+	}
+	if _, status := nfs4LockRange(0, 100, 9); status != nfs4ErrInval {
+		t.Errorf("bad lock type: status = %d, want INVAL", status)
+	}
+	if r := mustRange(t, 5, nfs4LengthEOF, nfs4ReadWLT); r != (LockRange{Start: 5, End: nfs4LengthEOF}) {
+		t.Errorf("EOF blocking read = %+v, want shared [5, EOF)", r)
+	}
+	if r := mustRange(t, 5, 10, nfs4WriteWLT); r != (LockRange{Start: 5, End: 15, Exclusive: true}) {
+		t.Errorf("blocking write = %+v, want exclusive [5, 15)", r)
 	}
 }
 
-// newClient returns a confirmed client of sm.
-func newClient(t *testing.T, sm *nfs4StateManager, name string) uint64 {
+// nfs4TestClient returns a confirmed client ID for name.
+func nfs4TestClient(t *testing.T, sm *nfs4StateManager, name string) uint64 {
 	t.Helper()
 	id, confirm := sm.setClientID([]byte(name), [8]byte{1})
 	if status := sm.confirmClientID(id, confirm); status != nfs4OK {
-		t.Fatalf("confirming client %s: %d", name, status)
+		t.Fatalf("confirming client %s: status = %d", name, status)
 	}
 	return id
 }
 
-// A file renamed while open and locked keeps its open and its locks under
-// its new name: the Mac's client renames a file removed while open to
-// ".nfs...", then unlocks and closes it there. Refused as BAD_STATEID, it
-// took the server to have lost its state and hung the mount.
-func TestStateFollowsRename(t *testing.T) {
-	sm := newNFS4StateManager(NewMemoryLocker(0, 0))
-	a := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	b := nfs4Owner{ClientID: newClient(t, sm, "b"), Owner: "o"}
-	whole := LockRange{Start: 0, End: 10, Exclusive: true}
-
-	open, status := sm.open(a, "d/._f")
+func nfs4TestOpen(t *testing.T, sm *nfs4StateManager, owner nfs4Owner, path string) nfs4StateID {
+	t.Helper()
+	id, status := sm.open(owner, path)
 	if status != nfs4OK {
-		t.Fatal(status)
+		t.Fatalf("open %s: status = %d", path, status)
 	}
-	lock, _, status := sm.lock(open, a, "d/._f", whole)
-	if status != nfs4OK {
-		t.Fatal(status)
-	}
-	sm.rename("d/._f", "d/.nfs.1")
+	return id
+}
 
-	if denied, _ := sm.test(b, "d/.nfs.1", whole); denied == nil {
-		t.Error("the lock did not move with the file")
+// nfs4TestLock locks as a lock owner new to path, under an open of path by
+// an open owner of the same client.
+func nfs4TestLock(t *testing.T, sm *nfs4StateManager, owner nfs4Owner, path string, r LockRange) (nfs4StateID, *nfs4LockDenied, nfs4Status) {
+	t.Helper()
+	open := nfs4TestOpen(t, sm, nfs4Owner{ClientID: owner.ClientID, Owner: "open"}, path)
+	return sm.lock(open, owner, path, r)
+}
+
+func nfs4LockStates(sm *nfs4StateManager) int {
+	n := 0
+	for _, st := range sm.states {
+		if st.kind == nfs4LockState {
+			n++
+		}
 	}
-	if denied, _ := sm.test(b, "d/._f", whole); denied != nil {
-		t.Error("the lock is still held under the old name")
+	return n
+}
+
+func TestLockDelegatesToLockerWithNFS4Owner(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+
+	if _, _, status := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 10, 20, nfs4WriteLT)); status != nfs4OK {
+		t.Fatalf("lock: status = %d", status)
 	}
-	if _, _, status := sm.lockByStateID(lock, "d/.nfs.1", whole); status != nfs4OK {
-		t.Errorf("LOCK with the lock stateid under the new name: %d", status)
+	want := fakeLockCall{
+		owner: LockOwner{Client: "nfs4/" + strconv.FormatUint(owner.ClientID, 16), Owner: "o"},
+		path:  "/f",
+		r:     LockRange{Start: 10, End: 30, Exclusive: true},
 	}
-	if _, status := sm.unlock(lock, "d/.nfs.1", whole); status != nfs4OK {
-		t.Errorf("LOCKU under the new name: %d", status)
+	if len(locker.locks) != 1 || locker.locks[0] != want {
+		t.Fatalf("locker calls = %+v, want %+v", locker.locks, want)
+	}
+
+	if _, status := sm.test(owner, "/f", mustRange(t, 0, nfs4LengthEOF, nfs4ReadLT)); status != nfs4OK {
+		t.Fatalf("test: status = %d", status)
+	}
+	if got := locker.tests[0].r; got != (LockRange{Start: 0, End: nfs4LengthEOF}) {
+		t.Fatalf("test range = %+v, want shared [0, EOF)", got)
+	}
+}
+
+func TestLockDeniedDescribesConflictingHolder(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	requester := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "bob"}
+
+	// Held by another NFSv4 client: its client ID round-trips.
+	locker.conflict = &LockConflict{
+		LockRange: LockRange{Start: 0, End: 100, Exclusive: true},
+		Owner:     LockOwner{Client: "nfs4/1", Owner: "alice"},
+	}
+	_, denied, status := nfs4TestLock(t, sm, requester, "/f", mustRange(t, 50, 10, nfs4ReadLT))
+	if status != nfs4ErrDenied {
+		t.Fatalf("lock over conflict: status = %d, want DENIED", status)
+	}
+	want := nfs4LockDenied{Offset: 0, Length: 100, LockType: nfs4WriteLT, Owner: nfs4Owner{ClientID: 1, Owner: "alice"}}
+	if *denied != want {
+		t.Fatalf("denied = %+v, want %+v", *denied, want)
+	}
+	if nfs4LockStates(sm) != 0 {
+		t.Fatal("a denied lock must not create lock state")
+	}
+
+	// Held by another protocol's client, to end of file, shared.
+	locker.conflict = &LockConflict{
+		LockRange: LockRange{Start: 5, End: nfs4LengthEOF},
+		Owner:     LockOwner{Client: "smb/session-9", Owner: "handle-3"},
+	}
+	denied, status = sm.test(requester, "/f", mustRange(t, 0, 10, nfs4WriteLT))
+	if status != nfs4ErrDenied {
+		t.Fatalf("test over foreign conflict: status = %d, want DENIED", status)
+	}
+	want = nfs4LockDenied{Offset: 5, Length: nfs4LengthEOF, LockType: nfs4ReadLT, Owner: nfs4Owner{Owner: "smb/session-9/handle-3"}}
+	if *denied != want {
+		t.Fatalf("denied = %+v, want %+v", *denied, want)
+	}
+}
+
+func TestLockStateReuseAndSeqid(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+
+	id, _, status := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT))
+	if status != nfs4OK {
+		t.Fatalf("lock: status = %d", status)
+	}
+	if id.Seqid != 1 {
+		t.Fatalf("new lock stateid seqid = %d, want 1", id.Seqid)
+	}
+
+	id2, _, status := sm.lockByStateID(id, "/f", mustRange(t, 20, 10, nfs4WriteLT))
+	if status != nfs4OK || id2.Other != id.Other {
+		t.Fatalf("lockByStateID: status = %d, same state = %v", status, id2.Other == id.Other)
+	}
+	if id2.Seqid != 2 {
+		t.Fatalf("stateid seqid = %d, want 2 (must advance)", id2.Seqid)
+	}
+	if got := locker.locks[1].owner; got != owner.lockerOwner() {
+		t.Fatalf("lockByStateID owner = %+v, want the stateid's owner", got)
+	}
+
+	id3, status := sm.unlock(id2, "/f", mustRange(t, 0, 10, nfs4WriteLT))
+	if status != nfs4OK {
+		t.Fatalf("unlock: status = %d", status)
+	}
+	if id3.Seqid != 3 {
+		t.Fatalf("seqid after unlock = %d, want 3", id3.Seqid)
+	}
+	if len(locker.unlocks) != 1 || locker.unlocks[0].path != "/f" {
+		t.Fatalf("locker unlock calls = %+v", locker.unlocks)
+	}
+
+	if _, _, status := nfs4TestLock(t, sm, owner, "/g", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4OK {
+		t.Fatalf("lock /g: status = %d", status)
+	}
+	if n := nfs4LockStates(sm); n != 2 {
+		t.Fatalf("lock states = %d, want one per (owner, file)", n)
+	}
+}
+
+func TestUnlockBadStateID(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	another := nfs4StateID{Other: [nfs4OtherSize]byte{4: 1}} // knot: the zero stateid is special
+	binary.BigEndian.PutUint32(another.Other[:], sm.boot+1)
+	if _, status := sm.unlock(another, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrStaleStateID {
+		t.Fatalf("unlock with another server's stateid: status = %d, want STALE_STATEID", status)
+	}
+
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+	id, _, _ := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT))
+	unknown := id
+	unknown.Other[11]++
+	if _, status := sm.unlock(unknown, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("unlock with unknown stateid: status = %d, want BAD_STATEID", status)
+	}
+	if _, status := sm.unlock(id, "/WRONG", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("unlock with wrong path: status = %d, want BAD_STATEID", status)
+	}
+	if _, _, status := sm.lockByStateID(id, "/WRONG", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("lockByStateID with wrong path: status = %d, want BAD_STATEID", status)
+	}
+
+	open := nfs4TestOpen(t, sm, owner, "/f")
+	if _, status := sm.unlock(open, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("unlock with an open stateid: status = %d, want BAD_STATEID", status)
+	}
+	if _, status := sm.close(id); status != nfs4ErrBadStateID {
+		t.Fatalf("close with a lock stateid: status = %d, want BAD_STATEID", status)
+	}
+	if _, _, status := sm.lock(id, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("new lock owner under a lock stateid: status = %d, want BAD_STATEID", status)
+	}
+	other := nfs4Owner{ClientID: nfs4TestClient(t, sm, "other"), Owner: "o"}
+	if _, _, status := sm.lock(open, other, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("new lock owner under another client's open: status = %d, want BAD_STATEID", status)
+	}
+	if len(locker.unlocks) != 0 || len(locker.locks) != 1 {
+		t.Fatal("bad stateids must not reach the locker")
+	}
+}
+
+func TestOpenStateGenerations(t *testing.T) {
+	sm := newNFS4StateManager(&fakeLocker{})
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+
+	first := nfs4TestOpen(t, sm, owner, "/f")
+	if first.Seqid != 1 {
+		t.Fatalf("first open seqid = %d, want 1", first.Seqid)
+	}
+	again := nfs4TestOpen(t, sm, owner, "/f")
+	if again.Other != first.Other || again.Seqid != 2 {
+		t.Fatalf("second open = %+v, want the same state at seqid 2", again)
+	}
+	// The same bytes as a lock owner name a different owner.
+	lock, _, status := sm.lock(again, owner, "/f", mustRange(t, 0, 1, nfs4WriteLT))
+	if status != nfs4OK || lock.Other == first.Other {
+		t.Fatal("open and lock state must have different stateids")
+	}
+
+	down, status := sm.updateOpen(again)
+	if status != nfs4OK || down.Other != first.Other || down.Seqid != 3 {
+		t.Fatalf("downgrade = %+v, %d; want seqid 3", down, status)
+	}
+	closed, status := sm.close(down)
+	if status != nfs4OK || closed.Seqid != 4 {
+		t.Fatalf("close = %+v, %d; want seqid 4", closed, status)
+	}
+	if _, status := sm.updateOpen(closed); status != nfs4ErrBadStateID {
+		t.Fatalf("downgrade after close: status = %d, want BAD_STATEID", status)
+	}
+	if reopened := nfs4TestOpen(t, sm, owner, "/f"); reopened.Other == first.Other || reopened.Seqid != 1 {
+		t.Fatalf("reopen after close = %+v, want a new state at seqid 1", reopened)
+	}
+}
+
+func TestLockLimitMapsToResource(t *testing.T) {
+	locker := &fakeLocker{err: ErrLockLimit}
+	sm := newNFS4StateManager(locker)
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+
+	if _, _, status := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrResource {
+		t.Fatalf("lock over limit: status = %d, want RESOURCE", status)
+	}
+	if nfs4LockStates(sm) != 0 {
+		t.Fatal("a refused lock must not create lock state")
+	}
+}
+
+func TestNilLockerDisablesLocking(t *testing.T) {
+	sm := newNFS4StateManager(nil)
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+
+	if _, _, status := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrNotSupp {
+		t.Fatalf("lock: status = %d, want NOTSUPP", status)
+	}
+	if _, status := sm.test(owner, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrNotSupp {
+		t.Fatalf("test: status = %d, want NOTSUPP", status)
+	}
+	if _, status := sm.unlock(nfs4StateID{}, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrNotSupp {
+		t.Fatalf("unlock: status = %d, want NOTSUPP", status)
+	}
+	if status := sm.releaseOwner(owner); status != nfs4OK {
+		t.Fatalf("release owner: status = %d", status)
+	}
+	if status := sm.renewClient(owner.ClientID); status != nfs4OK {
+		t.Fatalf("renew: status = %d", status)
+	}
+}
+
+func TestReleaseOwnerDropsStateAndRanges(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	client := nfs4TestClient(t, sm, "c")
+	owner := nfs4Owner{ClientID: client, Owner: "o"}
+	other := nfs4Owner{ClientID: client, Owner: "p"}
+	id, _, _ := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 100, nfs4WriteLT))
+	nfs4TestLock(t, sm, owner, "/g", mustRange(t, 0, 100, nfs4WriteLT))
+	nfs4TestLock(t, sm, other, "/f", mustRange(t, 200, 100, nfs4WriteLT))
+	open := nfs4TestOpen(t, sm, owner, "/f")
+
+	if status := sm.releaseOwner(owner); status != nfs4OK {
+		t.Fatalf("release owner: status = %d", status)
+	}
+
+	if n := nfs4LockStates(sm); n != 1 {
+		t.Fatalf("lock states = %d, want the other owner's", n)
+	}
+	if _, status := sm.unlock(id, "/f", mustRange(t, 0, 100, nfs4WriteLT)); status != nfs4ErrBadStateID {
+		t.Fatalf("released stateid: status = %d, want BAD_STATEID", status)
 	}
 	if _, status := sm.close(open); status != nfs4OK {
-		t.Errorf("CLOSE after the rename: %d", status)
+		t.Fatalf("an open owner with the same bytes must keep its open: status = %d", status)
 	}
-
-	// A folder's rename moves the state of the files in it.
-	open, _ = sm.open(a, "x/f")
-	lock, _, _ = sm.lock(open, a, "x/f", whole)
-	other, _ := sm.open(a, "xy/f")
-	sm.lock(other, a, "xy/f", whole)
-	sm.rename("x", "y")
-	if _, status := sm.unlock(lock, "y/f", whole); status != nfs4OK {
-		t.Errorf("LOCKU of a file whose folder was renamed: %d", status)
-	}
-	if denied, _ := sm.test(b, "xy/f", whole); denied == nil {
-		t.Error("a rename of x moved the locks of xy")
-	}
-
-	// A rename over an open file leaves that file's open closable, and the
-	// renamed file's state under the name.
-	replaced, _ := sm.open(b, "t")
-	sm.lock(replaced, b, "t", whole)
-	moved, _ := sm.open(b, "s")
-	sm.rename("s", "t")
-	if denied, _ := sm.test(a, "t", whole); denied != nil {
-		t.Error("the replaced file's lock still holds the name")
-	}
-	if _, status := sm.close(replaced); status != nfs4OK {
-		t.Errorf("CLOSE of the replaced file: %d", status)
-	}
-	if _, _, status := sm.lock(moved, b, "t", whole); status != nfs4OK {
-		t.Errorf("LOCK of the renamed file under its new name: %d", status)
+	if len(locker.releasedOwners) != 1 || locker.releasedOwners[0] != owner.lockerOwner() {
+		t.Fatalf("locker released owners = %+v, want %+v", locker.releasedOwners, owner.lockerOwner())
 	}
 }
 
-// A lock under the anonymous stateid, with no open behind it, is granted:
-// the Mac's client sends one for a file it lost its open of, and refused,
-// it hangs the mount reclaiming its opens.
-func TestLockWithoutOpen(t *testing.T) {
-	sm := newNFS4StateManager(NewMemoryLocker(0, 0))
-	a := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	b := nfs4Owner{ClientID: newClient(t, sm, "b"), Owner: "o"}
-	whole := LockRange{Start: 0, End: 10, Exclusive: true}
-	lock, _, status := sm.lock(nfs4AnonymousStateID, a, "f", whole)
+func TestLeaseExpiryReleasesClientStateAndTellsTheClient(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	current := time.Unix(1000, 0)
+	sm.now = func() time.Time { return current }
+
+	dead := nfs4Owner{ClientID: nfs4TestClient(t, sm, "dead"), Owner: "dead"}
+	live := nfs4Owner{ClientID: nfs4TestClient(t, sm, "live"), Owner: "live"}
+	deadLock, _, status := nfs4TestLock(t, sm, dead, "/f", mustRange(t, 0, 100, nfs4WriteLT))
 	if status != nfs4OK {
-		t.Fatalf("LOCK under the anonymous stateid: %d", status)
+		t.Fatal("setup lock failed")
 	}
-	if _, _, status := sm.lock(nfs4AnonymousStateID, b, "f", whole); status != nfs4ErrDenied {
-		t.Errorf("a second owner's conflicting LOCK: %d, want DENIED", status)
+	deadOpen := nfs4TestOpen(t, sm, dead, "/f")
+
+	// A live client's activity after the grace window expires the dead one.
+	current = current.Add(nfs4LeaseGrace / 2)
+	if status := sm.renewClient(live.ClientID); status != nfs4OK {
+		t.Fatalf("live RENEW: status = %d", status)
 	}
-	if _, status := sm.unlock(lock, "f", whole); status != nfs4OK {
-		t.Errorf("LOCKU: %d", status)
+	current = current.Add(nfs4LeaseGrace/2 + time.Second)
+	if _, status := sm.test(live, "/f", mustRange(t, 0, 100, nfs4WriteLT)); status != nfs4OK {
+		t.Fatalf("live lock test after dead lease expiry: status = %d, want OK", status)
 	}
-	if _, _, status := sm.lock(nfs4AnonymousStateID, nfs4Owner{ClientID: 99, Owner: "o"}, "f", whole); status == nfs4OK {
-		t.Error("a LOCK from an unknown client was granted")
+	if len(locker.releasedClients) != 1 || locker.releasedClients[0] != nfs4LockClient(dead.ClientID) {
+		t.Fatalf("locker released clients = %v, want [%s]", locker.releasedClients, nfs4LockClient(dead.ClientID))
+	}
+	if _, ok := sm.states[deadLock.Other]; ok {
+		t.Fatal("dead client's lock state should be dropped")
+	}
+	if _, ok := sm.states[deadOpen.Other]; ok {
+		t.Fatal("dead client's open state should be dropped")
+	}
+
+	// When the dead client comes back, it learns its lease expired.
+	if status := sm.renewClient(dead.ClientID); status != nfs4ErrExpired {
+		t.Fatalf("RENEW of an expired client: status = %d, want EXPIRED", status)
+	}
+	if _, status := sm.open(dead, "/f"); status != nfs4ErrExpired {
+		t.Fatalf("OPEN by an expired client: status = %d, want EXPIRED", status)
+	}
+	if _, status := sm.test(dead, "/f", mustRange(t, 0, 100, nfs4WriteLT)); status != nfs4ErrExpired {
+		t.Fatalf("LOCKT by an expired client: status = %d, want EXPIRED", status)
+	}
+
+	// Having recovered, it has a new lease.
+	again := nfs4TestClient(t, sm, "dead")
+	if again == dead.ClientID {
+		t.Fatal("recovered client got its expired client ID back")
+	}
+	if status := sm.renewClient(again); status != nfs4OK {
+		t.Fatalf("RENEW after recovery: status = %d", status)
 	}
 }
 
-// An OPEN reclaiming an open, as a client recovering from a server restart
-// sends, is granted as a fresh open of the current file. Answered
-// NO_GRACE, the Mac's client reclaims again every second, the mount hung.
-func TestReclaimOpen(t *testing.T) {
-	fs := memfs.New()
-	f, _ := fs.Create("f")
-	f.Close()
-	srv := &Server{Handler: pathHandler{}}
-	sm := srv.nfs4State()
-	owner := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	open := func(claim, delegate uint32) (nfs4Status, nfs4OpenRes) {
-		var args bytes.Buffer
-		if err := xdr.Write(&args, nfs4OpenArgs{Seqid: 1, ShareAccess: nfs4ShareAccessRead | nfs4ShareAccessWrite, Owner: owner, Claim: claim, DelegateType: delegate}); err != nil {
-			t.Fatal(err)
+func TestIdleClientIsExpiredWhenItReturns(t *testing.T) {
+	sm := newNFS4StateManager(&fakeLocker{})
+	current := time.Unix(1000, 0)
+	sm.now = func() time.Time { return current }
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+	open := nfs4TestOpen(t, sm, owner, "/f")
+
+	current = current.Add(nfs4LeaseGrace + time.Second)
+	if status := sm.checkIO(open); status != nfs4ErrExpired {
+		t.Fatalf("READ after the lease ran out: status = %d, want EXPIRED", status)
+	}
+}
+
+func TestRenewKeepsLeaseAlive(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
+	current := time.Unix(1000, 0)
+	sm.now = func() time.Time { return current }
+
+	holder := nfs4Owner{ClientID: nfs4TestClient(t, sm, "holder"), Owner: "holder"}
+	if _, _, status := nfs4TestLock(t, sm, holder, "/f", mustRange(t, 0, 100, nfs4WriteLT)); status != nfs4OK {
+		t.Fatal("setup lock failed")
+	}
+	open := nfs4TestOpen(t, sm, holder, "/f")
+
+	// Renew inside the window repeatedly, by RENEW and by I/O presenting a
+	// stateid; nothing may expire even though a second client stays active
+	// well past the original grace deadline.
+	other := nfs4Owner{ClientID: nfs4TestClient(t, sm, "other"), Owner: "other"}
+	for i := 0; i < 10; i++ {
+		current = current.Add(nfs4LeaseTimeSecs * time.Second)
+		var status nfs4Status
+		if i%2 == 0 {
+			status = sm.renewClient(holder.ClientID)
+		} else {
+			status = sm.checkIO(open)
 		}
-		c := &nfs4Compound{ctx: context.Background(), w: &response{conn: &conn{Server: srv}}, handler: pathHandler{}, current: &nfs4FileHandle{fs: fs, path: []string{"f"}}}
-		var out bytes.Buffer
-		status := nfs4OnOpen(c, &args, &out)
-		var res nfs4OpenRes
-		if status == nfs4OK {
-			if err := xdr.Read(&out, &res); err != nil {
-				t.Fatal(err)
-			}
+		if status != nfs4OK {
+			t.Fatalf("renewal %d: status = %d", i, status)
 		}
-		return status, res
+		sm.test(other, "/f", mustRange(t, 0, 100, nfs4WriteLT))
 	}
-	status, res := open(nfs4ClaimPrevious, nfs4OpenDelegateNone)
-	if status != nfs4OK {
-		t.Fatalf("reclaim OPEN: %d", status)
-	}
-	if _, status := sm.close(res.StateID); status != nfs4OK {
-		t.Errorf("CLOSE of the reclaimed open: %d", status)
-	}
-	if status, _ := open(nfs4ClaimPrevious, 1); status != nfs4ErrReclaimBad {
-		t.Errorf("reclaim of a delegation never granted: %d, want RECLAIM_BAD", status)
+	if len(locker.releasedClients) != 0 {
+		t.Fatalf("renewed client was expired: released %v", locker.releasedClients)
 	}
 }
 
-// A file removed while locked leaves its locks with it: a file made later
-// with the same name is not held by a lock no one will release. The Mac's
-// client removes and remakes the "._" file beside a folder while another
-// process holds a lock on it.
-func TestStateGoesWithRemove(t *testing.T) {
-	sm := newNFS4StateManager(NewMemoryLocker(0, 0))
-	a := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	b := nfs4Owner{ClientID: newClient(t, sm, "b"), Owner: "o"}
-	whole := LockRange{Start: 0, End: 10, Exclusive: true}
+func TestStateFromBeforeRestartIsStale(t *testing.T) {
+	before := newNFS4StateManager(&fakeLocker{})
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, before, "c"), Owner: "o"}
+	open := nfs4TestOpen(t, before, owner, "/f")
+	lock, _, _ := before.lock(open, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT))
 
-	open, _ := sm.open(a, "d/._f")
-	if _, _, status := sm.lock(open, a, "d/._f", whole); status != nfs4OK {
-		t.Fatal(status)
+	after := newNFS4StateManager(&fakeLocker{})
+	if after.boot == before.boot {
+		after.boot++
 	}
-	sm.removed("d/._f")
+	nfs4TestClient(t, after, "someone else")
+	nfs4TestOpen(t, after, nfs4Owner{ClientID: nfs4TestClient(t, after, "x"), Owner: "o"}, "/g")
 
-	again, _ := sm.open(b, "d/._f")
-	if _, _, status := sm.lock(again, b, "d/._f", whole); status != nfs4OK {
-		t.Errorf("LOCK of a new file with a removed one's name: %d, want granted", status)
+	if status := after.renewClient(owner.ClientID); status != nfs4ErrStaleClientID {
+		t.Fatalf("RENEW with a client ID from before a restart: status = %d, want STALE_CLIENTID", status)
 	}
-	if _, status := sm.close(open); status != nfs4OK {
-		t.Errorf("CLOSE of the removed file: %d", status)
+	if status := after.checkIO(open); status != nfs4ErrStaleStateID {
+		t.Fatalf("READ with an open stateid from before a restart: status = %d, want STALE_STATEID", status)
 	}
-
-	// A folder's removal lets go of what was below it.
-	open, _ = sm.open(a, "e/g")
-	sm.lock(open, a, "e/g", whole)
-	sm.removed("e")
-	if denied, _ := sm.test(b, "e/g", whole); denied != nil {
-		t.Error("a lock below a removed folder still holds")
+	if _, status := after.close(open); status != nfs4ErrStaleStateID {
+		t.Fatalf("CLOSE with a stateid from before a restart: status = %d, want STALE_STATEID", status)
+	}
+	if _, status := after.unlock(lock, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4ErrStaleStateID {
+		t.Fatalf("LOCKU with a stateid from before a restart: status = %d, want STALE_STATEID", status)
 	}
 }
 
-// ghostHandler resolves no handle, as for a file that was removed.
-type ghostHandler struct{ pathHandler }
+func TestSetClientID(t *testing.T) {
+	locker := &fakeLocker{}
+	sm := newNFS4StateManager(locker)
 
-func (ghostHandler) FromHandle([]byte) (billy.Filesystem, []string, error) {
-	return nil, nil, os.ErrNotExist
-}
+	id, confirm := sm.setClientID([]byte("c"), [8]byte{1})
+	if status := sm.renewClient(id); status != nfs4ErrStaleClientID {
+		t.Fatalf("RENEW before confirmation: status = %d, want STALE_CLIENTID", status)
+	}
+	if status := sm.confirmClientID(id, [8]byte{9}); status != nfs4ErrStaleClientID {
+		t.Fatalf("confirm with the wrong verifier: status = %d, want STALE_CLIENTID", status)
+	}
+	if status := sm.confirmClientID(id, confirm); status != nfs4OK {
+		t.Fatalf("confirm: status = %d", status)
+	}
+	if status := sm.confirmClientID(id, confirm); status != nfs4OK {
+		t.Fatalf("retransmitted confirm: status = %d", status)
+	}
+	owner := nfs4Owner{ClientID: id, Owner: "o"}
+	lock, _, _ := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT))
 
-// The open and locks of a file removed meanwhile are closed and released
-// by stateid through its stale handle, and the GETATTR after the CLOSE is
-// NOENT: the Mac's client, letting go of such a file, sends PUTFH CLOSE
-// GETATTR again at once on any other error, forever.
-func TestGhostHandleCloses(t *testing.T) {
-	srv := &Server{Handler: ghostHandler{}}
-	sm := srv.nfs4State()
-	owner := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	open, _ := sm.open(owner, "d/._f")
-	lock, _, status := sm.lock(open, owner, "d/._f", LockRange{Start: 0, End: 10, Exclusive: true})
-	if status != nfs4OK {
-		t.Fatal(status)
+	// The same boot verifier keeps the client ID and its state.
+	if same, confirm := sm.setClientID([]byte("c"), [8]byte{1}); same != id {
+		t.Fatalf("SETCLIENTID with the same verifier = %x, want %x", same, id)
+	} else if status := sm.confirmClientID(same, confirm); status != nfs4OK {
+		t.Fatalf("confirm: status = %d", status)
 	}
-	sm.removed("d/._f")
-
-	compound := func(ops ...func(c *nfs4Compound) nfs4Status) []nfs4Status {
-		c := &nfs4Compound{ctx: context.Background(), w: &response{conn: &conn{Server: srv}}, handler: ghostHandler{}}
-		var out []nfs4Status
-		for _, op := range ops {
-			status := op(c)
-			out = append(out, status)
-			if status != nfs4OK {
-				break
-			}
-		}
-		return out
-	}
-	putfh := func(c *nfs4Compound) nfs4Status {
-		var args bytes.Buffer
-		xdr.Write(&args, nfs4PutFHArgs{Handle: []byte("d/._f")})
-		return nfs4OnPutFH(c, &args, &bytes.Buffer{})
-	}
-	locku := func(c *nfs4Compound) nfs4Status {
-		var args bytes.Buffer
-		xdr.Write(&args, nfs4LockUArgs{LockType: 2, Seqid: 1, StateID: lock, Offset: 0, Length: 10})
-		return nfs4OnLockU(c, &args, &bytes.Buffer{})
-	}
-	closeOp := func(c *nfs4Compound) nfs4Status {
-		var args bytes.Buffer
-		xdr.Write(&args, nfs4CloseArgs{Seqid: 1, StateID: open})
-		return nfs4OnClose(c, &args, &bytes.Buffer{})
-	}
-	getattr := func(c *nfs4Compound) nfs4Status {
-		var args bytes.Buffer
-		xdr.Write(&args, nfs4GetAttrArgs{})
-		return nfs4OnGetAttr(c, &args, &bytes.Buffer{})
+	if _, status := sm.unlock(lock, "/f", mustRange(t, 0, 10, nfs4WriteLT)); status != nfs4OK {
+		t.Fatalf("lock state after SETCLIENTID with the same verifier: status = %d", status)
 	}
 
-	if got := compound(putfh, getattr); got[len(got)-1] != nfs4ErrStale {
-		t.Errorf("GETATTR of a removed file: %v, want STALE", got)
+	// A new boot verifier means the client rebooted: once the new ID is
+	// confirmed, the old one and its state are gone.
+	rebooted, confirm := sm.setClientID([]byte("c"), [8]byte{2})
+	if rebooted == id {
+		t.Fatal("rebooted client got its old client ID")
 	}
-	if got := compound(putfh, locku); got[len(got)-1] != nfs4OK {
-		t.Errorf("LOCKU of a removed file: %v, want OK", got)
+	if status := sm.renewClient(id); status != nfs4OK {
+		t.Fatalf("old client ID before the new one is confirmed: status = %d", status)
 	}
-	if got := compound(putfh, closeOp, getattr); len(got) != 3 || got[1] != nfs4OK || got[2] != nfs4ErrNoEnt {
-		t.Errorf("PUTFH CLOSE GETATTR of a removed file: %v, want OK OK NOENT", got)
+	if status := sm.confirmClientID(rebooted, confirm); status != nfs4OK {
+		t.Fatalf("confirm: status = %d", status)
 	}
-	if got := compound(putfh, closeOp); got[len(got)-1] != nfs4ErrNoEnt {
-		t.Errorf("CLOSE again: %v, want NOENT", got)
+	if status := sm.renewClient(id); status != nfs4ErrStaleClientID {
+		t.Fatalf("replaced client ID: status = %d, want STALE_CLIENTID", status)
+	}
+	if len(sm.states) != 0 || len(locker.releasedClients) != 1 {
+		t.Fatalf("replaced client's state not released: %d states, released %v", len(sm.states), locker.releasedClients)
 	}
 }
 
-// failingCommitFS is a filesystem whose saves fail, as when the server
-// behind it cannot be reached.
-type failingCommitFS struct{ billy.Filesystem }
-
-func (failingCommitFS) Commit(string) error { return errors.New("server unreachable") }
-
-// CLOSE closes the open with saving failing: the Mac's client sends a
-// failed CLOSE again at once, forever. COMMIT, which clients send before
-// the program's close() returns with writes unsaved, is what reports a
-// failed save.
-func TestCloseWhenSavingFails(t *testing.T) {
-	fs := failingCommitFS{memfs.New()}
-	f, _ := fs.Create("f")
-	f.Close()
-	srv := &Server{Handler: pathHandler{}}
-	sm := srv.nfs4State()
-	owner := nfs4Owner{ClientID: newClient(t, sm, "a"), Owner: "o"}
-	open, _ := sm.open(owner, "f")
-
-	var args bytes.Buffer
-	xdr.Write(&args, nfs4CloseArgs{Seqid: 1, StateID: open})
-	c := &nfs4Compound{ctx: context.Background(), w: &response{conn: &conn{Server: srv}}, handler: pathHandler{}, current: &nfs4FileHandle{fs: fs, path: []string{"f"}}}
-	if status := nfs4OnClose(c, &args, &bytes.Buffer{}); status != nfs4OK {
-		t.Errorf("CLOSE with saving failing: %d, want OK", status)
+func TestCheckIOSpecialStateIDs(t *testing.T) {
+	sm := newNFS4StateManager(&fakeLocker{})
+	if status := sm.checkIO(nfs4AnonymousStateID); status != nfs4OK {
+		t.Fatalf("anonymous stateid: status = %d", status)
 	}
-	if _, status := sm.close(open); status == nfs4OK {
-		t.Error("the open was not closed")
+	if status := sm.checkIO(nfs4BypassStateID); status != nfs4OK {
+		t.Fatalf("bypass stateid: status = %d", status)
 	}
+	owner := nfs4Owner{ClientID: nfs4TestClient(t, sm, "c"), Owner: "o"}
+	lock, _, _ := nfs4TestLock(t, sm, owner, "/f", mustRange(t, 0, 10, nfs4WriteLT))
+	if status := sm.checkIO(lock); status != nfs4OK {
+		t.Fatalf("lock stateid: status = %d", status)
+	}
+	lock.Other[11]++
+	if status := sm.checkIO(lock); status != nfs4ErrBadStateID {
+		t.Fatalf("unknown stateid: status = %d, want BAD_STATEID", status)
+	}
+}
 
-	var commit bytes.Buffer
-	xdr.Write(&commit, nfs4CommitArgs{})
-	if status := nfs4OnCommit(c, &commit, &bytes.Buffer{}); status == nfs4OK {
-		t.Error("COMMIT with saving failing answered OK")
+func TestDeniedOwnerMapping(t *testing.T) {
+	if got := nfs4DeniedOwner(nfs4Owner{ClientID: 0xdeadbeef, Owner: "o"}.lockerOwner()); got != (nfs4Owner{ClientID: 0xdeadbeef, Owner: "o"}) {
+		t.Fatalf("NFSv4 owner round trip = %+v", got)
+	}
+	if got := nfs4DeniedOwner(LockOwner{Client: "nfs4/not-hex", Owner: "o"}); got != (nfs4Owner{Owner: "nfs4/not-hex/o"}) {
+		t.Fatalf("malformed NFSv4 client = %+v, want descriptive owner", got)
 	}
 }

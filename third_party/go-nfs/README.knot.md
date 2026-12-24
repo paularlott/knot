@@ -1,25 +1,38 @@
 # go-nfs (patched for knot)
 
 A copy of [github.com/willscott/go-nfs](https://github.com/willscott/go-nfs)
-at master `6274d051a57f` (26 September 2026, after v0.0.4; Apache-2.0, see
-LICENSE), with upstream's connection and shutdown code from master
-`19d471546678` (24 November 2026) merged in, used through a `replace` in
-knot's go.mod by `internal/nfsserver`. Only the library sources are kept,
-with upstream's connection tests (`conn_test.go`,
-`conn_concurrency_test.go`, `shutdown_test.go`): no other upstream tests,
-examples or helpers.
+at v0.1.1 (22 December 2026; Apache-2.0, see LICENSE), used through a
+`replace` in knot's go.mod by `internal/nfsserver`. Only the library sources
+are kept, with those of upstream's tests that need neither its `helpers`
+nor a dependency knot does not have (see Tests below): no examples or
+helpers.
 
 knot serves NFSv3 and NFSv4.0 (`Server.EnabledNFSVersions`), and uses
 upstream's concurrent request handling (`Server.ConcurrentHandlers`) and
 graceful `Server.Shutdown`. The changes below are each marked `knot:` in
 the code.
 
-Taken from `19d471546678`: `Server.Shutdown` and `Close` (`Serve` returns
-`ErrServerClosed` and only once its connections have finished; a
-connection stops reading, answers the requests it has and closes), RPC
-authentication bodies bounded to 400 bytes, and files closed on WRITE and
-SETATTR errors. Not taken: upstream's lint-only edits, its dependency bumps
-and its `helpers` (the caching handler), which knot does not use.
+Not taken from upstream:
+
+- The file an NFSv4 OPEN for writing keeps until its CLOSE (v0.1.1:
+  `nfs4HeldFile`, `openFile`, `heldFile`, `downgradeOpen`). It is for
+  filesystems that check a file's mode when it is opened, so that a file made
+  0444 and then written, as git makes its objects, can be. knot's does not
+  check it (`TestWriteReadOnlyFile` in `internal/nfsserver`), and holding the
+  file does harm there: a file opened for a write is counted as a write on its
+  way until written or closed, and a rename waits for those, so from a Mac
+  writing a temporary file and renaming it over one held open took 5
+  seconds. Its writes are also answered FILE_SYNC with no Commit, so as
+  saved when they are not.
+- NFS4ERR_OLD_STATEID for a stateid with an earlier seqid (v0.1.0:
+  `findCurrentLocked`, which here refuses only one not given out yet). A
+  client whose connection is cut before the reply sends its LOCK or LOCKU
+  again, with the seqid it had, and upstream has no replay cache to answer
+  it from. The Mac's client, refused, starts its recovery and never finishes
+  it: the mount hung for good.
+- hidden and system left out of the attributes supported (v0.1.1): see
+  SETATTR below.
+- Its `helpers` (the caching handler), which knot does not use.
 
 Both versions:
 
@@ -29,9 +42,6 @@ Both versions:
   first: a client writes a file and renames it over another without waiting
   between, and the rename moved the file before the writes reached it, so
   others read it without them (empty, or with a gap).
-- WRITE and SETATTR of a size close the file they opened when the write or
-  truncate fails, as upstream does since `19d471546678` (24 November 2026);
-  knot counts a file opened for a write until it is written or closed.
 - A panic in a request's handler is recovered and answered with a system
   error, logged with its stack (`conn.callHandler`), as upstream's open
   PR #151 proposes; upstream let it end the process.
@@ -70,9 +80,6 @@ NFSv3:
   a size given, as Linux's server does. Upstream creates the file again,
   emptying it, so an open with O_CREAT by a client without the file cached
   (`dd conv=notrunc`, `>>` in a shell) loses its content.
-- Variable-length opaques skip their XDR padding (`readOpaque`), so arguments
-  after an unaligned file handle are read correctly; reads are bounded.
-  go-nfs-client's `xdr.ReadOpaque`, used upstream, ignores the padding.
 - A filesystem implementing `Committer` gets UNSTABLE writes and a call on
   COMMIT, rather than every write being answered FILE_SYNC and COMMIT doing
   nothing.
@@ -97,8 +104,9 @@ NFSv4.0:
   Saving at CLOSE, as knot did before, saved that file half-written.
 - SETATTR, and the attributes given to OPEN and CREATE, accept owner,
   owner_group (by number), hidden and system, which are listed as supported:
-  macOS sets hidden on everything it creates, which upstream refused, so no
-  file or folder could be created from macOS.
+  macOS sets hidden on everything it creates. Upstream lists owner and
+  owner_group and refuses them, and since v0.1.1 no longer lists hidden and
+  system.
 - CREATE makes symbolic links (NF4LNK) where the filesystem can; upstream
   refused them.
 - CREATE of a folder sets the attributes given (its mode, from
@@ -153,11 +161,29 @@ NFSv4.0:
   using the mount hung: after this server restarts, and after any of its
   stateids is refused. There are no share reservations or delegations that
   a reclaim could contradict.
-- Errors map as NFSv3's do (`statusFromError`), with NFS4ERR_XDEV,
-  NFS4ERR_NAMETOOLONG and NFS4ERR_DQUOT added.
+- Errors map as NFSv3's do (`statusFromError`).
 - READ and WRITE sizes offered are 1MB (`maxTransfer`), not 16MB, which with
   the request around it is more than a request may be.
 
-To move to a newer upstream: copy its library sources over these, keep
-`xdr.go`, the `knot_*` and `*_test.go` files knot added and this file, check whether each change above is
-still needed, and re-apply those that are.
+knot's file storage has no hard links, so its `Change` is no `Linker`:
+LINK answers NOTSUPP, and link support is reported as none. It is no
+`ExportHandler` either: EXPORT (`showmount -e`) names `/` alone, never a
+bucket.
+
+Tests: `knot_*_test.go` and `createlock_test.go` are knot's. The others are
+upstream's, changed where knot differs: `nfs4_test.go` runs on go-billy's
+memfs, without the reclaim (NO_GRACE), hidden and system, and old seqid
+tests; `nfs4_state_test.go` is without the old seqid tests;
+`nfs4_limits_test.go` reads 1MB at a time. Left out: `nfs_test.go`,
+`mount_test.go`, `mount_export_test.go`, `nfs_onlink_test.go` and
+`testhelpers_test.go`, which need the helpers, `nfs4_onlink_test.go`, whose
+go-billy osfs needs a module knot does not have, and
+`nfs4_write_open_test.go`, of the part not taken.
+
+To move to a newer upstream: merge each library source three ways, from
+upstream's v0.1.1 to the newer version and to this copy (`git merge-file`),
+keep the `createlock*` and `knot_*` files and this one, and check
+whether each change above is still needed. A merge without conflicts can still
+drop one (v0.1.1 took hidden and system off the list knot had left as it
+was): run the tests, and `TestNFSWithTools`, `TestFileSharedFolder` and
+`TestFileMultiWriter` of the integration tests from a Mac.

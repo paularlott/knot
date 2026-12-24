@@ -16,7 +16,7 @@ func onRename(ctx context.Context, w *response, userHandle Handler) error {
 	w.errorFmt = errFormatterWithBody(doubleWccErrorBody[:])
 	w.waitEarlier() // knot: writes sent before the rename are made first
 	from := DirOpArg{}
-	err := xdr.Read(w.req.Body, &from)
+	err := xdrRead(w.req.Body, &from)
 	if err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
@@ -26,7 +26,7 @@ func onRename(ctx context.Context, w *response, userHandle Handler) error {
 	}
 
 	to := DirOpArg{}
-	if err = xdr.Read(w.req.Body, &to); err != nil {
+	if err = xdrRead(w.req.Body, &to); err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
 	fs2, toPath, err := userHandle.FromHandle(to.Handle)

@@ -17,7 +17,7 @@ func onRemoveObj(ctx context.Context, w *response, userHandle Handler, directory
 	w.waitEarlier() // knot: requests sent before the remove are made first
 	w.errorFmt = wccDataErrorFormatter
 	obj := DirOpArg{}
-	if err := xdr.Read(w.req.Body, &obj); err != nil {
+	if err := xdrRead(w.req.Body, &obj); err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
 	fs, path, err := userHandle.FromHandle(obj.Handle)
