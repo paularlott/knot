@@ -12,16 +12,12 @@
 {{ define "icon-more" }}<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true"><path fill-rule="evenodd" d="M10.5 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z" clip-rule="evenodd"/></svg>{{ end }}
 
 {{ define "files-snapshots-view" }}
-<div class="col-span-full grid grid-cols-1 gap-2 xl:gap-4">
+<div class="@container col-span-full grid grid-cols-1 gap-2 xl:gap-4">
   <div class="app-toolbar">
-    <div class="flex flex-wrap items-center gap-2 text-sm">
+    <div class="min-w-0 flex flex-wrap items-center gap-2 text-sm">
       <span :class="yourAccessClass(bucket)" x-text="yourAccess(bucket)"></span>
-      <span class="text-gray-600 dark:text-gray-400" x-text="'Owner: ' + bucket.owner_name"></span>
+      <span class="min-w-0 wrap-anywhere text-gray-600 dark:text-gray-400" x-text="'Owner: ' + bucket.owner_name"></span>
     </div>
-    <button x-show="canSnapshot(bucket)" type="button" @click="takeSnapshot(bucket, snap.path)" class="btn-primary" :title="'Take a snapshot of ' + snapOf(snap.path)">
-      {{ template "icon-snapshot" "size-4" }}
-      Take snapshot
-    </button>
   </div>
 
   <nav aria-label="Breadcrumb">
@@ -53,6 +49,7 @@
         <div role="status">
           <h3 class="app-empty-heading break-all" x-text="snap.path ? 'No snapshots of ' + snap.path : 'No snapshots yet'"></h3>
           <p class="app-empty-text" x-text="snap.path ? 'Snapshots of the whole bucket, or of a folder this one is in, hold it too: show all to see them.' : 'A snapshot keeps a copy of a folder, or the whole bucket, as it is now, so you can go back to it later.'"></p>
+          <p x-show="canSnapshot(bucket)" class="app-empty-text">To take one, use Take snapshot on the row of the bucket or folder.</p>
         </div>
       </div>
 
@@ -61,10 +58,10 @@
           <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300 border-b dark:border-gray-700">
             <tr>
               <th scope="col" class="px-4 py-3">Snapshot of</th>
-              <th scope="col" class="px-4 py-3 hidden sm:table-cell">Taken</th>
-              <th scope="col" class="px-4 py-3 hidden lg:table-cell">How</th>
-              <th scope="col" class="px-4 py-3 hidden md:table-cell">Files</th>
-              <th scope="col" class="px-4 py-3 hidden md:table-cell">Size</th>
+              <th scope="col" class="px-4 py-3 hidden @xl:table-cell">Taken</th>
+              <th scope="col" class="px-4 py-3 hidden @4xl:table-cell">How</th>
+              <th scope="col" class="px-4 py-3 hidden @3xl:table-cell">Files</th>
+              <th scope="col" class="px-4 py-3 hidden @3xl:table-cell">Size</th>
               <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
@@ -75,22 +72,22 @@
                   <a x-show="s.complete" :href="locationHref(bucket && bucket.name, s.folder)" @click="knotEditClick($event, () => openBucket(bucket.name, s.folder))" class="table-name-link font-medium break-all" :class="s.path.length < 20 && 'whitespace-nowrap'"><span class="sr-only">Browse snapshot of </span><span x-text="snapWhat(s.path)"></span></a>
                   <span x-show="!s.complete" class="font-medium break-all text-gray-900 dark:text-white" x-text="snapWhat(s.path)" :class="s.path.length < 20 && 'whitespace-nowrap'"></span>
                   <span x-show="!s.complete" class="ml-1 app-badge-warning" title="It is still being taken or deleted, or was only partly taken">Incomplete</span>
-                  <div class="sm:hidden mt-1 text-xs"><time :datetime="s.taken_at" :title="snapExactTime(s.taken_at)" x-text="snapTime(s.taken_at)"></time></div>
-                  <div class="lg:hidden mt-1 text-xs break-all" x-text="snapHow(s)"></div>
-                  <div x-show="s.complete" class="md:hidden mt-1 text-xs" x-text="s.files + (s.files === 1 ? ' file · ' : ' files · ') + formatBytes(s.bytes)"></div>
+                  <div class="@xl:hidden mt-1 text-xs"><time :datetime="s.taken_at" :title="snapExactTime(s.taken_at)" x-text="snapTime(s.taken_at)"></time></div>
+                  <div class="@4xl:hidden mt-1 text-xs break-all" x-text="snapHow(s)"></div>
+                  <div x-show="s.complete" class="@3xl:hidden mt-1 text-xs" x-text="s.files + (s.files === 1 ? ' file · ' : ' files · ') + formatBytes(s.bytes)"></div>
                 </td>
-                <td class="align-middle px-4 py-3 hidden sm:table-cell whitespace-nowrap"><time :datetime="s.taken_at" :title="snapExactTime(s.taken_at)" x-text="snapTime(s.taken_at)"></time></td>
-                <td class="align-middle px-4 py-3 hidden lg:table-cell break-words" x-text="snapHow(s)"></td>
-                <td class="align-middle px-4 py-3 hidden md:table-cell" x-text="s.complete ? s.files : '–'"></td>
-                <td class="align-middle px-4 py-3 hidden md:table-cell whitespace-nowrap" x-text="s.complete ? formatBytes(s.bytes) : '–'"></td>
+                <td class="align-middle px-4 py-3 hidden @xl:table-cell whitespace-nowrap"><time :datetime="s.taken_at" :title="snapExactTime(s.taken_at)" x-text="snapTime(s.taken_at)"></time></td>
+                <td class="align-middle px-4 py-3 hidden @4xl:table-cell wrap-anywhere" x-text="snapHow(s)"></td>
+                <td class="align-middle px-4 py-3 hidden @3xl:table-cell" x-text="s.complete ? s.files : '–'"></td>
+                <td class="align-middle px-4 py-3 hidden @3xl:table-cell whitespace-nowrap" x-text="s.complete ? formatBytes(s.bytes) : '–'"></td>
                 <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
-                  <div class="hidden md:flex items-center justify-end gap-2">
+                  <div class="hidden @xl:flex items-center justify-end gap-2">
                     <button x-show="s.complete" type="button" @click="openBucket(bucket.name, s.folder)" class="row-action-button" :aria-label="'Browse the snapshot of ' + snapOf(s.path) + ' from ' + snapTime(s.taken_at)" title="Browse">{{ template "icon-folder" "size-5" }}</button>
                     <button x-show="s.complete && canSnapshot(bucket)" type="button" @click="confirmRestore(bucket, s)" class="row-action-button" :aria-label="'Restore ' + snapOf(s.path) + ' from ' + snapTime(s.taken_at)" title="Restore">{{ template "icon-restore" "size-5" }}</button>
                     <button x-show="canManageSnapshots(bucket)" type="button" @click="keepOpener(); deleteSnapshot(bucket, s)" :disabled="!!snapDeleting[s.id]" class="row-action-button row-action-danger" :aria-label="'Delete the snapshot of ' + snapOf(s.path) + ' from ' + snapTime(s.taken_at)" title="Delete">{{ template "icon-delete" "size-5" }}</button>
                   </div>
-                  <!-- Narrow screens: the actions are in a menu, leaving room for the name -->
-                  <div x-data x-show="s.complete || canManageSnapshots(bucket)" class="md:hidden flex justify-end">
+                  <!-- Narrow: the actions are in a menu, leaving room for the name -->
+                  <div x-data x-show="s.complete || canManageSnapshots(bucket)" class="@xl:hidden flex justify-end">
                     <button @click="$refs.panel.toggle($event)" class="row-action-menu-trigger" type="button" aria-expanded="false" :aria-label="'Actions for the snapshot of ' + snapOf(s.path) + ' from ' + snapTime(s.taken_at)" title="Actions">{{ template "icon-more" }}</button>
                     <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 block whitespace-nowrap min-w-44" x-cloak>
                       <button x-show="s.complete" type="button" @click="$refs.panel.close(); openBucket(bucket.name, s.folder)" class="group nav-item text-sm px-4 w-full">{{ template "icon-folder" "size-4 mr-2" }} <span>Browse</span></button>
@@ -125,10 +122,10 @@
         <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300 border-b dark:border-gray-700">
           <tr>
             <th scope="col" class="px-4 py-3">Snapshot of</th>
-            <th scope="col" class="px-4 py-3 hidden md:table-cell">How often</th>
-            <th scope="col" class="px-4 py-3 hidden md:table-cell">Kept</th>
-            <th scope="col" class="px-4 py-3 hidden md:table-cell">Next run</th>
-            <th scope="col" class="px-4 py-3 hidden sm:table-cell">Last run</th>
+            <th scope="col" class="px-4 py-3 hidden @3xl:table-cell">How often</th>
+            <th scope="col" class="px-4 py-3 hidden @3xl:table-cell">Kept</th>
+            <th scope="col" class="px-4 py-3 hidden @3xl:table-cell">Next run</th>
+            <th scope="col" class="px-4 py-3 hidden @xl:table-cell">Last run</th>
             <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>
           </tr>
         </thead>
@@ -137,17 +134,17 @@
             <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700">
               <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
                 <span class="font-medium break-all text-gray-900 dark:text-white" x-text="snapWhat(c.path)" :class="c.path.length < 20 && 'whitespace-nowrap'"></span>
-                <div class="md:hidden mt-1 text-xs" x-text="scheduleEvery(c.every) + ' · keeps ' + c.keep"></div>
-                <div class="md:hidden mt-1 text-xs">Next: <time :datetime="c.next_run" :title="snapExactTime(c.next_run)" x-text="scheduleNext(c)"></time></div>
-                <div class="sm:hidden mt-1 text-xs" :class="c.last_result === 'failed' && 'text-red-700 dark:text-red-400'" x-text="scheduleLast(c)"></div>
-                <div x-show="c.last_error" class="sm:hidden mt-1 text-xs break-words text-red-700 dark:text-red-400" x-text="c.last_error"></div>
+                <div class="@3xl:hidden mt-1 text-xs" x-text="scheduleEvery(c.every) + ' · keeps ' + c.keep"></div>
+                <div class="@3xl:hidden mt-1 text-xs">Next: <time :datetime="c.next_run" :title="snapExactTime(c.next_run)" x-text="scheduleNext(c)"></time></div>
+                <div class="@xl:hidden mt-1 text-xs" :class="c.last_result === 'failed' && 'text-red-700 dark:text-red-400'" x-text="scheduleLast(c)"></div>
+                <div x-show="c.last_error" class="@xl:hidden mt-1 text-xs wrap-anywhere text-red-700 dark:text-red-400" x-text="c.last_error"></div>
               </td>
-              <td class="align-middle px-4 py-3 hidden md:table-cell" x-text="scheduleEvery(c.every)"></td>
-              <td class="align-middle px-4 py-3 hidden md:table-cell" x-text="c.keep"></td>
-              <td class="align-middle px-4 py-3 hidden md:table-cell whitespace-nowrap"><time :datetime="c.next_run" :title="snapExactTime(c.next_run)" x-text="scheduleNext(c)"></time></td>
-              <td class="align-middle px-4 py-3 hidden sm:table-cell">
+              <td class="align-middle px-4 py-3 hidden @3xl:table-cell" x-text="scheduleEvery(c.every)"></td>
+              <td class="align-middle px-4 py-3 hidden @3xl:table-cell" x-text="c.keep"></td>
+              <td class="align-middle px-4 py-3 hidden @3xl:table-cell whitespace-nowrap"><time :datetime="c.next_run" :title="snapExactTime(c.next_run)" x-text="scheduleNext(c)"></time></td>
+              <td class="align-middle px-4 py-3 hidden @xl:table-cell">
                 <span :class="c.last_result === 'failed' && 'font-medium text-red-700 dark:text-red-400'" :title="snapExactTime(c.last_run)" x-text="scheduleLast(c)"></span>
-                <div x-show="c.last_error" class="text-xs break-words text-red-700 dark:text-red-400" x-text="c.last_error"></div>
+                <div x-show="c.last_error" class="text-xs wrap-anywhere text-red-700 dark:text-red-400" x-text="c.last_error"></div>
               </td>
               <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
                 <div x-show="canManageSnapshots(bucket)" class="flex items-center justify-end gap-2">
