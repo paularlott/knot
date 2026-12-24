@@ -117,32 +117,32 @@ func TestSyncMassDeleteGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Most of the files going is refused, and nothing changes.
+	// Most of the files going is no accident.
 	for i := 0; i < 15; i++ {
 		os.Remove(filepath.Join(src, "f"+string(rune('a'+i))+".txt"))
 	}
 	writeFile(t, filepath.Join(src, "new.txt"), "n")
-	err := runSync(ctx, client, src, "sync-test:m", true, false)
-	if err == nil || !strings.Contains(err.Error(), "refusing to delete 15") {
-		t.Fatalf("mass delete not refused: %v", err)
+	if err := runSync(ctx, client, src, "sync-test:m", true, false); err != nil {
+		t.Fatal(err)
 	}
-	if n := len(bucketKeys(t, client, "sync-test")); n != 20 {
-		t.Fatalf("refused pass changed the bucket: %d files", n)
-	}
+	expectKeysWithPrefixIn(t, client, "sync-test", "m/", "m/fp.txt", "m/fq.txt", "m/fr.txt", "m/fs.txt", "m/ft.txt", "m/new.txt")
 
 	// An empty source deleting everything is refused, even for a few files.
 	empty := t.TempDir()
 	putRemote(t, client, "sync-test", "few/a", "a")
 	putRemote(t, client, "sync-test", "few/b", "b")
-	if err := runSync(ctx, client, empty, "sync-test:few", true, false); err == nil {
-		t.Fatal("deleting everything from an empty source not refused")
+	if err := runSync(ctx, client, empty, "sync-test:few", true, false); err == nil || !strings.Contains(err.Error(), "is empty: refusing to delete 2 files in sync-test:few/") {
+		t.Fatalf("deleting everything from an empty source not refused: %v", err)
 	}
+	expectKeysWithPrefixIn(t, client, "sync-test", "few/", "few/a", "few/b")
 
 	// Asked for, it goes ahead.
-	if err := runSyncRequest(ctx, client, src, "sync-test:m", syncRequest{del: true, allowMassDelete: true}); err != nil {
+	if err := runSyncRequest(ctx, client, empty, "sync-test:few", syncRequest{del: true, allowMassDelete: true}); err != nil {
 		t.Fatal(err)
 	}
-	expectKeysWithPrefixIn(t, client, "sync-test", "m/", "m/fp.txt", "m/fq.txt", "m/fr.txt", "m/fs.txt", "m/ft.txt", "m/new.txt")
+	if _, ok := remoteContent(t, client, "sync-test", "few/a"); ok {
+		t.Error("a deletion asked for was not made")
+	}
 }
 
 // A renamed file is not sent again: its content is copied, or reused once
@@ -463,22 +463,20 @@ func TestSyncWatchRetriesFailedPass(t *testing.T) {
 	waitUntil(t, "during.txt sent once the server is back", has("rt/during.txt"))
 }
 
-// Deletions refused as too many are not tried again and again: they wait
-// for the user.
+// Deletions refused as the directory started empty are not tried again and
+// again: they wait for the user.
 func TestSyncWatchMassDeleteNotRetried(t *testing.T) {
 	client, _ := newFilesServer(t)
-	src := t.TempDir()
-	for i := 0; i < 20; i++ {
-		writeFile(t, filepath.Join(src, fmt.Sprintf("f%02d.txt", i)), "x")
+	for i := range 20 {
+		putRemote(t, client, "sync-test", fmt.Sprintf("md/f%02d.txt", i), "x")
 	}
+	src := t.TempDir()
 	var out logBuf
 	startWatch(t, client, src, "sync-test:md", syncRequest{del: true, log: out.logger()})
-	waitUntil(t, "initial pass", func() bool { return len(bucketKeys(t, client, "sync-test")) == 20 })
-	for i := 0; i < 15; i++ {
-		os.Remove(filepath.Join(src, fmt.Sprintf("f%02d.txt", i)))
-	}
 	waitUntil(t, "the deletions refused", func() bool { return strings.Contains(out.String(), "refusing to delete") })
-	time.Sleep(3 * retryMin)
+	writeFile(t, filepath.Join(src, "new.txt"), "n")
+	waitUntil(t, "new.txt sent", func() bool { return len(bucketKeys(t, client, "sync-test")) == 21 })
+	time.Sleep(2 * retryMin)
 	if n := strings.Count(out.String(), "refusing to delete"); n != 1 {
 		t.Errorf("the refusal was reported %d times, want once:\n%s", n, out.String())
 	}

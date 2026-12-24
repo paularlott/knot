@@ -309,34 +309,38 @@ func TestSyncBucketsExcludes(t *testing.T) {
 	}
 }
 
-// Between buckets, deleting most of the destination, or all of it as the
-// source is empty, is refused before anything changes.
+// Between buckets, an empty source is refused before anything changes; most
+// of the destination going is not.
 func TestSyncBucketsMassDelete(t *testing.T) {
-	files := []string{"sync-test:s/new.txt", "sync-test:s/f00", "sync-test:empty/x.log", "sync-copy:few/a", "sync-copy:few/b"}
+	files := []string{"sync-test:s/f00", "sync-test:empty/x.log"}
 	for i := range 20 {
 		files = append(files, fmt.Sprintf("sync-copy:d/f%02d", i))
 	}
 	client := newSyncBuckets(t, files...)
 	before := bucketKeys(t, client, "sync-copy")
+	run := func(from string, req syncRequest) error {
+		req.del, req.excludes = true, []string{"*.log"}
+		return runSyncRequest(context.Background(), client, from, "sync-copy:d", req)
+	}
+	// Only an excluded file: as good as empty.
 	for _, dry := range []bool{false, true} {
-		err := runSyncRequest(context.Background(), client, "sync-test:s", "sync-copy:d", syncRequest{del: true, dryRun: dry})
-		if err == nil || !strings.Contains(err.Error(), "refusing to delete 19 of the 20 files in sync-copy:d/") {
-			t.Errorf("not refused: %v", err)
-		}
-		// Only an excluded file: as good as empty.
-		err = runSyncRequest(context.Background(), client, "sync-test:empty", "sync-copy:few", syncRequest{del: true, dryRun: dry, excludes: []string{"*.log"}})
-		if err == nil || !strings.Contains(err.Error(), "refusing to delete 2 of the 2") {
+		err := run("sync-test:empty", syncRequest{dryRun: dry})
+		if err == nil || !strings.Contains(err.Error(), "sync-test:empty/ is empty: refusing to delete 20 files in sync-copy:d/") {
 			t.Errorf("not refused with an empty source: %v", err)
 		}
 	}
 	if after := bucketKeys(t, client, "sync-copy"); !slices.Equal(before, after) {
 		t.Errorf("a refused sync changed the destination: %v", after)
 	}
-	if c, _ := remoteContent(t, client, "sync-copy", "d/f00"); c != "in sync-copy" {
-		t.Error("a refused sync copied a file")
-	}
-	if err := runSyncRequest(context.Background(), client, "sync-test:s", "sync-copy:d", syncRequest{del: true, allowMassDelete: true}); err != nil {
+	if err := run("sync-test:s", syncRequest{}); err != nil {
 		t.Fatal(err)
 	}
-	expectKeysWithPrefixIn(t, client, "sync-copy", "d/", "d/f00", "d/new.txt")
+	expectKeysWithPrefixIn(t, client, "sync-copy", "d/", "d/f00")
+	putRemote(t, client, "sync-copy", "d/f01", "x")
+	if err := run("sync-test:empty", syncRequest{allowMassDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	if left := bucketKeys(t, client, "sync-copy"); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
 }

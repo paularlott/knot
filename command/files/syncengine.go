@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -42,16 +41,6 @@ const (
 )
 
 const (
-	// massDeleteMin and massDeleteShare: a pass deleting more than this many
-	// files, and more than this share of the files on that side, is held
-	// back as more likely a mistake than a wish.
-	massDeleteMin   = 10
-	massDeleteShare = 0.5
-	// deleteQuiet and deleteWait: while watching, more than massDeleteMin
-	// deletions wait until no more have come for deleteQuiet, deleteWait at
-	// most, so that a big deletion still under way is judged whole.
-	deleteQuiet = 2 * time.Second
-	deleteWait  = time.Minute
 	// recentFor is how long content that left the bucket is offered for
 	// reuse: within the server's hold, with time to spare.
 	recentFor = 50 * time.Minute
@@ -68,6 +57,7 @@ type syncOptions struct {
 	dryRun          bool
 	excludes        func(rel string, isDir bool) bool
 	allowMassDelete bool
+	replaced        bool          // the directory was replaced while an earlier watch ran
 	statePath       string        // two ways: where the base is kept
 	hashCachePath   string        // where local checksums are kept between runs; the default when empty
 	log             logger.Logger // where the sync reports; the "sync" group of the knot logger by default
@@ -140,16 +130,12 @@ type syncer struct {
 	hashSaved time.Time                   // when it was
 	hashedNow int                         // files read for their checksum this pass
 
-	// While watching, the deletions not made, waiting or refused: every pass
-	// looks at all of them again, so they are judged together.
-	undeleted map[string]bool  // by identity, folders included; nil before the first pass
-	burst     time.Time        // when those waiting began to come, zero when none wait
-	quiet     bool             // none came for deleteQuiet
-	quietC    <-chan time.Time // says when
-	refused   error            // why they were refused, nil when they were not
-
-	now    func() time.Time // the clock deletions wait by; tests replace it
-	unsent bool             // an upload was left for a later pass
+	root     os.FileInfo     // the directory as it was when the sync started
+	begun    bool            // the first pass has judged its deletions
+	held     map[string]bool // deletions it refused, not made since, by identity
+	heldKind actKind
+	heldWhy  string
+	unsent   bool // an upload was left for a later pass
 
 	counts passCounts
 }
@@ -186,7 +172,6 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
-		now:     time.Now,
 	}
 }
 
@@ -254,6 +239,9 @@ func (s *syncer) prepare(ctx context.Context) error {
 	}
 	if real, err := filepath.EvalSymlinks(s.opt.dir); err == nil {
 		s.opt.dir = real
+	}
+	if s.root, err = os.Stat(s.opt.dir); err == nil {
+		os.SameFile(s.root, s.root) // Windows reads its identity when first compared
 	}
 	s.fold = caseInsensitive(s.opt.dir)
 
@@ -846,101 +834,89 @@ func (s *syncer) matchesBase(l *localFile, b *baseEntry) bool {
 	return err == nil && sha == b.SHA
 }
 
-// massDeleteError is deletions a pass held back as too many.
+// massDeleteError is deletions refused as an accident.
 type massDeleteError struct{ msg string }
 
 func (e *massDeleteError) Error() string { return e.msg }
 
-// refuseDeletes says why deleting n of a side's total files is refused, ""
-// when it is not: they are most of the files there, or everything because
-// the other side, holding other files, came up empty (a directory not
-// mounted, a share withdrawn).
-func refuseDeletes(n, total, other int, where string) string {
-	if (n > massDeleteMin && float64(n) > massDeleteShare*float64(total)) || (other == 0 && n > 1) {
-		return fmt.Sprintf("refusing to delete %d of the %d files in %s: run with --allow-mass-delete if that is what you want", n, total, where)
-	}
-	return ""
+func refuseDeletes(why string, n int, where string) error {
+	return &massDeleteError{fmt.Sprintf("%s: refusing to delete %d files in %s; run with --allow-mass-delete (allow_mass_delete in a sync project) if that is what you want", why, n, where)}
 }
 
-// guardDeletes holds back a pass's deletions on a side when they look like
-// a mistake (refuseDeletes) and, while watching, a burst of them until it
-// ends.
+// guardDeletes refuses the first pass's deletions when they look like an
+// accident nobody made as the sync ran: one side is empty (a directory not
+// mounted), or the directory was replaced while watching. Later passes make
+// every deletion but those refused, held until their files are back.
 func (s *syncer) guardDeletes(plan []action) ([]action, error) {
-	if s.opt.allowMassDelete {
+	first := !s.begun
+	s.begun = true
+	bucket := remoteName(s.opt.bucket, s.opt.prefix)
+	if first {
+		switch {
+		case s.opt.allowMassDelete:
+		case s.opt.replaced:
+			s.heldKind, s.heldWhy = actDeleteRemote, s.opt.dir+" was replaced or unmounted"
+		case len(s.local) == 0:
+			s.heldKind, s.heldWhy = actDeleteRemote, s.opt.dir+" is empty"
+		case len(s.remote) == 0:
+			s.heldKind, s.heldWhy = actDeleteLocal, bucket+" is empty"
+		}
+	}
+	held := make(map[string]bool)
+	kept := plan[:0:0]
+	files := 0
+	for _, a := range plan {
+		if s.heldKind == actNone || a.kind != s.heldKind || !(first || s.held[a.id]) {
+			kept = append(kept, a)
+			continue
+		}
+		held[a.id] = true
+		if !a.dir {
+			files++ // folders go with the files: held back when they are
+		}
+	}
+	// The one file of a folder may go.
+	if files == 0 || (first && files == 1 && !s.opt.replaced) {
+		s.held = nil
 		return plan, nil
 	}
-	var delLocal, delRemote int
-	dels := make(map[string]bool)
-	for _, a := range plan {
-		if a.kind == actDeleteLocal || a.kind == actDeleteRemote {
-			dels[a.id] = true
-		}
-		if a.dir {
-			continue // folders go with the files: held back when they are
-		}
-		switch a.kind {
-		case actDeleteLocal:
-			delLocal++
-		case actDeleteRemote:
-			delRemote++
-		}
+	s.held = held
+	where := bucket
+	if s.heldKind == actDeleteLocal {
+		where = s.opt.dir
 	}
-	msgs := []string{
-		refuseDeletes(delLocal, len(s.local), len(s.remote), s.opt.dir),
-		refuseDeletes(delRemote, len(s.remote), len(s.local), remoteName(s.opt.bucket, s.opt.prefix)),
-	}
-	var refused []string
-	for _, m := range msgs {
-		if m != "" {
-			refused = append(refused, m)
-		}
-	}
-	hold := func(local, remote bool) []action {
-		s.undeleted = make(map[string]bool)
-		kept := plan[:0:0]
-		for _, a := range plan {
-			if (a.kind == actDeleteLocal && local) || (a.kind == actDeleteRemote && remote) {
-				s.undeleted[a.id] = true
-				continue
-			}
-			kept = append(kept, a)
-		}
-		return kept
-	}
-	if s.opt.watching {
-		if !maps.Equal(dels, s.undeleted) {
-			if s.burst.IsZero() {
-				s.burst = s.now()
-			}
-			s.quiet, s.quietC = false, time.After(deleteQuiet)
-		}
-		// Those refused before wait too, as files are put back. The first
-		// pass refuses at once, for whoever waits on it.
-		many := delLocal > massDeleteMin || delRemote > massDeleteMin || (s.refused != nil && len(dels) > 0)
-		first := s.undeleted == nil
-		if many && s.deletesWaiting() && !s.quiet && s.now().Sub(s.burst) < deleteWait && !(first && len(refused) > 0) {
-			return hold(true, true), s.refused
-		}
-		s.burst, s.quietC = time.Time{}, nil
-	}
-	s.refused = nil
-	if len(refused) > 0 {
-		s.refused = &massDeleteError{strings.Join(refused, "; ")}
-	}
-	return hold(msgs[0] != "", msgs[1] != ""), s.refused
+	return kept, refuseDeletes(s.heldWhy, files, where)
 }
 
-// deletesWaiting reports whether deletions wait for more to come.
-func (s *syncer) deletesWaiting() bool { return !s.burst.IsZero() }
+// errRootChanged is the synced directory unmounted, removed or replaced: what
+// is missing from it was not deleted.
+var errRootChanged = errors.New("the synced directory was unmounted, removed or replaced")
+
+// checkRoot reports whether the directory is still the one the sync started
+// with. Emptying it leaves it the same; a mount going or coming, or another
+// directory put in its place, does not.
+func (s *syncer) checkRoot() error {
+	if s.root == nil {
+		return nil
+	}
+	info, err := os.Stat(s.opt.dir)
+	if os.IsNotExist(err) || (err == nil && !os.SameFile(s.root, info)) {
+		return fmt.Errorf("%s: %w", s.opt.dir, errRootChanged)
+	}
+	return err
+}
 
 // ---------------------------------------------------------------------------
 // Doing
 // ---------------------------------------------------------------------------
 
 // pass plans and applies the changes for ids, or every path when ids is nil.
-// A refused mass deletion is returned as a *massDeleteError, after the rest
+// Deletions refused are returned as a *massDeleteError, after the rest
 // of the pass is done.
 func (s *syncer) pass(ctx context.Context, ids []string) error {
+	if err := s.checkRoot(); err != nil {
+		return err
+	}
 	if ids == nil {
 		seen := make(map[string]bool)
 		for id := range s.local {
@@ -975,7 +951,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 	plan := append(s.plan(fileIds), s.planDirs(dirIds)...)
 	plan, guardErr := s.guardDeletes(plan)
 	if guardErr != nil && !s.opt.dryRun && !s.opt.watching {
-		// A single pass changes nothing when it would delete too much.
+		// A single pass changes nothing when its deletions are refused.
 		return guardErr
 	}
 
@@ -1015,6 +991,15 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		}
 	}
 	for _, a := range deletes {
+		// Looked at again before each: the file may be back, or missing as
+		// the directory was unmounted.
+		if a.kind == actDeleteRemote && s.statLocal(a.r.rel) != nil {
+			continue
+		}
+		if err := s.checkRoot(); err != nil {
+			errs, dirs = append(errs, err), nil
+			break
+		}
 		if err := s.apply(ctx, a); err != nil {
 			errs = append(errs, err)
 		}
