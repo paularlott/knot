@@ -95,6 +95,8 @@ type Bucket struct {
 	CreatedAt time.Time     `json:"created_at" msgpack:"created_at"`
 	UpdatedAt hlc.Timestamp `json:"updated_at" msgpack:"updated_at"`
 	IsDeleted bool          `json:"is_deleted" msgpack:"is_deleted"`
+	// Schedules are the snapshots taken of the bucket by the clock.
+	Schedules []SnapshotSchedule `json:"schedules,omitempty" msgpack:"schedules"`
 }
 
 // Object is the replicated object record.
@@ -320,6 +322,7 @@ func (b *Bucket) accessVia(p *Principal) (level int, via string, groupId string)
 func (b *Bucket) clone() *Bucket {
 	c := *b
 	c.Grants = append([]Grant(nil), b.Grants...)
+	c.Schedules = append([]SnapshotSchedule(nil), b.Schedules...)
 	return &c
 }
 

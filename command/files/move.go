@@ -106,6 +106,9 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 		if loc.key == "" {
 			return fmt.Errorf("%s is a whole bucket and cannot be moved", loc)
 		}
+		if apiclient.InFileSnapshots(loc.key) {
+			return fmt.Errorf("%s: snapshots are read-only: copy it instead", loc)
+		}
 		full, err := fullName(loc.bucket)
 		if err != nil {
 			return err

@@ -68,6 +68,9 @@ func (s *Store) CreateMultipart(p *Principal, bucket, key string, opts PutOption
 	if !ValidKey(key) {
 		return "", ErrInvalidKey
 	}
+	if inSnapshots(key) {
+		return "", ErrSnapshotReadOnly
+	}
 	if err := checkMeta(opts.ContentType, opts.Meta); err != nil {
 		return "", err
 	}
@@ -145,6 +148,9 @@ func partName(n int) string { return fmt.Sprintf("part-%05d", n) }
 func (s *Store) UploadPart(p *Principal, bucket, key, id string, number int, r io.Reader, size int64, sha string, md5sum []byte) (string, error) {
 	if number < 1 || number > 10000 {
 		return "", ErrInvalidPart
+	}
+	if inSnapshots(key) {
+		return "", ErrSnapshotReadOnly
 	}
 	_, dir, err := s.loadUpload(p, bucket, key, id)
 	if err != nil {
@@ -262,6 +268,9 @@ func (s *Store) CompleteUpload(p *Principal, bucket, key, id string, parts []Com
 }
 
 func (s *Store) completeMultipart(p *Principal, bucket, key, id string, parts []CompletedPart, cond PutOptions, fillAttrs bool) (*Object, error) {
+	if inSnapshots(key) {
+		return nil, ErrSnapshotReadOnly
+	}
 	up, dir, err := s.loadUpload(p, bucket, key, id)
 	if err != nil {
 		return nil, err

@@ -593,6 +593,9 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 	if !ValidKey(key) {
 		return nil, ErrInvalidKey
 	}
+	if inSnapshots(key) {
+		return nil, ErrSnapshotReadOnly
+	}
 	if !validSHA(sha) {
 		return nil, ErrContentMismatch
 	}

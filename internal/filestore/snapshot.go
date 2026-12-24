@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -43,6 +44,12 @@ type Snapshot struct {
 	// Where it was taken from, as the manifest records it.
 	SourceBucket string `json:"source_bucket"`
 	SourcePath   string `json:"source_path"`
+
+	// Of a managed snapshot (see managed.go): how it came to be taken, the id
+	// of the user who took it, and the scheduled time it was taken for.
+	Kind string    `json:"kind,omitempty"`
+	By   string    `json:"taken_by,omitempty"`
+	Slot time.Time `json:"slot,omitzero"`
 }
 
 // SnapshotFolder copies a folder and everything below it, as it was at one
@@ -54,36 +61,48 @@ type Snapshot struct {
 // The destination must not exist. Its files are written in batches, so
 // they appear over a moment; the manifest (SnapshotManifest) goes last, and
 // a failure takes away what was written. The destination owner is charged
-// for every file, as for a copy.
+// for every file, as for a copy. The managed snapshots in a bucket are not
+// part of a copy of the whole of it.
 func (s *Store) SnapshotFolder(p *Principal, srcBucket, from, dstBucket, to string) (*Snapshot, error) {
+	if inSnapshots(strings.Trim(to, "/")) {
+		return nil, ErrSnapshotReadOnly
+	}
+	snap, _, err := s.snapshotFolder(p, srcBucket, from, dstBucket, to, nil)
+	return snap, err
+}
+
+// snapshotFolder makes a snapshot, a managed one when managed says how it
+// came to be taken, returning it and the records it was made from.
+func (s *Store) snapshotFolder(p *Principal, srcBucket, from, dstBucket, to string, managed *Snapshot) (*Snapshot, []*Object, error) {
 	from, to = strings.Trim(from, "/"), strings.Trim(to, "/")
 	if (from != "" && !ValidKey(from)) || !ValidKey(to) {
-		return nil, ErrInvalidKey
+		return nil, nil, ErrInvalidKey
 	}
 	if !ValidKey(to + "/" + SnapshotManifest) {
-		return nil, ErrInvalidKey
+		return nil, nil, ErrInvalidKey
 	}
 	_, limit, err := s.quotaFor(p, dstBucket, AccessWrite)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	for attempt := 1; ; attempt++ {
-		snap, written, err := s.snapshotOnce(p, srcBucket, from, dstBucket, to, limit)
+		snap, files, written, err := s.snapshotOnce(p, srcBucket, from, dstBucket, to, limit, managed)
 		if errors.Is(err, errSourceGone) {
 			if attempt < snapshotAttempts {
 				continue
 			}
-			return nil, ErrSnapshotChanged
+			return nil, nil, ErrSnapshotChanged
 		}
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 
 		// The manifest, last: the snapshot is whole once it is there.
 		manifest, _ := json.MarshalIndent(snap, "", "  ")
 		manifest = append(manifest, '\n')
-		if _, err := s.PutObject(p, dstBucket, to+"/"+SnapshotManifest, bytes.NewReader(manifest), PutOptions{
+		if _, err := s.putObject(p, dstBucket, to+"/"+SnapshotManifest, bytes.NewReader(manifest), PutOptions{
+			Meta:        snapshotMeta(snap),
 			ContentType: "application/json",
 			Size:        int64(len(manifest)),
 			IfNoneMatch: true,
@@ -94,29 +113,29 @@ func (s *Store) SnapshotFolder(p *Principal, srcBucket, from, dstBucket, to stri
 			if errors.Is(err, ErrPrecondition) {
 				err = ErrDestinationExists
 			}
-			return nil, err
+			return nil, nil, err
 		}
-		return snap, nil
+		return snap, files, nil
 	}
 }
 
 // snapshotOnce reads the folder and writes its copy, returning the records
-// written. On a failure it takes back what it wrote.
-func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string, limit int64) (*Snapshot, []*Object, error) {
+// read and those written. On a failure it takes back what it wrote.
+func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string, limit int64, managed *Snapshot) (*Snapshot, []*Object, []*Object, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
 	sb, err := s.bucketForLocked(p, srcBucket, AccessRead)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	db, err := s.bucketForLocked(p, dstBucket, AccessWrite)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if sb.Id == db.Id && (from == "" || to == from || strings.HasPrefix(to, from+"/")) {
+	if managed == nil && sb.Id == db.Id && (from == "" || to == from || strings.HasPrefix(to, from+"/")) {
 		// A folder cannot be copied into itself.
-		return nil, nil, ErrInvalidKey
+		return nil, nil, nil, ErrInvalidKey
 	}
 
 	// The folder, as it is now, in one read; and the destination, empty.
@@ -125,25 +144,16 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 		srcPrefix = from + "/"
 	}
 	snap := &Snapshot{SourceBucket: sb.Name, SourcePath: from}
+	if managed != nil {
+		snap.Kind, snap.By, snap.Slot = managed.Kind, managed.By, managed.Slot
+	}
 	var files []*Object
 	err = s.db.View(func(txn *badger.Txn) error {
-		snap.TakenAt = time.Now().UTC()
-		base := objectPrefix(sb.Id)
-		it := txn.NewIterator(badger.IteratorOptions{PrefetchValues: true, PrefetchSize: 100, Prefix: append(append([]byte(nil), base...), srcPrefix...)})
-		for it.Rewind(); it.Valid(); it.Next() {
-			var o *Object
-			if err := it.Item().Value(func(v []byte) (err error) { o, err = decodeObject(v); return }); err != nil {
-				it.Close()
-				return err
-			}
-			// The source's own manifest, when it is a snapshot, is replaced
-			// by this one's.
-			if !s.liveLocked(o) || o.Key == srcPrefix+SnapshotManifest {
-				continue
-			}
-			files = append(files, o)
+		snap.TakenAt = s.now().UTC()
+		var err error
+		if files, err = s.readFolder(txn, sb.Id, srcPrefix); err != nil {
+			return err
 		}
-		it.Close()
 
 		if cur, err := getObject(txn, db.Id, to); err != nil {
 			return err
@@ -164,10 +174,10 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 		return nil
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if len(files) == 0 {
-		return nil, nil, ErrNoSuchKey
+	if len(files) == 0 || (managed != nil && onlyMarker(files, srcPrefix)) {
+		return nil, nil, nil, ErrNoSuchKey
 	}
 
 	ops := make([]objectOp, 0, len(files))
@@ -178,7 +188,7 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 		o.BucketId = db.Id
 		o.Key = to + "/" + src.Key[len(srcPrefix):]
 		if !ValidKey(o.Key) {
-			return nil, nil, ErrInvalidKey
+			return nil, nil, nil, fmt.Errorf("%w: the path of %s is too long to copy below %s", ErrInvalidKey, src.Key, to)
 		}
 		o.UpdatedAt = hlc.Now()
 		if !s.isMissing(src.SHA256) {
@@ -219,7 +229,7 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 	}
 	release, err := s.reserveLocked(db.OwnerId, limit, total)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	defer release()
 
@@ -229,9 +239,37 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 	}
 	if err != nil {
 		s.takeBack(written)
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	return snap, written, nil
+	return snap, files, written, nil
+}
+
+// readFolder reads the live records below prefix, "" for the whole bucket
+// less its managed snapshots. The folder's own manifest, when it is a
+// snapshot itself, is left out: it is not part of what was snapshotted. The
+// caller holds s.mu.
+func (s *Store) readFolder(txn *badger.Txn, bucketId, prefix string) ([]*Object, error) {
+	var files []*Object
+	base := objectPrefix(bucketId)
+	it := txn.NewIterator(badger.IteratorOptions{PrefetchValues: true, PrefetchSize: 100, Prefix: append(append([]byte(nil), base...), prefix...)})
+	defer it.Close()
+	for it.Rewind(); it.Valid(); it.Next() {
+		if prefix == "" && strings.HasPrefix(string(it.Item().Key()[len(base):]), SnapshotRoot) {
+			// Past the snapshots in one step.
+			it.Seek(objectKey(bucketId, prefixEnd(SnapshotRoot)))
+			if !it.Valid() {
+				break
+			}
+		}
+		var o *Object
+		if err := it.Item().Value(func(v []byte) (err error) { o, err = decodeObject(v); return }); err != nil {
+			return nil, err
+		}
+		if s.liveLocked(o) && o.Key != prefix+SnapshotManifest && !(prefix == "" && inSnapshots(o.Key)) {
+			files = append(files, o)
+		}
+	}
+	return files, nil
 }
 
 // takeBack deletes the records a failed snapshot wrote, each only while it

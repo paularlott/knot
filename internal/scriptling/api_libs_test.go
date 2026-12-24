@@ -513,3 +513,41 @@ result = files.complete_upload("docs", "big/file.bin", "up1")
 		t.Fatalf("complete parts = %v", parts)
 	}
 }
+
+func TestKnotFilesSnapshotsLib(t *testing.T) {
+	fake, run := libEnv(t, nil, nil)
+	fake.answer = func(key string, n int) (int, string) {
+		if key != "GET /api/files/snapshots/docs" {
+			return 200, `{"status":true}`
+		}
+		if n == 1 {
+			return 200, `{"snapshots":[{"id":"a/2"}],"total":2,"next":"a/2"}`
+		}
+		return 200, `{"snapshots":[{"id":"a/1"}],"total":2}`
+	}
+	r := mustRun(t, run, `
+import knot.files as files
+result = {"ids": [s["id"] for s in files.list_snapshots("docs", "a/b c")]}
+files.delete_snapshot("docs", "a/1")
+files.restore_snapshot("docs", "a/1")
+files.set_snapshot_schedule("docs", "a")
+files.remove_snapshot_schedule("docs", "a/b")
+`)
+	if ids := r["ids"].([]interface{}); len(ids) != 2 || ids[1] != "a/1" {
+		t.Errorf("ids over two pages = %v", ids)
+	}
+	for _, want := range []string{
+		"GET /api/files/snapshots/docs?limit=1000&path=a%2Fb%20c",
+		"GET /api/files/snapshots/docs?limit=1000&path=a%2Fb%20c&after=a%2F2",
+		"DELETE /api/files/snapshots/docs?id=a%2F1",
+		"POST /api/files/snapshots/docs/restore",
+		"DELETE /api/files/snapshot-schedules/docs?path=a%2Fb",
+	} {
+		if len(fake.find(want)) == 0 {
+			t.Errorf("no request %s in %v", want, fake.calls)
+		}
+	}
+	if b := jsonBody(t, fake.find("PUT /api/files/snapshot-schedules/docs")[0]); b["path"] != "a" || b["every"] != "daily" || b["keep"] != float64(7) {
+		t.Errorf("schedule sent %v", b)
+	}
+}

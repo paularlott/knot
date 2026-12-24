@@ -3136,6 +3136,363 @@ paths:
           $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
+  /api/files/snapshots/{bucket}:
+    get:
+      tags:
+        - File Storage
+      summary: List Snapshots
+      description: |
+        The snapshots knot keeps in a bucket, newest first: those taken with a POST here, by a
+        schedule, or by a restore. Their files are in the bucket's `.snapshots` folder, which
+        can be listed and copied from as any other and is otherwise read-only: a write to it
+        is refused with a 403.
+
+        The caller needs read access to the bucket.
+      operationId: listFileSnapshots
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+        - name: path
+          in: query
+          required: false
+          description: List only the snapshots of this folder and the folders below it.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          description: How many to return, 1000 at most and by default.
+          schema:
+            type: integer
+        - name: after
+          in: query
+          required: false
+          description: The `next` of the page before.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: A page of snapshots.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileManagedSnapshotList"
+        "400":
+          description: The path is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+    post:
+      tags:
+        - File Storage
+      summary: Take Snapshot
+      description: |
+        Take a snapshot of a folder, or of the whole bucket, as it is at one moment, and keep it
+        in the bucket. Nothing is transferred, but its files count towards the owner's quota.
+        Snapshots are never part of a snapshot.
+
+        The caller needs write access to the bucket.
+      operationId: takeFileSnapshot
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileTakeSnapshotRequest"
+      responses:
+        "201":
+          description: The snapshot taken.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileManagedSnapshot"
+        "400":
+          description: The path is not valid, or too long for a snapshot of it to be kept.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: No such bucket, or the folder is empty or does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "409":
+          description: Files were replaced too fast as the snapshot was made. Try again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "413":
+          description: The bucket owner's file storage quota would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+    delete:
+      tags:
+        - File Storage
+      summary: Delete Snapshot
+      description: |
+        Delete a snapshot, whole or incomplete. One stopped part way is listed as incomplete, and
+        can be deleted again.
+
+        Only the bucket's owner and file storage managers may.
+      operationId: deleteFileSnapshot
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+        - name: id
+          in: query
+          required: true
+          description: The snapshot to delete.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: No such bucket or snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+
+  /api/files/snapshots/{bucket}/restore:
+    post:
+      tags:
+        - File Storage
+      summary: Restore Snapshot
+      description: |
+        Make the folder a snapshot is of exactly what it was when it was taken: files that
+        differ are written, and files added since removed. Nothing is transferred, and files
+        that are the same are not touched.
+
+        A snapshot of the folder as it is now is taken first, `before`, which can be restored
+        to undo this; not when the folder is empty, or already the same. Files others change
+        while the restore runs are left as they made them, and counted in `kept`.
+
+        The snapshot taken first and the files restored must both fit in the bucket owner's
+        quota, or nothing is changed.
+
+        The caller needs write access to the bucket.
+      operationId: restoreFileSnapshot
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileRestoreSnapshotRequest"
+      responses:
+        "200":
+          description: What was done.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileRestoreSnapshotResponse"
+        "400":
+          description: The request is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: No such bucket or snapshot.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "409":
+          description: The snapshot is not complete, or another restore in the bucket is running.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "413":
+          description: The bucket owner's file storage quota would be exceeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          description: The restore failed. With `before`, it stopped part way, and restoring that snapshot puts the folder back as it was.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileRestoreStopped"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+
+  /api/files/snapshot-schedules/{bucket}:
+    get:
+      tags:
+        - File Storage
+      summary: List Snapshot Schedules
+      description: |
+        The folders of a bucket that are snapshotted on a schedule, by path, and how the last
+        run of each went.
+
+        The caller needs read access to the bucket.
+      operationId: listFileSnapshotSchedules
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+      responses:
+        "200":
+          description: The bucket's schedules.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileSnapshotScheduleList"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+    put:
+      tags:
+        - File Storage
+      summary: Set Snapshot Schedule
+      description: |
+        Snapshot a folder, or the whole bucket, on a schedule, in place of any it has. Hourly
+        runs are on the hour, daily ones at midnight UTC and weekly ones at midnight UTC on
+        Monday; runs missed are made up for by one. A run takes no snapshot when nothing has
+        changed since the folder's newest. Of the snapshots the schedule takes the newest `keep`
+        are kept; those users and restores take are never deleted by it.
+
+        Only the bucket's owner and file storage managers may.
+      operationId: setFileSnapshotSchedule
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FileSnapshotScheduleRequest"
+      responses:
+        "200":
+          description: The schedule as set.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FileSnapshotSchedule"
+        "400":
+          description: The path, `every` or `keep` is not valid.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "409":
+          description: The bucket has 10 schedules already.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+    delete:
+      tags:
+        - File Storage
+      summary: Remove Snapshot Schedule
+      description: |
+        Stop snapshotting a folder on a schedule. The snapshots taken stay.
+
+        Only the bucket's owner and file storage managers may.
+      operationId: deleteFileSnapshotSchedule
+      parameters:
+        - $ref: "#/components/parameters/FileBucketName"
+        - name: path
+          in: query
+          required: false
+          description: The schedule's folder, empty for the whole bucket.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Done.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          description: No such bucket, or the folder has no schedule.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/error"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
+      security: [BearerAuth: []]
+
   /api/auth:
     post:
       tags:
@@ -15450,6 +15807,166 @@ components:
         manifest:
           type: string
           description: The key of the manifest, written last into the new folder.
+
+    FileManagedSnapshot:
+      type: object
+      properties:
+        id:
+          type: string
+          description: Names the snapshot in its bucket, to restore or delete it.
+        folder:
+          type: string
+          description: Where its files are in the bucket, ending in `/`.
+        path:
+          type: string
+          description: The folder it is of, empty for the whole bucket.
+        taken_at:
+          type: string
+          format: date-time
+          description: The moment it shows.
+        files:
+          type: integer
+          description: How many files it holds.
+        folders:
+          type: integer
+          description: How many folder markers it holds.
+        bytes:
+          type: integer
+          format: int64
+          description: The size of its files.
+        kind:
+          type: string
+          enum: [user, scheduled, restore]
+          description: Taken by a user, by a schedule, or by a restore of what it was about to replace.
+        taken_by_id:
+          type: string
+          description: User ID of who took it; absent for a scheduled one.
+        taken_by:
+          type: string
+          description: Username of who took it; absent for a scheduled one.
+        complete:
+          type: boolean
+          description: False while it is being made or deleted, or when it was only partly made. Its files, folders, bytes and taken_by are then not known, and it can only be deleted.
+
+    FileManagedSnapshotList:
+      type: object
+      properties:
+        snapshots:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileManagedSnapshot"
+        total:
+          type: integer
+          description: How many there are on all pages.
+        next:
+          type: string
+          description: Give as `after` for the next page; absent on the last.
+
+    FileTakeSnapshotRequest:
+      type: object
+      properties:
+        path:
+          type: string
+          description: The folder, with or without a trailing slash; empty for the whole bucket.
+
+    FileRestoreSnapshotRequest:
+      type: object
+      required:
+        - id
+      properties:
+        id:
+          type: string
+          description: The snapshot to restore.
+
+    FileRestoreSnapshotResponse:
+      type: object
+      properties:
+        snapshot:
+          $ref: "#/components/schemas/FileManagedSnapshot"
+        before:
+          $ref: "#/components/schemas/FileManagedSnapshot"
+        written:
+          type: integer
+          description: How many files and folder markers were written.
+        removed:
+          type: integer
+          description: How many were removed.
+        kept:
+          type: integer
+          description: How many were left as others changed them while the restore ran.
+
+    FileRestoreStopped:
+      type: object
+      properties:
+        error:
+          type: string
+          description: What went wrong.
+        before:
+          type: string
+          description: ID of the snapshot taken first, when the restore stopped part way.
+
+    FileSnapshotScheduleRequest:
+      type: object
+      properties:
+        path:
+          type: string
+          description: The folder, with or without a trailing slash; empty for the whole bucket.
+        every:
+          type: string
+          enum: [hourly, daily, weekly]
+          default: daily
+          description: How often to take a snapshot.
+        keep:
+          type: integer
+          default: 7
+          description: How many scheduled snapshots to keep, 1 to 168.
+
+    FileSnapshotSchedule:
+      type: object
+      properties:
+        path:
+          type: string
+          description: The folder, empty for the whole bucket.
+        every:
+          type: string
+          enum: [hourly, daily, weekly]
+          description: How often a snapshot is taken.
+        keep:
+          type: integer
+          description: How many scheduled snapshots are kept.
+        set_by:
+          type: string
+          description: Username of who set it.
+        set_at:
+          type: string
+          format: date-time
+          description: When it was set.
+        next_run:
+          type: string
+          format: date-time
+          description: When it next runs.
+        last_run:
+          type: string
+          format: date-time
+          description: When it last ran; absent before the first run.
+        last_result:
+          type: string
+          enum: [taken, unchanged, empty, failed]
+          description: How the last run went.
+        last_error:
+          type: string
+          description: Why the last run failed.
+        last_snapshot:
+          type: string
+          description: ID of the last snapshot it took, which may since have been deleted.
+
+    FileSnapshotScheduleList:
+      type: object
+      properties:
+        schedules:
+          type: array
+          items:
+            $ref: "#/components/schemas/FileSnapshotSchedule"
 
     FileFsckRequest:
       type: object

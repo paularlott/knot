@@ -74,13 +74,14 @@ func statRemote(ctx context.Context, client *apiclient.ApiClient, bucket, key st
 // taking everything below them. A folder, or a bucket, needs recursive.
 // folder reports whether the result can only go into a destination folder.
 // The marker object that makes a folder exist when it is empty is left out
-// unless ownMarker, as a delete must take it too.
+// unless ownMarker, as a delete must take it too. The bucket's snapshots are
+// taken only when the path names their folder.
 func remoteSources(ctx context.Context, client *apiclient.ApiClient, loc location, recursive, ownMarker bool) (list []source, folder bool, err error) {
 	bucket, key := loc.bucket, loc.key
 
 	if hasGlob(key) {
 		root, _ := globRoot(key)
-		objects, _, err := listAll(ctx, client, bucket, root, "")
+		objects, err := listFiles(ctx, client, bucket, root)
 		if err != nil {
 			return nil, true, err
 		}
@@ -107,7 +108,7 @@ func remoteSources(ctx context.Context, client *apiclient.ApiClient, loc locatio
 			return nil, true, fmt.Errorf("%s is a folder, use -r to copy it", loc)
 		}
 		prefix := dirPrefix(key)
-		objects, _, err := listAll(ctx, client, bucket, prefix, "")
+		objects, err := listFiles(ctx, client, bucket, prefix)
 		if err != nil {
 			return nil, true, err
 		}

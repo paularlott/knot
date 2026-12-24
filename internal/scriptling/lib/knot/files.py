@@ -666,6 +666,9 @@ def snapshot(source_bucket, source, dest_bucket, dest):
     .knot-snapshot.json, written last into the new folder, so a folder
     holding it is a complete snapshot.
 
+    For snapshots knot keeps in the bucket, which can be listed, restored
+    and taken on a schedule, use take_snapshot.
+
     Args:
         source_bucket: Bucket holding the folder (you need read access)
         source: The folder; "" for the whole bucket
@@ -703,6 +706,231 @@ def snapshot(source_bucket, source, dest_bucket, dest):
         "source": info.get("source_path"),
         "manifest": info.get("manifest"),
     }
+
+
+# ---------------------------------------------------------------------------
+# Managed snapshots
+# ---------------------------------------------------------------------------
+#
+# Snapshots knot keeps in the bucket itself, in its .snapshots folder. Files in
+# it can be read and copied out, and nothing else can change it.
+
+
+def _snapshot(info):
+    return {
+        "id": info.get("id"),
+        "path": info.get("path", ""),
+        "folder": info.get("folder"),
+        "taken_at": info.get("taken_at"),
+        "files": info.get("files", 0),
+        "folders": info.get("folders", 0),
+        "bytes": info.get("bytes", 0),
+        "kind": info.get("kind"),
+        "taken_by": info.get("taken_by", ""),
+        "complete": info.get("complete", False),
+    }
+
+
+def _schedule(info):
+    return {
+        "path": info.get("path", ""),
+        "every": info.get("every"),
+        "keep": info.get("keep", 0),
+        "set_by": info.get("set_by", ""),
+        "set_at": info.get("set_at"),
+        "next_run": info.get("next_run"),
+        "last_run": info.get("last_run"),
+        "last_result": info.get("last_result", ""),
+        "last_error": info.get("last_error", ""),
+        "last_snapshot": info.get("last_snapshot", ""),
+    }
+
+
+def take_snapshot(bucket, path="", timeout=3600):
+    """Take a snapshot of a folder, or a whole bucket, as it is at one moment.
+    It is kept in the bucket's .snapshots folder, on the server: no content
+    is transferred, but its files count towards the owner's quota.
+
+    Args:
+        bucket: Bucket name (you need write access)
+        path: The folder; "" for the whole bucket
+        timeout: Seconds to wait for it to be taken (default 3600)
+
+    Returns:
+        A dict containing:
+        - id: The snapshot's id, for restore_snapshot and delete_snapshot
+        - path: The folder it is of, "" for the whole bucket
+        - folder: Where its files are in the bucket, ending in "/"
+        - taken_at: The moment it shows
+        - files: Number of files in it
+        - folders: Number of folder markers in it
+        - bytes: Their total size
+        - kind: "user", "scheduled", or "restore" for one taken by a restore
+          of what it was about to replace
+        - taken_by: Username of who took it, "" for a scheduled one
+        - complete: False while it is being made or deleted, or when it was
+          only partly made; its files, folders, bytes and taken_by are then
+          not known
+
+    Raises:
+        Exception if the folder is empty or does not exist, access is
+        lacking, or the owner's quota would be exceeded
+    """
+    return _snapshot(api.post("/api/files/snapshots/" + _enc(bucket), {"path": path}, timeout=timeout))
+
+
+def list_snapshots(bucket, path=""):
+    """List the snapshots of a folder and of the folders below it, newest
+    first.
+
+    Args:
+        bucket: Bucket name
+        path: The folder; "" for every snapshot in the bucket
+
+    Returns:
+        A list of snapshot dicts, as returned by take_snapshot
+
+    Raises:
+        Exception if the bucket does not exist or is not visible to you
+    """
+    result = []
+    after = ""
+    while True:
+        url = "/api/files/snapshots/" + _enc(bucket) + "?limit=1000&path=" + _enc(path)
+        if after:
+            url += "&after=" + _enc(after)
+        response = api.get(url)
+        for info in response.get("snapshots") or []:
+            result.append(_snapshot(info))
+        after = response.get("next")
+        if not after:
+            return result
+
+
+def restore_snapshot(bucket, id, timeout=3600):
+    """Make the folder a snapshot is of exactly what it was when it was taken:
+    files added since are removed. A snapshot of the folder as it is now is
+    taken first, so restoring that one undoes this.
+
+    Args:
+        bucket: Bucket name (you need write access)
+        id: The snapshot's id, from take_snapshot or list_snapshots
+        timeout: Seconds to wait for it to finish (default 3600)
+
+    Returns:
+        A dict containing:
+        - snapshot: The snapshot restored, a dict as returned by take_snapshot
+        - before: The snapshot taken first, or None when the folder was empty
+          or already the same as the snapshot
+        - written: Number of files written; those already the same are left
+        - removed: Number of files removed
+        - kept: Number of files others changed while it ran, which are left
+          as they made them
+
+    Raises:
+        Exception if there is no such snapshot, it is not complete, access is
+        lacking, or the owner's quota has no room for the snapshot taken
+        first and the files restored: nothing is changed. If it fails part
+        way the message says so and gives the id of the snapshot taken first
+    """
+    info = api.post("/api/files/snapshots/" + _enc(bucket) + "/restore", {"id": id}, timeout=timeout)
+    before = info.get("before")
+    return {
+        "snapshot": _snapshot(info.get("snapshot") or {}),
+        "before": _snapshot(before) if before else None,
+        "written": info.get("written", 0),
+        "removed": info.get("removed", 0),
+        "kept": info.get("kept", 0),
+    }
+
+
+def delete_snapshot(bucket, id):
+    """Delete a snapshot. Only the bucket's owner and file storage managers
+    may.
+
+    Args:
+        bucket: Bucket name
+        id: The snapshot's id, from take_snapshot or list_snapshots
+
+    Returns:
+        True on success
+
+    Raises:
+        Exception if there is no such snapshot or you may not delete it
+    """
+    api.delete("/api/files/snapshots/" + _enc(bucket) + "?id=" + _enc(id))
+    return True
+
+
+def list_snapshot_schedules(bucket):
+    """List the folders of a bucket that are snapshotted on a schedule.
+
+    Args:
+        bucket: Bucket name
+
+    Returns:
+        A list of schedule dicts, by path, each containing:
+        - path: The folder, "" for the whole bucket
+        - every: "hourly", "daily" or "weekly"
+        - keep: How many scheduled snapshots are kept
+        - set_by: Username of who set it
+        - set_at: When it was set
+        - next_run: When it next runs
+        - last_run: When it last ran, None before the first run
+        - last_result: "taken", "unchanged" (nothing had changed since the
+          newest snapshot, so none was taken), "empty" (the folder is empty
+          or missing), "failed", or "" before the first run
+        - last_error: Why the last run failed, else ""
+        - last_snapshot: The id of the last snapshot it took, else ""
+
+    Raises:
+        Exception if the bucket does not exist or is not visible to you
+    """
+    response = api.get("/api/files/snapshot-schedules/" + _enc(bucket))
+    return [_schedule(s) for s in response.get("schedules") or []]
+
+
+def set_snapshot_schedule(bucket, path="", every="daily", keep=7):
+    """Snapshot a folder, or a whole bucket, on a schedule, in place of any
+    schedule it has. A run is skipped when nothing has changed since the
+    newest snapshot. Only the bucket's owner and file storage managers may.
+
+    Args:
+        bucket: Bucket name
+        path: The folder; "" for the whole bucket
+        every: "hourly" (on the hour), "daily" (midnight UTC) or "weekly"
+            (Monday, midnight UTC)
+        keep: How many scheduled snapshots to keep, 1 to 168; older ones are
+            deleted. Snapshots taken by users or by a restore never are
+
+    Returns:
+        The schedule dict, as returned by list_snapshot_schedules
+
+    Raises:
+        Exception if you may not set it, every or keep is not valid, or the
+        bucket has 10 schedules already
+    """
+    if not isinstance(keep, int) or keep < 1:
+        raise Exception("keep must be 1 to 168")
+    return _schedule(api.put("/api/files/snapshot-schedules/" + _enc(bucket), {"path": path, "every": every, "keep": keep}))
+
+
+def remove_snapshot_schedule(bucket, path=""):
+    """Stop snapshotting a folder on a schedule. The snapshots taken stay.
+    Only the bucket's owner and file storage managers may.
+
+    Args:
+        bucket: Bucket name
+        path: The folder; "" for the whole bucket
+
+    Returns:
+        True on success
+
+    Raises:
+        Exception if the folder has no schedule or you may not remove it
+    """
+    api.delete("/api/files/snapshot-schedules/" + _enc(bucket) + "?path=" + _enc(path))
+    return True
 
 
 def set_attrs(bucket, key, mode=None, mtime=None):

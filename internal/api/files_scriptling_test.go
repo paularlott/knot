@@ -78,6 +78,7 @@ func filesEnvWith(t *testing.T, useMux bool) (run func(script string) map[string
 	mux.HandleFunc("POST /api/files/copy", HandleCopyFileObject)
 	mux.HandleFunc("POST /api/files/move", HandleMoveFileObjects)
 	mux.HandleFunc("POST /api/files/snapshot", HandleSnapshotFileFolder)
+	snapshotRoutes(mux)
 	mux.HandleFunc("GET /api/files/stat/{bucket}/{key...}", HandleStatFileObject)
 	srv := httptest.NewServer(middleware.KnotVersion(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mux.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), "user", alice)))
