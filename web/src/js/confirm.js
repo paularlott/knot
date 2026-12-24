@@ -50,7 +50,7 @@ function splitMessage(message, name) {
 // Work out where focus should return when the dialog closes. Items inside a
 // row-action dropdown are hidden by the time the dialog closes, so fall back
 // to the dropdown's trigger button.
-function resolveOpener() {
+export function resolveOpener() {
   let el = document.activeElement;
   if (!el || el === document.body || el === document.documentElement) {
     return recentDisclosureTrigger();

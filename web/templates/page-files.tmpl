@@ -10,7 +10,7 @@
     <div class="sr-only" role="status" aria-live="polite" aria-atomic="true" x-text="announce"></div>
 
     <div class="col-span-full">
-      <h1 id="files-heading" tabindex="-1" class="text-xl font-semibold text-gray-900 sm:text-2xl dark:text-white focus:outline-none" x-text="view === 'browse' && bucket ? label(bucket) : 'Files'">Files</h1>
+      <h1 id="files-heading" tabindex="-1" class="text-xl font-semibold text-gray-900 sm:text-2xl dark:text-white focus:outline-none break-words" x-text="view !== 'buckets' && bucket ? (view === 'snapshots' ? 'Snapshots of ' : '') + label(bucket) : 'Files'">Files</h1>
     </div>
 
     <!-- ============================================================ -->
@@ -111,6 +111,8 @@
                         <button type="button" @click="openBucket(b.name)" class="row-action-button" :aria-label="'Browse files in ' + label(b)" title="Browse files">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z"/></svg>
                         </button>
+                        <button type="button" @click="openSnapshots(b.name)" class="row-action-button" :aria-label="'Snapshots of bucket ' + label(b)" title="Snapshots">{{ template "icon-snapshots" "size-5" }}</button>
+                        <button x-show="canSnapshot(b)" type="button" @click="takeSnapshot(b)" class="row-action-button" :aria-label="'Take a snapshot of bucket ' + label(b)" title="Take snapshot">{{ template "icon-snapshot" "size-5" }}</button>
                         <button x-show="canShareBucket(b)" type="button" @click="openShare(b)" class="row-action-button" :aria-label="'Share bucket ' + label(b)" title="Share">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186Zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185Z" /></svg>
                         </button>
@@ -128,6 +130,8 @@
                         </button>
                         <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 block whitespace-nowrap min-w-44" x-cloak>
                           <button type="button" @click="$refs.panel.close(); openBucket(b.name)" class="group nav-item text-sm px-4 w-full" :aria-label="'Browse files in ' + label(b)"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z"/></svg> <span>Browse files</span></button>
+                          <button type="button" @click="$refs.panel.close(); openSnapshots(b.name)" class="group nav-item text-sm px-4 w-full" :aria-label="'Snapshots of bucket ' + label(b)">{{ template "icon-snapshots" "size-4 mr-2" }} <span>Snapshots</span></button>
+                          <button x-show="canSnapshot(b)" type="button" @click="$refs.panel.close(); takeSnapshot(b)" class="group nav-item text-sm px-4 w-full" :aria-label="'Take a snapshot of bucket ' + label(b)">{{ template "icon-snapshot" "size-4 mr-2" }} <span>Take snapshot</span></button>
                           <button x-show="canShareBucket(b)" type="button" @click="$refs.panel.close(); openShare(b)" class="group nav-item text-sm px-4 w-full" :aria-label="'Share bucket ' + label(b)"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7.217 10.907a2.25 2.25 0 1 0 0 2.186m0-2.186c.18.324.283.696.283 1.093s-.103.77-.283 1.093m0-2.186 9.566-5.314m-9.566 7.5 9.566 5.314m0 0a2.25 2.25 0 1 0 3.935 2.186 2.25 2.25 0 0 0-3.935-2.186Zm0-12.814a2.25 2.25 0 1 0 3.933-2.185 2.25 2.25 0 0 0-3.933 2.185Z" /></svg> <span>Share</span></button>
                           <button x-show="canTransferBucket(b)" type="button" @click="$refs.panel.close(); openTransfer(b)" class="group nav-item text-sm px-4 w-full" :aria-label="'Transfer bucket ' + label(b)"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M7.5 21 3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" /></svg> <span>Transfer</span></button>
                           <button x-show="b.access === 'owner'" type="button" @click="$refs.panel.close(); confirmDeleteBucket(b)" class="group nav-item text-sm px-4 w-full text-red-700 dark:text-red-400" :aria-label="'Delete bucket ' + label(b)"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg> <span>Delete</span></button>
@@ -153,7 +157,16 @@
             <span :class="yourAccessClass(bucket)" x-text="yourAccess(bucket)"></span>
             <span class="text-gray-600 dark:text-gray-400" x-text="'Owner: ' + bucket.owner_name"></span>
           </div>
-          <div class="hidden md:flex flex-wrap items-center gap-2">
+          <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+          <a :href="snapshotsHref(bucket, snapFilterFor(prefix))" @click="knotEditClick($event, () => openSnapshots(bucket.name, snapFilterFor(prefix)))" class="ui-button-secondary">
+            {{ template "icon-snapshots" "size-4" }}
+            Snapshots
+          </a>
+          <div class="hidden md:contents">
+            <button x-show="canWrite" type="button" @click="takeSnapshot(bucket, prefix)" class="ui-button-secondary" :title="'Take a snapshot of ' + (prefix ? 'this folder' : 'the whole bucket')">
+              {{ template "icon-snapshot" "size-4" }}
+              Take snapshot
+            </button>
             <button x-show="canWrite" type="button" @click="openNewFile()" class="ui-button-secondary flex items-center">
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
               New file
@@ -177,7 +190,9 @@
               <button type="button" @click="$refs.panel.close(); chooseFiles()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M3 16.5v2.25A2.25 2.25 0 0 0 5.25 21h13.5A2.25 2.25 0 0 0 21 18.75V16.5m-13.5-9L12 3m0 0 4.5 4.5M12 3v13.5" /></svg> Upload files</button>
               <button type="button" @click="$refs.panel.close(); chooseFolder()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 10.5v6m3-3H9m4.06-7.19-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg> Upload folder</button>
               <button type="button" @click="$refs.panel.close(); openNewFile()" class="group nav-item text-sm px-4 w-full"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m3.75 9v6m3-3H9m1.5-12H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg> New file</button>
+              <button type="button" @click="$refs.panel.close(); takeSnapshot(bucket, prefix)" class="group nav-item text-sm px-4 w-full">{{ template "icon-snapshot" "size-4 mr-2" }} Take snapshot</button>
             </div>
+          </div>
           </div>
           <input type="file" multiple class="hidden" x-ref="fileInput" @change="filesPicked($event)" aria-hidden="true" tabindex="-1">
             <input type="file" multiple webkitdirectory class="hidden" x-ref="folderInput" @change="filesPicked($event)" aria-hidden="true" tabindex="-1">
@@ -199,6 +214,17 @@
             </template>
           </ol>
         </nav>
+
+        <!-- Snapshots can only be looked at -->
+        <template x-if="inSnapshots(prefix)">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-2 p-3 text-sm rounded-lg border border-blue-200 bg-blue-50 text-blue-900 dark:border-blue-900 dark:bg-blue-950 dark:text-blue-200">
+            <p class="min-w-0 break-words"><strong>Snapshots are read-only.</strong> <span x-show="snapshotAt(prefix)" x-text="snapshotAt(prefix) && 'This one is of ' + snapOf(snapshotAt(prefix).path) + ', taken on ' + snapTime(snapshotAt(prefix).taken_at, 'medium') + '.'"></span> You can view and download the files.</p>
+            <button x-show="snapshotAt(prefix) && canSnapshot(bucket)" type="button" @click="confirmRestore(bucket, snapshotAt(prefix))" class="ui-button-secondary">
+              {{ template "icon-restore" "size-4" }}
+              Restore
+            </button>
+          </div>
+        </template>
 
         <!-- Upload progress -->
         <div x-show="uploads.length" x-cloak class="p-4 bg-white border border-gray-200 rounded-lg dark:border-gray-700 dark:bg-gray-800">
@@ -242,32 +268,37 @@
                 <template x-for="folder in fileSort.sorted(folders, { size: () => null, modified: () => null })" :key="'d:' + folder.prefix">
                   <tr class="bg-white border-b dark:bg-gray-800 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-600/10"
                       :class="dropTarget === folder.prefix ? 'ring-2 ring-inset ring-blue-500 bg-blue-50 dark:bg-blue-900/20' : ''"
-                      :draggable="canWrite" @dragstart="dragEntry($event, folder, true)" @dragend="dropTarget = null"
+                      :draggable="canWrite && !inSnapshots(folder.prefix)" @dragstart="dragEntry($event, folder, true)" @dragend="dropTarget = null"
                       @dragover.prevent="overFolder($event, folder.prefix)" @dragleave="dropTarget = null" @drop.prevent.stop="dropOnFolder($event, folder.prefix)">
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
                       <a :href="locationHref(bucket && bucket.name, folder.prefix)" draggable="false" @click="knotEditClick($event, () => openPrefix(folder.prefix))" class="table-name-link flex w-fit items-center gap-2 font-medium">
                         <span class="sr-only">Open folder </span>
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg>
+                        <template x-if="folder.prefix === '.snapshots/'">{{ template "icon-snapshots" "size-5 shrink-0 text-blue-600 dark:text-blue-400" }}</template>
+                        <svg x-show="folder.prefix !== '.snapshots/'" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M2.25 12.75V12A2.25 2.25 0 0 1 4.5 9.75h15A2.25 2.25 0 0 1 21.75 12v.75m-8.69-6.44-2.12-2.12a1.5 1.5 0 0 0-1.061-.44H4.5A2.25 2.25 0 0 0 2.25 6v12a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V9a2.25 2.25 0 0 0-2.25-2.25h-5.379a1.5 1.5 0 0 1-1.06-.44Z" /></svg>
                         <span x-text="folder.name"></span>
+                        <span x-show="folder.prefix === '.snapshots/'" class="app-badge-neutral whitespace-nowrap">Read-only</span>
                       </a>
                     </td>
-                    <td class="align-middle px-4 py-3 hidden sm:table-cell">Folder</td>
+                    <td class="align-middle px-4 py-3 hidden sm:table-cell" x-text="folder.prefix === '.snapshots/' ? 'Snapshots' : 'Folder'"></td>
                     <td class="align-middle px-4 py-3 hidden md:table-cell"></td>
                     <td class="align-middle px-3 py-2.5 md:px-4 md:py-3">
                       <div class="hidden md:flex items-center justify-end gap-2">
-                        <button x-show="canWrite" type="button" @click="openRename(folder, true)" class="row-action-button" :aria-label="'Rename or move folder ' + folder.name" title="Rename or move folder">
+                        <button x-show="folder.prefix === '.snapshots/'" type="button" @click="openSnapshots(bucket.name)" class="row-action-button" aria-label="List the snapshots in this bucket" title="List snapshots">{{ template "icon-snapshots" "size-5" }}</button>
+                        <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="takeSnapshot(bucket, folder.prefix)" class="row-action-button" :aria-label="'Take a snapshot of folder ' + folder.name" title="Take snapshot">{{ template "icon-snapshot" "size-5" }}</button>
+                        <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="openRename(folder, true)" class="row-action-button" :aria-label="'Rename or move folder ' + folder.name" title="Rename or move folder">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z"/></svg>
                         </button>
-                        <button x-show="canWrite" type="button" @click="confirmDeleteFile(folder, true)" class="row-action-button row-action-danger" :aria-label="'Delete folder ' + folder.name" title="Delete folder">
+                        <button x-show="canWrite && !inSnapshots(folder.prefix)" type="button" @click="confirmDeleteFile(folder, true)" class="row-action-button row-action-danger" :aria-label="'Delete folder ' + folder.name" title="Delete folder">
                           <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg>
                         </button>
                       </div>
                       <!-- Narrow screens: the actions are in a menu, leaving room for the name -->
-                      <div x-data class="md:hidden flex justify-end">
+                      <div x-data x-show="canWrite && !inSnapshots(folder.prefix)" class="md:hidden flex justify-end">
                         <button @click="$refs.panel.toggle($event)" class="row-action-menu-trigger" type="button" aria-expanded="false" :aria-label="'Actions for ' + folder.name" :title="'Actions for ' + folder.name">
                           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-5" aria-hidden="true"><path fill-rule="evenodd" d="M10.5 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Zm0 6a1.5 1.5 0 1 1 3 0 1.5 1.5 0 0 1-3 0Z" clip-rule="evenodd"/></svg>
                         </button>
                         <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 block whitespace-nowrap min-w-44" x-cloak>
+                          <button type="button" @click="$refs.panel.close(); takeSnapshot(bucket, folder.prefix)" class="group nav-item text-sm px-4 w-full" :aria-label="'Take a snapshot of folder ' + folder.name">{{ template "icon-snapshot" "size-4 mr-2" }} <span>Take snapshot</span></button>
                           <button x-show="canWrite" type="button" @click="$refs.panel.close(); openRename(folder, true)" class="group nav-item text-sm px-4 w-full" :aria-label="'Rename or move folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z"/><path stroke-linecap="round" stroke-linejoin="round" d="M6 6h.008v.008H6V6Z"/></svg> <span>Rename or move folder</span></button>
                           <button x-show="canWrite" type="button" @click="$refs.panel.close(); confirmDeleteFile(folder, true)" class="group nav-item text-sm px-4 w-full text-red-700 dark:text-red-400" :aria-label="'Delete folder ' + folder.name"><svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4 mr-2" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0" /></svg> <span>Delete folder</span></button>
                         </div>
@@ -335,8 +366,17 @@
     </template>
 
     <!-- ============================================================ -->
+    <!-- Snapshots of a bucket -->
+    <!-- ============================================================ -->
+    <template x-if="view === 'snapshots' && bucket">
+      {{ template "files-snapshots-view" . }}
+    </template>
+
+    <!-- ============================================================ -->
     <!-- Dialogs -->
     <!-- ============================================================ -->
+
+    {{ template "files-snapshots-dialogs" . }}
 
     <!-- Create bucket -->
     <div x-cloak x-show="createModal.show" x-transition.opacity.duration.200ms x-trap.inert.noscroll="createModal.show" @keydown.esc.window="createModal.show = false" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="createBucketTitle">

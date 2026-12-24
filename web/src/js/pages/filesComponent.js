@@ -1,5 +1,6 @@
 import ace from "ace-builds/src-noconflict/ace";
 import { sortable } from "../components/sortable.js";
+import { filesSnapshots, inSnapshots } from "./filesSnapshots.js";
 import "ace-builds/src-noconflict/mode-text";
 import "ace-builds/src-noconflict/mode-markdown";
 import "ace-builds/src-noconflict/mode-yaml";
@@ -25,7 +26,8 @@ import "ace-builds/src-noconflict/ext-searchbox";
 
 // Files page: buckets, a browser for the files in a bucket, uploads,
 // a small-text-file editor, sharing and (for file storage managers)
-// transfers. Everything goes through the /api/files API.
+// transfers. Everything goes through the /api/files API. Snapshots are in
+// filesSnapshots.js.
 
 const TEXT_EDIT_LIMIT = 1024 * 1024;
 
@@ -119,6 +121,7 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
     isAdmin,
     canShare,
     canTransfer,
+    ...filesSnapshots(request),
     loading: true,
     view: 'buckets',
     announce: '',
@@ -181,26 +184,40 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       if (window.sseClient) {
         window.sseClient.subscribe('files:changed', (payload) => this.filesChanged(payload));
         window.sseClient.subscribe('reconnected', () => this.filesChanged(null));
+        // Only the last of the changes held while updates are paused arrives.
+        window.addEventListener('knot:live-changed', (e) => { if (!e.detail.paused) this.filesChanged(null); });
       }
     },
 
     // filesChanged gathers the buckets that changed and, once they have
     // settled, refreshes what is on screen: the bucket list, or the open
-    // bucket and the folder being browsed.
-    changedIds: new Set(),
+    // bucket and the folder being browsed or its snapshots. Files and
+    // snapshots are told apart, as one can change a lot without the other.
+    changedIds: new Map(),
     changedAll: false,
     changedTimer: null,
 
     filesChanged(payload) {
       const ids = payload && payload.bucket_ids;
-      if (ids && ids.length) ids.forEach(id => this.changedIds.add(id));
-      else this.changedAll = true;
+      if (ids && ids.length) {
+        ids.forEach(id => {
+          // A bucket with no files named changed as a whole.
+          const keys = (payload.changes || []).filter(c => c.bucket_id === id).map(c => c.key);
+          const was = this.changedIds.get(id) || {};
+          this.changedIds.set(id, {
+            files: was.files || !keys.length || keys.some(k => !inSnapshots(k)),
+            snapshots: was.snapshots || !keys.length || keys.some(inSnapshots),
+          });
+        });
+      } else {
+        this.changedAll = true;
+      }
       clearTimeout(this.changedTimer);
       this.changedTimer = setTimeout(() => this.applyFilesChanged(), 500);
     },
 
     async applyFilesChanged() {
-      if (this.listing || this.loading) {
+      if (this.listing || this.loading || this.snap.loading) {
         // Something is already being loaded; look again once it has.
         this.changedTimer = setTimeout(() => this.applyFilesChanged(), 500);
         return;
@@ -208,13 +225,18 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       const all = this.changedAll;
       const ids = this.changedIds;
       this.changedAll = false;
-      this.changedIds = new Set();
+      this.changedIds = new Map();
 
       if (this.view === 'buckets') {
         await this.loadBuckets();
         return;
       }
-      if (this.view === 'browse' && this.bucket && (all || ids.has(this.bucket.id))) {
+      const changed = this.bucket && (all ? { files: true, snapshots: true } : ids.get(this.bucket.id));
+      if (!changed) return;
+      const shown = this.view === 'snapshots'
+        ? changed.snapshots
+        : changed.files || !this.prefix || inSnapshots(this.prefix);
+      if (shown) {
         const b = await this.refreshBucket(this.bucket.name);
         if (!b) {
           // Deleted, or no longer shared with this user.
@@ -222,7 +244,7 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
           await this.showBuckets();
           return;
         }
-        await this.listFiles(false);
+        await this.refreshView();
       }
     },
 
@@ -278,7 +300,9 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
     async loadFromLocation() {
       const params = new URLSearchParams(location.search);
       const bucket = params.get('bucket');
-      if (bucket) {
+      if (bucket && params.get('view') === 'snapshots') {
+        await this.openSnapshots(bucket, params.get('path') || '', false);
+      } else if (bucket) {
         await this.openBucket(bucket, params.get('prefix') || '', false);
       } else {
         this.view = 'buckets';
@@ -303,6 +327,8 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       if (this.view === 'browse' && this.bucket) {
         u.searchParams.set('bucket', this.bucket.name);
         if (this.prefix) u.searchParams.set('prefix', this.prefix);
+      } else if (this.view === 'snapshots' && this.bucket) {
+        u.search = new URL(this.snapshotsHref(this.bucket, this.snap.path), u).search;
       }
       history.pushState(null, '', u.toString());
     },
@@ -439,7 +465,7 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       }
       this.deleteBucketModal.show = false;
       this.alert(`Bucket ${this.label(b)} deleted`);
-      if (this.view === 'browse') {
+      if (this.view !== 'buckets') {
         await this.showBuckets();
       } else {
         await this.loadBuckets();
@@ -673,19 +699,26 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
     // Browsing
     // ---------------------------------------------------------------
 
+    // Whether files can be changed where the user is: snapshots are read-only.
     get canWrite() {
-      return this.bucket && (this.bucket.access === 'owner' || this.bucket.access === 'write');
+      return this.canSnapshot(this.bucket) && !inSnapshots(this.prefix);
     },
 
-    async openBucket(name, prefix = '', push = true) {
+    // loadBucket makes a bucket the open one, or goes back to the list.
+    async loadBucket(name) {
       const response = await request(`/api/files/buckets/${encodeURIComponent(name)}`, { headers: jsonHeaders() });
       if (!response.ok) {
         this.alert(await apiError(response, 'open the bucket'), 'error');
         this.view = 'buckets';
         await this.loadBuckets();
-        return;
+        return false;
       }
       this.bucket = await response.json();
+      return true;
+    },
+
+    async openBucket(name, prefix = '', push = true) {
+      if (!await this.loadBucket(name)) return;
       this.view = 'browse';
       await this.openPrefix(prefix, push);
     },
@@ -768,14 +801,14 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
 
     // overFolder marks a folder as the drop target while a row is dragged over it.
     overFolder(event, prefix) {
-      if (!this.canWrite || !this.isEntryDrag(event)) return;
+      if (!this.canWrite || inSnapshots(prefix) || !this.isEntryDrag(event)) return;
       event.dataTransfer.dropEffect = 'move';
       this.dropTarget = prefix;
     },
 
     async dropOnFolder(event, prefix) {
       this.dropTarget = null;
-      if (!this.canWrite || !this.isEntryDrag(event)) return;
+      if (!this.canWrite || inSnapshots(prefix) || !this.isEntryDrag(event)) return;
       let moved;
       try { moved = JSON.parse(event.dataTransfer.getData(this.ENTRY_MIME)); } catch (e) { return; }
       const entry = moved.isFolder
