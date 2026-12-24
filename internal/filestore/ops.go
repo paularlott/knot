@@ -615,6 +615,9 @@ func (s *Store) CheckPut(p *Principal, bucket, key string, size int64) error {
 	if !ValidKey(key) {
 		return ErrInvalidKey
 	}
+	if inSnapshots(key) {
+		return ErrSnapshotReadOnly
+	}
 	owner, limit, err := s.quotaFor(p, bucket, AccessWrite)
 	if err != nil {
 		return err
@@ -634,6 +637,14 @@ func (s *Store) CheckPut(p *Principal, bucket, key string, size int64) error {
 
 // PutObject stores an object from r.
 func (s *Store) PutObject(p *Principal, bucket, key string, r io.Reader, opts PutOptions) (*Object, error) {
+	if inSnapshots(key) {
+		return nil, ErrSnapshotReadOnly
+	}
+	return s.putObject(p, bucket, key, r, opts)
+}
+
+// putObject is PutObject for the store's own files too: a snapshot's manifest.
+func (s *Store) putObject(p *Principal, bucket, key string, r io.Reader, opts PutOptions) (*Object, error) {
 	if !ValidKey(key) {
 		return nil, ErrInvalidKey
 	}
@@ -804,6 +815,9 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 	if !ValidKey(dstKey) {
 		return nil, ErrInvalidKey
 	}
+	if inSnapshots(dstKey) {
+		return nil, ErrSnapshotReadOnly
+	}
 	if opts != nil {
 		if err := checkMeta(opts.ContentType, opts.Meta); err != nil {
 			return nil, err
@@ -891,6 +905,9 @@ func (s *Store) MoveObjects(p *Principal, bucket, from, to string, overwrite boo
 	if from == "" || !ValidKey(to) {
 		return 0, ErrInvalidKey
 	}
+	if inSnapshots(from) || inSnapshots(to) {
+		return 0, ErrSnapshotReadOnly
+	}
 	if to == from || strings.HasPrefix(to, from+"/") {
 		// A folder cannot be moved into itself.
 		return 0, ErrInvalidKey
@@ -965,6 +982,11 @@ func (s *Store) DeleteObject(p *Principal, bucket, key string) error {
 // ifMatch, when given: otherwise it fails with ErrPrecondition, so a file
 // changed since it was looked at is not deleted unseen.
 func (s *Store) DeleteObjectIf(p *Principal, bucket, key, ifMatch string) error {
+	// Only snapshots knot manages: other files in their folder, from before
+	// it was set aside, can still be removed.
+	if id, _ := splitSnapshotKey(key); id != "" {
+		return ErrSnapshotReadOnly
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	b, err := s.bucketForLocked(p, bucket, AccessWrite)

@@ -202,6 +202,11 @@ type Store struct {
 	audience audience      // buckets as they were before a change, for change notices
 	writeSeq atomic.Uint64 // counts changes to records, so a check can tell the store was busy
 	damaged  atomic.Bool   // a write failed after memory was updated: statistics need recounting
+
+	// snapLocks holds a *sync.Mutex by bucket id: managed snapshots and
+	// restores of a bucket take turns. now is the clock they go by.
+	snapLocks sync.Map
+	now       func() time.Time
 }
 
 var (
@@ -248,6 +253,7 @@ func Open(cfg Config) (*Store, error) {
 		sweepKick:   make(chan struct{}, 1),
 		bcKick:      make(chan struct{}, 1),
 		stop:        make(chan struct{}),
+		now:         time.Now,
 	}
 
 	for _, d := range []string{"meta", "tmp", "multipart"} {
@@ -294,11 +300,12 @@ func Open(cfg Config) (*Store, error) {
 		queued = append(queued, name)
 	}
 	s.fetcher = newFetcher(s)
-	s.wg.Add(4)
+	s.wg.Add(5)
 	go s.maintenance()
 	go s.broadcaster()
 	go s.sweeper()
 	go s.refetcher()
+	go s.snapshotScheduler()
 	for _, name := range queued {
 		s.kickSweep(name)
 	}
@@ -406,6 +413,7 @@ func (s *Store) noteChanged(buckets []*Bucket, objects []*Object) {
 		s.chBuckets[b.Id] = nil
 	}
 	for _, o := range objects {
+		key := changeName(o.Key)
 		keys, seen := s.chBuckets[o.BucketId]
 		switch {
 		case seen && keys == nil:
@@ -414,13 +422,13 @@ func (s *Store) noteChanged(buckets []*Bucket, objects []*Object) {
 			keys = map[string]string{}
 			s.chBuckets[o.BucketId] = keys
 		}
-		if w, ok := keys[o.Key]; ok {
+		if w, ok := keys[key]; ok {
 			if w != o.Writer {
-				keys[o.Key] = "" // more than one writer: no one's alone
+				keys[key] = "" // more than one writer: no one's alone
 			}
 			continue
 		}
-		keys[o.Key] = o.Writer
+		keys[key] = o.Writer
 		s.chKeys++
 	}
 	if s.chKeys > changeMaxKeys {
@@ -541,7 +549,19 @@ func bucketNewer(a, b *Bucket) bool {
 	}
 	// Servers renaming the same version (see applyBucketLocked) can choose
 	// different names, as each knows of different names taken.
-	return a.Name > b.Name
+	if a.Name != b.Name {
+		return a.Name > b.Name
+	}
+	// Changes servers derive by themselves from one version, dropping a
+	// deleted user's grant (see DeleteUser) and noting how a scheduled
+	// snapshot went (see noteRun), can bear one stamp.
+	if len(a.Grants) != len(b.Grants) {
+		return len(a.Grants) < len(b.Grants)
+	}
+	if len(a.Schedules) == 0 && len(b.Schedules) == 0 {
+		return false
+	}
+	return bytes.Compare(encodeRecord(a.Schedules), encodeRecord(b.Schedules)) > 0
 }
 
 // objectNewer reports whether a should replace b: the later update.
@@ -990,6 +1010,10 @@ func (s *Store) applyBucketLocked(b *Bucket) (*Bucket, []*Bucket, error) {
 	return next, renamed, nil
 }
 
+// errSkipOp, from an objectOp's pre, leaves the record as it is and carries
+// on with the other changes.
+var errSkipOp = errors.New("change not needed")
+
 // objectOp is one change to an object record.
 type objectOp struct {
 	obj *Object
@@ -1148,7 +1172,9 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 		return applied{}, err
 	}
 	if op.pre != nil {
-		if err := op.pre(txn, cur); err != nil {
+		if err := op.pre(txn, cur); errors.Is(err, errSkipOp) {
+			return applied{}, nil
+		} else if err != nil {
 			return applied{}, err
 		}
 		// A write made from what is here now replaces it. It was stamped as

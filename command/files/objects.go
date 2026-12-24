@@ -154,6 +154,37 @@ func listAll(ctx context.Context, client *apiclient.ApiClient, bucket, prefix, d
 	}
 }
 
+// listFiles lists every file below prefix, passing over the bucket's snapshots
+// unless prefix is in them: they can hold many times the files the bucket has.
+func listFiles(ctx context.Context, client *apiclient.ApiClient, bucket, prefix string) ([]apiclient.FileObjectInfo, error) {
+	if prefix != "" {
+		objects, _, err := listAll(ctx, client, bucket, prefix, "")
+		return objects, err
+	}
+	var objects []apiclient.FileObjectInfo
+	for after := ""; ; {
+		list, err := client.ListFileObjects(ctx, bucket, "", "", after, 1000)
+		if err != nil {
+			return nil, apiError(err)
+		}
+		for _, o := range list.Objects {
+			if !apiclient.InFileSnapshots(o.Key) {
+				objects = append(objects, o)
+			}
+		}
+		if !list.IsTruncated {
+			return objects, nil
+		}
+		if list.Next == "" || list.Next <= after {
+			return nil, fmt.Errorf("listing %s did not advance", bucket)
+		}
+		after = list.Next
+		if strings.HasPrefix(after, apiclient.FileSnapshotsFolder) {
+			after = apiclient.FileSnapshotsFolder + "\U0010FFFF" // past them all
+		}
+	}
+}
+
 var catCmd = &cli.Command{
 	Name:        "cat",
 	Usage:       "Write files to stdout",
@@ -193,7 +224,7 @@ var rmCmd = &cli.Command{
 	Name:        "rm",
 	Aliases:     []string{"delete"},
 	Usage:       "Delete files",
-	Description: `Delete bucket files: knot file rm bucket:path/file.txt. A path may hold wildcards, quoted: 'bucket:logs/*.tmp'. -r deletes a folder and everything below it; bucket: with -r empties the bucket (it stays: see knot file bucket delete).`,
+	Description: `Delete bucket files: knot file rm bucket:path/file.txt. A path may hold wildcards, quoted: 'bucket:logs/*.tmp'. -r deletes a folder and everything below it; bucket: with -r empties the bucket (it stays: see knot file bucket delete), but for its snapshots (see knot file snapshot delete).`,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{Name: "recursive", Aliases: []string{"r"}, Usage: "Delete folders, with everything below them."},
 	},

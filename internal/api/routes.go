@@ -112,6 +112,13 @@ func ApiRoutes(router *http.ServeMux) {
 	router.HandleFunc("DELETE /api/files/uploads/{bucket}/{key...}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleAbortFileUpload)))
 	router.HandleFunc("POST /api/files/move", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleMoveFileObjects)))
 	router.HandleFunc("POST /api/files/snapshot", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleSnapshotFileFolder)))
+	router.HandleFunc("GET /api/files/snapshots/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(rest.Gzip(HandleListFileSnapshots))))
+	router.HandleFunc("POST /api/files/snapshots/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleTakeFileSnapshot)))
+	router.HandleFunc("POST /api/files/snapshots/{bucket}/restore", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleRestoreFileSnapshot)))
+	router.HandleFunc("DELETE /api/files/snapshots/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleDeleteFileSnapshot)))
+	router.HandleFunc("GET /api/files/snapshot-schedules/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleListFileSnapshotSchedules)))
+	router.HandleFunc("PUT /api/files/snapshot-schedules/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleSetFileSnapshotSchedule)))
+	router.HandleFunc("DELETE /api/files/snapshot-schedules/{bucket}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleDeleteFileSnapshotSchedule)))
 	router.HandleFunc("DELETE /api/files/objects/{bucket}/{key...}", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleDeleteFileObject)))
 
 	// Tokens

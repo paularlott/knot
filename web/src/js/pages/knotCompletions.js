@@ -346,8 +346,50 @@ export const knotLibraries = [
       {
         "name": "snapshot",
         "signature": "snapshot(source_bucket, source, dest_bucket, dest)",
-        "description": "Copy a folder (\"\" for the whole bucket), as it was at one moment, to a new folder that must not exist, on the server: no content is transferred. Returns files, folders, bytes, taken_at, source_bucket, source and manifest (the .knot-snapshot.json written last, so a folder holding it is a complete snapshot)",
+        "description": "Copy a folder (\"\" for the whole bucket), as it was at one moment, to a new folder that must not exist, on the server: no content is transferred. For snapshots knot lists and restores use take_snapshot. Returns files, folders, bytes, taken_at, source_bucket, source and manifest (the .knot-snapshot.json written last, so a folder holding it is a complete snapshot)",
         "returns": "dict"
+      },
+      {
+        "name": "take_snapshot",
+        "signature": "take_snapshot(bucket, path, timeout)",
+        "description": "Take a snapshot of a folder (\"\" for the whole bucket), as it is at one moment, kept in the bucket's read-only .snapshots folder. Counts in full towards the owner's quota. Returns {id, path, folder, taken_at, files, folders, bytes, kind, taken_by, complete}; kind is \"user\", \"scheduled\" or \"restore\" (before a restore)",
+        "returns": "dict"
+      },
+      {
+        "name": "list_snapshots",
+        "signature": "list_snapshots(bucket, path)",
+        "description": "The snapshots of a folder and those below it (\"\" for every one in the bucket), newest first, as take_snapshot returns them",
+        "returns": "list of dicts"
+      },
+      {
+        "name": "restore_snapshot",
+        "signature": "restore_snapshot(bucket, id, timeout)",
+        "description": "Make the folder a snapshot is of exactly what it was then; files added since are removed. A snapshot of the folder as it is now is taken first. Returns {snapshot, before, written, removed, kept}; before is None when nothing needed taking",
+        "returns": "dict"
+      },
+      {
+        "name": "delete_snapshot",
+        "signature": "delete_snapshot(bucket, id)",
+        "description": "Delete a snapshot (the bucket's owner and file storage managers only)",
+        "returns": "bool"
+      },
+      {
+        "name": "list_snapshot_schedules",
+        "signature": "list_snapshot_schedules(bucket)",
+        "description": "The bucket's snapshot schedules, {path, every, keep, set_by, set_at, next_run, last_run, last_result, last_error, last_snapshot}",
+        "returns": "list of dicts"
+      },
+      {
+        "name": "set_snapshot_schedule",
+        "signature": "set_snapshot_schedule(bucket, path, every, keep)",
+        "description": "Snapshot a folder (\"\" for the whole bucket) on a schedule, replacing any it has: every is \"hourly\", \"daily\" (default) or \"weekly\", in UTC; keep is how many scheduled snapshots to keep, 1 to 168 (default 7). The bucket's owner and file storage managers only. Returns the schedule",
+        "returns": "dict"
+      },
+      {
+        "name": "remove_snapshot_schedule",
+        "signature": "remove_snapshot_schedule(bucket, path)",
+        "description": "Stop snapshotting a folder on a schedule; the snapshots it took stay",
+        "returns": "bool"
       },
       {
         "name": "set_attrs",

@@ -92,6 +92,11 @@ const (
 	AuditEventBucketTransfer = "Bucket Transfer"
 	AuditEventBucketRename   = "Bucket Rename"
 
+	AuditEventBucketSnapshot         = "Bucket Snapshot"
+	AuditEventBucketSnapshotRestore  = "Bucket Snapshot Restore"
+	AuditEventBucketSnapshotDelete   = "Bucket Snapshot Delete"
+	AuditEventBucketSnapshotSchedule = "Bucket Snapshot Schedule"
+
 	// Backup and restore
 	AuditEventBackup  = "Backup"
 	AuditEventRestore = "Restore"

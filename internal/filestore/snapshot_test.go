@@ -179,7 +179,7 @@ func TestSnapshotTakeBackLeavesLaterWrites(t *testing.T) {
 	put(t, s, alice, "src", "proj/a", "a")
 	put(t, s, alice, "src", "proj/b", "b")
 
-	_, written, err := s.snapshotOnce(alice, "src", "proj", "src", "snap", 0)
+	_, _, written, err := s.snapshotOnce(alice, "src", "proj", "src", "snap", 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

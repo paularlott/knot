@@ -78,13 +78,15 @@ func limitToSpace(p *filestore.Principal, space *model.Space, restricted bool) {
 func filesError(w http.ResponseWriter, r *http.Request, err error) {
 	status := http.StatusInternalServerError
 	switch {
-	case errors.Is(err, filestore.ErrNoSuchBucket), errors.Is(err, filestore.ErrNoSuchKey), errors.Is(err, filestore.ErrNoSuchUpload):
+	case errors.Is(err, filestore.ErrNoSuchBucket), errors.Is(err, filestore.ErrNoSuchKey), errors.Is(err, filestore.ErrNoSuchUpload),
+		errors.Is(err, filestore.ErrSnapshotEmpty), errors.Is(err, filestore.ErrNoSuchSnapshot), errors.Is(err, filestore.ErrNoSuchSchedule):
 		status = http.StatusNotFound
 	case errors.Is(err, filestore.ErrAccessDenied), errors.Is(err, filestore.ErrCannotOwn), errors.Is(err, filestore.ErrBucketLimit),
 		errors.Is(err, filestore.ErrCannotShare), errors.Is(err, filestore.ErrCannotTransfer):
 		status = http.StatusForbidden
 	case errors.Is(err, filestore.ErrBucketExists), errors.Is(err, filestore.ErrBucketNotEmpty), errors.Is(err, filestore.ErrTransferNameTaken),
-		errors.Is(err, filestore.ErrDestinationExists), errors.Is(err, filestore.ErrContentNotHeld), errors.Is(err, filestore.ErrSnapshotChanged):
+		errors.Is(err, filestore.ErrDestinationExists), errors.Is(err, filestore.ErrContentNotHeld), errors.Is(err, filestore.ErrSnapshotChanged),
+		errors.Is(err, filestore.ErrSnapshotIncomplete), errors.Is(err, filestore.ErrTooManySchedules):
 		status = http.StatusConflict
 	case errors.Is(err, filestore.ErrQuotaExceeded):
 		status = http.StatusRequestEntityTooLarge
@@ -94,7 +96,8 @@ func filesError(w http.ResponseWriter, r *http.Request, err error) {
 		errors.Is(err, filestore.ErrBucketNamespace), errors.Is(err, filestore.ErrUsernameUnusable), errors.Is(err, filestore.ErrRecipientCannotOwn),
 		errors.Is(err, filestore.ErrInvalidKey), errors.Is(err, filestore.ErrInvalidGrant), errors.Is(err, filestore.ErrTooManyGrants),
 		errors.Is(err, filestore.ErrMetadataTooLarge), errors.Is(err, filestore.ErrInvalidMetadata), errors.Is(err, filestore.ErrContentMismatch), errors.Is(err, io.ErrUnexpectedEOF),
-		errors.Is(err, filestore.ErrInvalidCursor), errors.Is(err, filestore.ErrInvalidPart):
+		errors.Is(err, filestore.ErrInvalidCursor), errors.Is(err, filestore.ErrInvalidPart),
+		errors.Is(err, filestore.ErrSnapshotPath), errors.Is(err, filestore.ErrInvalidSchedule):
 		status = http.StatusBadRequest
 	case errors.Is(err, filestore.ErrUnavailable):
 		status = http.StatusServiceUnavailable

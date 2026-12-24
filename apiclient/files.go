@@ -185,6 +185,99 @@ type FileSnapshot struct {
 	Manifest string `json:"manifest" msgpack:"manifest"`
 }
 
+// FileSnapshotsFolder is where a bucket keeps its managed snapshots. It is
+// read-only, and no part of the bucket's own files.
+const FileSnapshotsFolder = ".snapshots/"
+
+// InFileSnapshots reports whether a key is in that folder, or names it.
+func InFileSnapshots(key string) bool {
+	return strings.HasPrefix(key+"/", FileSnapshotsFolder)
+}
+
+// FileManagedSnapshot is a snapshot knot keeps in a bucket.
+type FileManagedSnapshot struct {
+	Id      string    `json:"id" msgpack:"id"`
+	Folder  string    `json:"folder" msgpack:"folder"` // where its files are, ending in /
+	Path    string    `json:"path" msgpack:"path"`     // the folder it is of, "" for the whole bucket
+	TakenAt time.Time `json:"taken_at" msgpack:"taken_at"`
+	Files   int       `json:"files" msgpack:"files"`
+	Folders int       `json:"folders" msgpack:"folders"`
+	Bytes   int64     `json:"bytes" msgpack:"bytes"`
+	// Kind is user, scheduled, or restore for one taken of what a restore was
+	// about to replace.
+	Kind      string `json:"kind" msgpack:"kind"`
+	TakenById string `json:"taken_by_id,omitempty" msgpack:"taken_by_id,omitempty"`
+	TakenBy   string `json:"taken_by,omitempty" msgpack:"taken_by,omitempty"`
+	// Complete is false while it is being made or deleted, or when it was
+	// only partly made: its files, folders, bytes and taken_by aren't known.
+	Complete bool `json:"complete" msgpack:"complete"`
+}
+
+// FileManagedSnapshotList is a page of snapshots, newest first. Next
+// continues it, "" at the end.
+type FileManagedSnapshotList struct {
+	Snapshots []FileManagedSnapshot `json:"snapshots" msgpack:"snapshots"`
+	Total     int                   `json:"total" msgpack:"total"`
+	Next      string                `json:"next,omitempty" msgpack:"next,omitempty"`
+}
+
+// FileTakeSnapshotRequest takes a snapshot of a folder, "" for the whole bucket.
+type FileTakeSnapshotRequest struct {
+	Path string `json:"path" msgpack:"path"`
+}
+
+// FileRestoreSnapshotRequest restores a snapshot over the folder it is of.
+type FileRestoreSnapshotRequest struct {
+	Id string `json:"id" msgpack:"id"`
+}
+
+// FileRestoreSnapshotResponse says what a restore did.
+type FileRestoreSnapshotResponse struct {
+	Snapshot FileManagedSnapshot `json:"snapshot" msgpack:"snapshot"`
+	// Before is the snapshot taken first of the folder as it was, absent when
+	// it was empty or already the same as the snapshot.
+	Before  *FileManagedSnapshot `json:"before,omitempty" msgpack:"before,omitempty"`
+	Written int                  `json:"written" msgpack:"written"`
+	Removed int                  `json:"removed" msgpack:"removed"`
+	Kept    int                  `json:"kept" msgpack:"kept"` // files others changed as it ran, left alone
+}
+
+// FileRestoreStopped is the error of a restore that failed part way.
+type FileRestoreStopped struct {
+	Error  string `json:"error" msgpack:"error"`
+	Before string `json:"before,omitempty" msgpack:"before,omitempty"` // id of the snapshot to go back to
+}
+
+// FileSnapshotScheduleRequest sets how often a folder, "" for the whole
+// bucket, is snapshotted: every is hourly, daily (the default) or weekly, and
+// keep how many scheduled snapshots are kept, 7 by default.
+type FileSnapshotScheduleRequest struct {
+	Path  string `json:"path" msgpack:"path"`
+	Every string `json:"every,omitempty" msgpack:"every,omitempty"`
+	Keep  int    `json:"keep,omitempty" msgpack:"keep,omitempty"`
+}
+
+// FileSnapshotSchedule is a folder's schedule and how its last run went.
+type FileSnapshotSchedule struct {
+	Path    string    `json:"path" msgpack:"path"`
+	Every   string    `json:"every" msgpack:"every"`
+	Keep    int       `json:"keep" msgpack:"keep"`
+	SetBy   string    `json:"set_by,omitempty" msgpack:"set_by,omitempty"`
+	SetAt   time.Time `json:"set_at" msgpack:"set_at"`
+	NextRun time.Time `json:"next_run" msgpack:"next_run"`
+	// The last run, absent before the first: LastResult is taken, unchanged,
+	// empty or failed, with LastError saying why. LastSnapshot is the id of
+	// the last snapshot taken, which may since have been deleted.
+	LastRun      *time.Time `json:"last_run,omitempty" msgpack:"last_run,omitempty"`
+	LastResult   string     `json:"last_result,omitempty" msgpack:"last_result,omitempty"`
+	LastError    string     `json:"last_error,omitempty" msgpack:"last_error,omitempty"`
+	LastSnapshot string     `json:"last_snapshot,omitempty" msgpack:"last_snapshot,omitempty"`
+}
+
+type FileSnapshotScheduleList struct {
+	Schedules []FileSnapshotSchedule `json:"schedules" msgpack:"schedules"`
+}
+
 // FileShareTargets lists who a bucket can be shared with.
 type FileShareTargets struct {
 	Users  []FileShareUser  `json:"users" msgpack:"users"`
@@ -460,6 +553,37 @@ func (c *ApiClient) MoveFileObjects(ctx context.Context, req FileMoveRequest) (i
 func (c *ApiClient) SnapshotFileFolder(ctx context.Context, req FileSnapshotRequest) (*FileSnapshot, error) {
 	response := &FileSnapshot{}
 	_, err := c.httpClient.Post(ctx, "/api/files/snapshot", &req, response, 200)
+	return response, err
+}
+
+// TakeFileSnapshot takes a snapshot knot keeps in the bucket, of a folder or,
+// with path "", all of it. Like the two below it can take a while for very
+// many files, so only ctx bounds it.
+func (c *ApiClient) TakeFileSnapshot(ctx context.Context, bucket, path string) (*FileManagedSnapshot, error) {
+	response := &FileManagedSnapshot{}
+	_, err := c.httpClient.Post(rest.WithoutTimeout(ctx), "/api/files/snapshots/"+url.PathEscape(bucket), &FileTakeSnapshotRequest{Path: path}, response, 201)
+	return response, err
+}
+
+// RestoreFileSnapshot makes the folder a snapshot is of what it was then.
+func (c *ApiClient) RestoreFileSnapshot(ctx context.Context, bucket, id string) (*FileRestoreSnapshotResponse, error) {
+	response := &FileRestoreSnapshotResponse{}
+	_, err := c.httpClient.Post(rest.WithoutTimeout(ctx), "/api/files/snapshots/"+url.PathEscape(bucket)+"/restore", &FileRestoreSnapshotRequest{Id: id}, response, 200)
+	return response, err
+}
+
+// DeleteFileSnapshot deletes a snapshot.
+func (c *ApiClient) DeleteFileSnapshot(ctx context.Context, bucket, id string) error {
+	_, err := c.httpClient.Delete(rest.WithoutTimeout(ctx), "/api/files/snapshots/"+url.PathEscape(bucket)+"?id="+url.QueryEscape(id), nil, nil, 200)
+	return err
+}
+
+// ListFileSnapshots lists a page of the snapshots of a folder and those below
+// it, "" for all in the bucket, newest first.
+func (c *ApiClient) ListFileSnapshots(ctx context.Context, bucket, path, after string, limit int) (*FileManagedSnapshotList, error) {
+	q := url.Values{"path": {path}, "after": {after}, "limit": {strconv.Itoa(limit)}}
+	response := &FileManagedSnapshotList{}
+	_, err := c.httpClient.Get(ctx, "/api/files/snapshots/"+url.PathEscape(bucket)+"?"+q.Encode(), response)
 	return response, err
 }
 
