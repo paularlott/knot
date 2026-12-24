@@ -412,7 +412,7 @@ func ensureSnapshot(ctx context.Context, c *apiclient.ApiClient, from string, re
 	exists := func() (bool, error) {
 		list, err := c.ListFileObjectsMarkers(ctx, remote.bucket, prefix, "", "", 1)
 		if err != nil {
-			return false, apiError(err)
+			return false, namedError(remoteName(remote.bucket, prefix), apiError(err))
 		}
 		return len(list.Objects) > 0 || len(list.Prefixes) > 0, nil
 	}
@@ -443,7 +443,7 @@ func ensureSnapshot(ctx context.Context, c *apiclient.ApiClient, from string, re
 		if _, err := c.HeadFileObject(ctx, remote.bucket, prefix+snapshotManifest); err == nil {
 			return nil
 		} else if apiclient.StatusCode(err) != 404 {
-			return apiError(err)
+			return namedError(remoteName(remote.bucket, prefix), apiError(err))
 		}
 		if ok, err := exists(); err != nil {
 			return err

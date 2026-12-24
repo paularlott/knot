@@ -308,11 +308,11 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 	// full names, and refuse a sync of a folder into itself or its own contents.
 	sb, err := client.GetFileBucket(ctx, srcBucket)
 	if err != nil {
-		return apiError(err)
+		return namedError(remoteName(srcBucket, srcPrefix), apiError(err))
 	}
 	db, err := client.GetFileBucket(ctx, dstBucket)
 	if err != nil {
-		return apiError(err)
+		return namedError(remoteName(dstBucket, dstPrefix), apiError(err))
 	}
 	if err := checkNotSnapshots(dstBucket, dstPrefix); err != nil {
 		return err
@@ -331,11 +331,11 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 	}
 	src, srcFiles, err := remoteIndex(ctx, client, srcBucket, srcPrefix, excluded)
 	if err != nil {
-		return err
+		return namedError(remoteName(srcBucket, srcPrefix), err)
 	}
 	dst, dstFiles, err := remoteIndex(ctx, client, dstBucket, dstPrefix, excluded)
 	if err != nil {
-		return err
+		return namedError(remoteName(dstBucket, dstPrefix), err)
 	}
 	var guardErr error
 	if req.del && !req.allowMassDelete && srcFiles == 0 && dstFiles > 1 {
