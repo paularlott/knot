@@ -42,9 +42,10 @@ type baseEntry struct {
 	LocalIno   uint64
 	LocalCtime int64
 	// Held: the bucket was empty as a sync started, so its deletion was not
-	// made here. Refilled: files others put there have been seen since, so
-	// the file is to be sent as a new one (see syncheld.go).
-	Held, Refilled bool
+	// made here; HeldThere, the directory was, so it was not made in the
+	// bucket. Refilled: files others put in the empty side have been seen
+	// since, so the file is to be copied there as a new one (see syncheld.go).
+	Held, Refilled, HeldThere bool
 }
 
 // matchesLocal reports whether the local file is as it was when both sides
@@ -56,13 +57,14 @@ func (b *baseEntry) matchesLocal(l *localFile) bool {
 
 // The flags of a state record: the key is the prefix and the path (as it
 // nearly always is), the checksum is kept as its 32 bytes rather than as
-// text, and the entry is Held and Refilled. A knot from before the last two
-// reads an entry with them as damage, and so deletes nothing.
+// text, and the entry is Held, Refilled and HeldThere. A knot from before the
+// last three reads an entry with one as damage, and so deletes nothing.
 const (
 	baseKeyIsPath byte = 1 << iota
 	baseRawSHA
 	baseHeld
 	baseRefilled
+	baseHeldThere
 )
 
 // baseCodec writes and reads state entries of a bucket folder with prefix.
@@ -82,6 +84,9 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 			}
 			if e.Refilled {
 				flags |= baseRefilled
+			}
+			if e.HeldThere {
+				flags |= baseHeldThere
 			}
 			b = append(b, flags)
 			if flags&baseKeyIsPath == 0 {
@@ -104,11 +109,11 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 		get: func(r *recReader, path string) baseEntry {
 			var e baseEntry
 			flags := r.byte()
-			if flags&^(baseKeyIsPath|baseRawSHA|baseHeld|baseRefilled) != 0 {
+			if flags&^(baseKeyIsPath|baseRawSHA|baseHeld|baseRefilled|baseHeldThere) != 0 {
 				r.bad = true
 				return e
 			}
-			e.Held, e.Refilled = flags&baseHeld != 0, flags&baseRefilled != 0
+			e.Held, e.Refilled, e.HeldThere = flags&baseHeld != 0, flags&baseRefilled != 0, flags&baseHeldThere != 0
 			if flags&baseKeyIsPath != 0 {
 				e.Key = prefix + path
 			} else {
@@ -181,9 +186,11 @@ func (s *syncer) loadBase(bucketName string) error {
 	}
 	for id, e := range held {
 		s.base[id] = &e
-		if e.Held && s.opt.del && !s.opt.allowMassDelete {
-			s.holding[id] = true
-			s.refilled = s.refilled || e.Refilled
+		for _, h := range []*heldSide{&s.heldSide, &s.there} {
+			if *h.mark(&e) && s.opt.del && !s.opt.allowMassDelete {
+				h.holding[id] = true
+				h.refilled = h.refilled || e.Refilled
+			}
 		}
 	}
 	return nil

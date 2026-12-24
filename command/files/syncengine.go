@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -135,13 +136,11 @@ type syncer struct {
 	held     map[string]bool // deletions it refused, not made since, by identity
 	heldKind actKind
 	heldWhy  string
-	// Two ways, the files here held back as the bucket was empty (see
-	// syncheld.go), by identity.
-	holding   map[string]bool
-	refilled  bool      // others have put files in the bucket since
-	release   bool      // it has gone quiet: they are sent
-	changedAt time.Time // when others' changes to the bucket were last seen
-	askedAt   time.Time // when the bucket was last asked for changes
+	// Two ways, the files here held back as the bucket was empty, and those
+	// in the bucket held back as the directory was (see syncheld.go).
+	heldSide
+	there heldSide
+	kept  int // files held back a pass kept beside another version put back
 
 	unsent bool // an upload was left for a later pass
 
@@ -180,7 +179,10 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
-		holding: make(map[string]bool),
+		heldSide: heldSide{del: actDeleteLocal, back: actUpload, holding: make(map[string]bool),
+			empty: "bucket", kept: "here", copied: "uploaded"},
+		there: heldSide{del: actDeleteRemote, back: actDownload, holding: make(map[string]bool),
+			empty: "directory", kept: "in the bucket", copied: "downloaded"},
 	}
 }
 
@@ -540,6 +542,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 
 // scanLocal walks the directory in full.
 func (s *syncer) scanLocal() error {
+	asked := time.Now()
 	local := make(map[string]*localFile)
 	dirs := make(map[string]*localDir)
 	err := filepath.WalkDir(s.opt.dir, func(p string, d fs.DirEntry, err error) error {
@@ -584,8 +587,18 @@ func (s *syncer) scanLocal() error {
 	if err != nil {
 		return err
 	}
+	if s.there.askedAt.IsZero() || !maps.EqualFunc(s.local, local, sameLocal) {
+		s.there.changedAt = time.Now()
+	}
+	s.there.askedAt = asked
 	s.local, s.dirs = local, dirs
 	return nil
+}
+
+// sameLocal reports whether a local file looks the same as when last seen; what
+// this sync does itself is seen as it does it.
+func sameLocal(a, b *localFile) bool {
+	return a == b || (a != nil && b != nil && a.size == b.size && a.mtime.Equal(b.mtime))
 }
 
 // statLocal looks at one path afresh, nil when there is no file to sync there.
@@ -705,15 +718,16 @@ func (s *syncer) unchangedSince(rel string, l *localFile) bool {
 type actKind int
 
 const (
-	actNone         actKind = iota
-	actUpload               // send the local file
-	actDownload             // fetch the bucket's file
-	actDeleteLocal          // remove the local file
-	actDeleteRemote         // remove the bucket's file
-	actConflict             // changed on both sides: keep both
-	actAgree                // the same on both sides: note it in the base
-	actForget               // gone from both sides: drop it from the base
-	actHold                 // gone from the bucket, which was empty: left alone for now
+	actNone          actKind = iota
+	actUpload                // send the local file
+	actDownload              // fetch the bucket's file
+	actDeleteLocal           // remove the local file
+	actDeleteRemote          // remove the bucket's file
+	actConflict              // changed on both sides: keep both
+	actAgree                 // the same on both sides: note it in the base
+	actForget                // gone from both sides: drop it from the base
+	actConflictThere         // as actConflict, the bucket's version going beside the local one
+	actHold                  // gone from the side that was empty: left alone for now
 )
 
 type action struct {
@@ -739,6 +753,19 @@ const (
 	modeToRemote
 	modeToLocal
 )
+
+// planAll decides what files and folders need.
+func (s *syncer) planAll(ids []string) []action {
+	var fileIds, dirIds []string
+	for _, id := range ids {
+		if isDirId(id) {
+			dirIds = append(dirIds, id)
+		} else {
+			fileIds = append(fileIds, id)
+		}
+	}
+	return append(s.plan(fileIds), s.planDirs(dirIds)...)
+}
 
 // plan decides what each path needs.
 func (s *syncer) plan(ids []string) []action {
@@ -807,21 +834,28 @@ func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
 	case l == nil:
 		// Deleted here.
 		if remoteIsBase {
-			if s.opt.del {
-				return actDeleteRemote
-			}
-			return actDownload // put back
+			return s.gone(&s.there, b)
 		}
 		return actDownload // changed there since: the change wins
 	case r == nil:
 		// Deleted there.
 		if localIsBase {
-			return s.goneThere(b)
+			return s.gone(&s.heldSide, b)
 		}
 		return actUpload // changed here since: the change wins
 	case localIsBase && !remoteIsBase:
+		if s.holds(&s.heldSide, b) {
+			return actConflict // the version put back is not a change to pass on
+		}
 		return actDownload
 	case remoteIsBase && !localIsBase:
+		if s.holds(&s.there, b) {
+			// Not before it is quiet: the file can be half written.
+			if !s.there.release {
+				return actHold
+			}
+			return actConflictThere
+		}
 		return actUpload
 	}
 	return actConflict
@@ -883,7 +917,11 @@ func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 		switch {
 		case s.opt.allowMassDelete:
 		case s.opt.mode == modeTwoWay && len(s.remote) == 0 && len(s.local) > 0:
-			s.hold(plan)
+			s.hold(&s.heldSide, plan)
+		case s.opt.mode == modeTwoWay:
+			if s.opt.replaced || len(s.local) == 0 {
+				s.hold(&s.there, plan)
+			}
 		case s.opt.replaced:
 			s.heldKind, s.heldWhy = actDeleteRemote, s.opt.dir+" was replaced or unmounted"
 		case len(s.local) == 0:
@@ -969,22 +1007,14 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		}
 	}
 	sort.Strings(ids)
-
-	var fileIds, dirIds []string
-	for _, id := range ids {
-		if isDirId(id) {
-			dirIds = append(dirIds, id)
-		} else {
-			fileIds = append(fileIds, id)
-		}
-	}
-	s.noteRefill()
-	plan := append(s.plan(fileIds), s.planDirs(dirIds)...)
+	s.noteRefill(&s.heldSide)
+	s.noteRefill(&s.there)
+	plan := s.planAll(ids)
 	plan, guardErr := s.guardDeletes(plan)
-	guardErr = errors.Join(guardErr, s.noteHeld(plan))
-	// What is held is on disk before anything is sent: with a file in the
-	// bucket, a start that did not know would delete the rest.
-	if len(s.holding) > 0 {
+	guardErr = errors.Join(guardErr, s.noteHeld(&s.heldSide, plan), s.noteHeld(&s.there, plan))
+	// What is held is on disk before anything is copied: with a file on the
+	// empty side, a start that did not know would delete the rest.
+	if len(s.holding)+len(s.there.holding) > 0 {
 		if err := s.saveBase(); err != nil {
 			return err
 		}
@@ -1012,7 +1042,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 			} else {
 				transfers = append(transfers, a)
 			}
-		case actUpload:
+		case actUpload, actConflictThere:
 			transfers = append(transfers, a)
 		case actDeleteLocal, actDeleteRemote:
 			deletes = append(deletes, a)
@@ -1044,7 +1074,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		}
 	}
 	errs = append(errs, s.applyDirs(ctx, dirs)...)
-	s.reportReleased()
+	s.reportHeld()
 	if err := s.saveBase(); err != nil {
 		errs = append(errs, err)
 	}
@@ -1122,6 +1152,8 @@ func (s *syncer) apply(ctx context.Context, a action) error {
 		return s.deleteRemote(ctx, a)
 	case actConflict:
 		return s.conflict(ctx, a)
+	case actConflictThere:
+		return s.conflictThere(ctx, a)
 	}
 	return nil
 }
@@ -1359,7 +1391,13 @@ func (s *syncer) download(ctx context.Context, a action) error {
 	if !s.unchangedSince(rel, a.l) {
 		return nil
 	}
-	n, err := fetchFile(ctx, s.client, s.opt.bucket, r.key, local)
+	n, err := fetchFile(ctx, s.client, s.opt.bucket, r.key, local, func() bool {
+		return s.checkRoot() == nil && s.unchangedSince(rel, a.l)
+	})
+	if errors.Is(err, errChangedHere) {
+		s.log.Debug("changed here meanwhile: looking again", "file", rel)
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -1487,7 +1525,14 @@ func (s *syncer) conflict(ctx context.Context, a action) error {
 	if err := os.Rename(from, to); err != nil {
 		return err
 	}
-	s.log.Warn("conflict: changed on both sides; the local version is kept beside it", "file", rel, "local_version", aside)
+	if a.b != nil && s.holds(&s.heldSide, a.b) {
+		s.log.Warn("held back, and another version was put in the bucket: the local version is kept beside it", "file", rel, "local_version", aside)
+		s.mu.Lock()
+		s.kept++
+		s.mu.Unlock()
+	} else {
+		s.log.Warn("conflict: changed on both sides; the local version is kept beside it", "file", rel, "local_version", aside)
+	}
 
 	moved := &localFile{rel: aside, size: a.l.size, mtime: a.l.mtime, mode: a.l.mode, link: a.l.link, target: a.l.target, sha: a.l.sha, stamp: a.l.stamp}
 	asideId := s.identity(aside)

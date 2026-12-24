@@ -174,13 +174,11 @@ func TestHeldFilesChange(t *testing.T) {
 	putRemote(t, r.client, "sync-test", "md/"+rigFile(4), "older")
 	edit(4, "newer here")
 	r.held(r.step(), again, files-5)
-	if c := readLocal(t, filepath.Join(r.dir, rigFile(3))); c != "older" {
-		t.Errorf("a file back in another version is %q", c)
-	}
-	r.want(files, 5) // both versions of the one changed on both sides
+	r.both(rigFile(3), "older", "3")
+	r.want(files+1, 6) // both versions of the two put back otherwise
 	r.quiet()
 	r.ok(r.step())
-	r.want(files, files)
+	r.want(files+1, files+1)
 	for _, i := range []int{1, 2} {
 		if _, ok := remoteContent(t, r.client, "sync-test", "md/"+rigFile(i)); ok {
 			t.Errorf("%s came back", rigFile(i))
@@ -330,20 +328,19 @@ func TestHeldFilesWatchRestore(t *testing.T) {
 		t.Errorf("a flush with files held: %v after %s", err, time.Since(began))
 	}
 	m.StopAll()
-	if n := len(localFiles(t, dir)); n != files || remote() != older {
+	if n := len(localFiles(t, dir)); n != files+1 || remote() != older+1 {
 		t.Fatalf("stopped part way: %d files here, %d there", n, remote())
 	}
 
 	m, _ = start()
 	defer m.StopAll()
-	waitUntil(t, "the files held back sent", func() bool { return remote() == files })
+	waitUntil(t, "the files held back sent", func() bool { return remote() == files+1 })
 	waitUntil(t, "a clear status", func() bool { return jobState(m, "p", "a").Error == "" })
-	if n := len(localFiles(t, dir)); n != files {
+	if n := len(localFiles(t, dir)); n != files+1 {
 		t.Errorf("%d files here", n)
 	}
-	if c := readLocal(t, filepath.Join(dir, rigFile(older-1))); c != "old" {
-		t.Errorf("the restored version was not brought here: %q", c)
-	}
+	// The one edited since the snapshot is kept beside the restored version.
+	(&deleteRig{t: t, client: client, dir: dir}).both(rigFile(older-1), "old", "newer")
 }
 
 // Snapshots in a bucket do not fill it.
