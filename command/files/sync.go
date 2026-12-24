@@ -193,9 +193,14 @@ func runEngineOnce(ctx context.Context, client *apiclient.ApiClient, opt syncOpt
 		return err
 	}
 	// The change feed gives a cursor to follow the bucket by; a single pass
-	// lists it.
-	if err := s.loadRemote(ctx, opt.watching); err != nil {
+	// lists it, unless it has files held back.
+	if err := s.loadRemote(ctx, opt.watching || len(s.holding) > 0); err != nil {
 		return err
+	}
+	if !opt.watching && !opt.dryRun {
+		if err := s.waitQuiet(ctx); err != nil {
+			return err
+		}
 	}
 	// A directory a dry run down would make does not exist yet.
 	var w dirwatch.Watcher
