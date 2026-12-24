@@ -66,7 +66,7 @@ type Job struct {
 	// NoDefaultExcludes syncs version control folders (.git) and editor
 	// scratch files too.
 	NoDefaultExcludes bool `toml:"no_default_excludes" yaml:"no_default_excludes" json:"no_default_excludes,omitempty" msgpack:"no_default_excludes,omitempty"`
-	// AllowMassDelete lets a pass delete most of a side's files.
+	// AllowMassDelete lets the job delete files when the other side is empty.
 	AllowMassDelete bool `toml:"allow_mass_delete" yaml:"allow_mass_delete" json:"allow_mass_delete,omitempty" msgpack:"allow_mass_delete,omitempty"`
 }
 

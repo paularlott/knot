@@ -186,14 +186,6 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 				settle = time.After(settleTime)
 			}
 
-		case <-s.quietC:
-			// The bucket is asked too: its deletions may go on unseen, with
-			// the event stream down.
-			s.quiet, s.quietC, remoteDue = true, nil, watchRemote
-			if settle == nil {
-				settle = time.After(settleTime)
-			}
-
 		case <-tick.C:
 			every := pollDown
 			if live.Load() {
@@ -209,6 +201,10 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 			if w != nil && w.TakeLost() {
 				s.log.Debug("file system events were lost: looking at every file")
 				rescan = true
+			}
+			if err := s.checkRoot(); errors.Is(err, errRootChanged) {
+				s.log.WithError(err).Warn("starting the sync again, deleting nothing for what is missing")
+				return err
 			}
 			if (remoteDue || rescan) && settle == nil {
 				settle = time.After(0)
@@ -240,10 +236,9 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 				retryIn = 0
 				continue
 			}
-			before := s.refused
 			err = s.pass(ctx, ids)
-			// A refusal is reported once while it stays the same.
-			if err != nil && ctx.Err() == nil && (worthRetrying(err) || before == nil || err.Error() != before.Error()) {
+			// Deletions refused were reported by the first pass.
+			if worthRetrying(err) && ctx.Err() == nil {
 				s.log.WithError(err).Warn("sync pass incomplete")
 			}
 			s.passed(s.report(), err)
@@ -266,7 +261,7 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 }
 
 // worthRetrying says whether a pass that ended with err has more to do than
-// deletions it refused as too many, which wait on the user, not on time.
+// deletions it refused, which wait on the user, not on time.
 func worthRetrying(err error) bool {
 	if err == nil {
 		return false
@@ -285,9 +280,9 @@ func worthRetrying(err error) bool {
 
 // flushLocal sends what changed locally and has not been synced: the
 // changes seen and, looking at every file, any the watcher has not told of
-// yet (FSEvents reports a moment late). It returns nil only once nothing is
-// left to do: deletions that wait are waited for, and those refused are an
-// error.
+// yet (FSEvents reports a moment late). An upload that found the file
+// changed in the bucket is made again; nil is returned only once every
+// change went.
 func (s *syncer) flushLocal(ctx context.Context, w dirwatch.Watcher, fsEvents <-chan dirwatch.Event, dirty map[string]string) error {
 	for drained := false; !drained; {
 		select {
@@ -303,26 +298,16 @@ func (s *syncer) flushLocal(ctx context.Context, w dirwatch.Watcher, fsEvents <-
 	}
 	for again := false; ; again = true {
 		s.unsent = false
-		if _, _, err := s.gather(ctx, dirty, true, again && s.opt.mode != modeUp); err != nil {
+		if _, _, err := s.gather(ctx, dirty, true, again); err != nil {
 			return err
 		}
 		err := s.pass(ctx, nil)
 		s.passed(s.report(), err)
-		switch {
-		case err != nil:
+		if err != nil || !s.unsent {
 			return err
-		case s.unsent && again:
-			return errors.New("files kept changing in the bucket: not every local change was sent")
-		case !s.unsent && !s.deletesWaiting():
-			return nil
 		}
-		// Look again, at the bucket too, once deletions have had the time
-		// to end.
-		select {
-		case <-ctx.Done():
-			return fmt.Errorf("changes still waiting to be synced: %w", ctx.Err())
-		case <-time.After(deleteQuiet):
-			s.quiet = true
+		if again {
+			return errors.New("files kept changing in the bucket: not every local change was sent")
 		}
 	}
 }
@@ -359,8 +344,8 @@ func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, re
 			dirty[id] = rel
 		}
 	}
-	// Deletions not made are looked at with every pass.
-	for id := range s.undeleted {
+	// Deletions held are looked at with every pass, and so reported.
+	for id := range s.held {
 		seen[id] = true
 	}
 	for id, rel := range dirty {

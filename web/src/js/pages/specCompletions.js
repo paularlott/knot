@@ -489,7 +489,7 @@ export const syncSpecCompletions = [
     value: "allow_mass_delete: true",
     meta: "sync",
     score: 861,
-    docHTML: docs("allow_mass_delete", "Let a pass delete most of a side's files, which is otherwise refused."),
+    docHTML: docs("allow_mass_delete", "Delete files even when the other side is empty, which is otherwise refused when the sync starts."),
   },
 ];
 
