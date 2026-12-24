@@ -43,6 +43,8 @@ Download: knot file sync b1:site ./site
 
 Between buckets, on the server: knot file sync b1:site b2:backup (a snapshot's manifest is left out)
 
+A whole bucket's snapshots, in its .snapshots folder, are left out, as is a local folder of that name at the top. A folder in .snapshots can be synced from, but not to or two ways.
+
 Files are compared by size and SHA-256 checksum, so unchanged files are never transferred; modification times are kept. With --delete, files at the destination that are not in the source are removed. A file renamed or copied within a bucket is not sent again: its content is copied, or reused if the bucket held it until moments ago.
 
 With --watch the sync keeps running and makes each change as it happens: local changes are seen as they are made, and the bucket's through the server's live updates.
@@ -268,7 +270,7 @@ func (c syncCounts) report(l logger.Logger, dryRun bool) {
 // many are files, without those left out: the excluded, the folder's own
 // marker and a snapshot's manifest, which is of that folder only.
 func remoteIndex(ctx context.Context, client *apiclient.ApiClient, bucket, prefix string, excluded func(rel string, isDir bool) bool) (map[string]apiclient.FileObjectInfo, int, error) {
-	objects, _, err := listAll(ctx, client, bucket, prefix, "")
+	objects, err := listFiles(ctx, client, bucket, prefix)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -307,11 +309,21 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 	if err != nil {
 		return apiError(err)
 	}
-	if sb.Name == db.Name && (strings.HasPrefix(srcPrefix, dstPrefix) || strings.HasPrefix(dstPrefix, srcPrefix)) {
+	if err := checkNotSnapshots(dstBucket, dstPrefix); err != nil {
+		return err
+	}
+	// A snapshot is no part of the whole bucket it is in.
+	restoring := dstPrefix == "" && apiclient.InFileSnapshots(srcPrefix)
+	if sb.Name == db.Name && !restoring && (strings.HasPrefix(srcPrefix, dstPrefix) || strings.HasPrefix(dstPrefix, srcPrefix)) {
 		return fmt.Errorf("%s and %s overlap", remoteName(srcBucket, srcPrefix), remoteName(dstBucket, dstPrefix))
 	}
 
-	excluded := excludes.Compile(req.excludes)
+	patterns := excludes.Compile(req.excludes)
+	excluded := func(rel string, isDir bool) bool {
+		// As with a directory, a whole bucket's snapshots are left out, and
+		// what has their name on the other side.
+		return (srcPrefix == "" || dstPrefix == "") && apiclient.InFileSnapshots(rel) || patterns(rel, isDir)
+	}
 	src, srcFiles, err := remoteIndex(ctx, client, srcBucket, srcPrefix, excluded)
 	if err != nil {
 		return err

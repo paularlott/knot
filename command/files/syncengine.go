@@ -215,6 +215,11 @@ func (s *syncer) excluded(rel string, isDir bool) bool {
 			}
 		}
 	}
+	// A whole bucket's snapshots are no part of it, nor is a local folder of
+	// that name, which could not be sent.
+	if s.opt.prefix == "" && apiclient.InFileSnapshots(s.identity(rel)) {
+		return true
+	}
 	return internalName(path.Base(rel)) || s.opt.excludes(rel, isDir)
 }
 
@@ -224,6 +229,11 @@ func (s *syncer) excluded(rel string, isDir bool) bool {
 
 // prepare checks both sides and learns what the sync needs of them.
 func (s *syncer) prepare(ctx context.Context) error {
+	if s.opt.mode != modeDown {
+		if err := checkNotSnapshots(s.opt.bucket, s.opt.prefix); err != nil {
+			return err
+		}
+	}
 	info, err := os.Stat(s.opt.dir)
 	switch {
 	case err == nil && !info.IsDir():
@@ -266,6 +276,14 @@ func (s *syncer) prepare(ctx context.Context) error {
 		if sd, err := syncDir(); err == nil {
 			sweepSyncDir(sd, time.Now())
 		}
+	}
+	return nil
+}
+
+// checkNotSnapshots refuses a folder in a bucket's snapshots as one to change.
+func checkNotSnapshots(bucket, prefix string) error {
+	if apiclient.InFileSnapshots(prefix) {
+		return fmt.Errorf("%s: snapshots are read-only: they can be synced from, not to or two ways", remoteName(bucket, prefix))
 	}
 	return nil
 }
@@ -315,38 +333,30 @@ func caseInsensitive(dir string) bool {
 // The bucket side
 // ---------------------------------------------------------------------------
 
-// loadRemote reads the bucket folder in full. With feed set it uses the
-// change feed, which returns a cursor to follow it with afterwards.
+// loadRemote reads the bucket folder in full, but for the bucket's snapshots.
+// With feed set it first takes a cursor to follow the change feed with
+// afterwards, so a change made while it reads is not missed.
 func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	remote := make(map[string]*remoteFile)
 	markers := make(map[string]*remoteFile)
-	var files []*remoteFile
+	cursor := ""
 	if feed {
-		cursor := ""
-		for {
-			page, err := s.client.ListFileChanges(ctx, s.opt.bucket, s.opt.prefix, cursor, 0)
-			if err != nil {
-				return apiError(err)
-			}
-			for _, c := range page.Changes {
-				if !c.Deleted {
-					files = append(files, fromInfo(c.FileObjectInfo, s.opt.prefix))
-				}
-			}
-			cursor = page.Cursor
-			if !page.More {
-				break
-			}
-		}
-		s.cursor = cursor
-	} else {
-		objects, _, err := listAll(ctx, s.client, s.opt.bucket, s.opt.prefix, "")
+		page, err := s.client.ListFileChanges(ctx, s.opt.bucket, s.opt.prefix, apiclient.FileCursorNow, 0)
 		if err != nil {
-			return err
+			return apiError(err)
 		}
-		for _, o := range objects {
-			files = append(files, fromInfo(o, s.opt.prefix))
-		}
+		cursor = page.Cursor
+	}
+	objects, err := listFiles(ctx, s.client, s.opt.bucket, s.opt.prefix)
+	if err != nil {
+		return err
+	}
+	files := make([]*remoteFile, 0, len(objects))
+	for _, o := range objects {
+		files = append(files, fromInfo(o, s.opt.prefix))
+	}
+	if feed {
+		s.cursor = cursor
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].key < files[j].key })
 	s.mu.Lock()
@@ -462,6 +472,9 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 		}
 		s.mu.Lock()
 		for _, c := range page.Changes {
+			if s.opt.prefix == "" && apiclient.InFileSnapshots(c.Key) {
+				continue
+			}
 			f := fromInfo(c.FileObjectInfo, s.opt.prefix)
 			if f.rel == "" || strings.HasSuffix(f.rel, "/") {
 				if f.rel == "" {
