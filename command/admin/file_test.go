@@ -29,7 +29,7 @@ func backupWith(t *testing.T, key string, keys ...string) string {
 		t.Fatal(err)
 	}
 	for _, k := range keys {
-		line, _ := json.Marshal(map[string]any{"bucket_id": testBucket, "key": k, "size": 1})
+		line, _ := json.Marshal(map[string]any{"bucket_id": testBucket, "key": k})
 		o.Add(line)
 	}
 	other, _ := json.Marshal(map[string]any{"bucket_id": "22222222-2222-7222-8222-222222222222", "key": "dir/other.log", "size": 1})
