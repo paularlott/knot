@@ -3,6 +3,7 @@ package filestore
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -19,7 +20,7 @@ import (
 // What a check can find.
 const (
 	FsckMissingContent = "missing-content"      // a file's content is not held here
-	FsckCorruptContent = "corrupt-content"      // held content that is the wrong size or checksum
+	FsckCorruptContent = "corrupt-content"      // held content that does not match its checksum, or can't be read
 	FsckRefCount       = "reference-count"      // a content reference count that is wrong
 	FsckOrphanRef      = "orphan-reference"     // a reference count with no file behind it
 	FsckOrphanInline   = "orphan-content"       // inline content no file refers to
@@ -43,7 +44,8 @@ const maxFsckIssues = 200
 type FsckOptions struct {
 	// Repair fixes what it can: content is fetched from the cluster, counts
 	// and indexes are rebuilt, buckets of deleted users are removed, modes
-	// are rewritten in octal.
+	// are rewritten in octal. Corrupt content is kept until there is a good
+	// copy to put in its place.
 	Repair bool `json:"repair"`
 	// Deep reads every stored content and checks its checksum.
 	Deep bool `json:"deep"`
@@ -102,8 +104,9 @@ type fsckScan struct {
 	stats     map[string]*bucketStats // by bucket id, recounted from the records
 	refs      map[string]*fsckRef     // content the files use
 	have      map[string]uint32       // reference counts held
-	inline    map[string]int64        // inline content, with its size
+	inline    map[string]bool         // inline content, and whether it is the size its file says
 	markers   map[string]bool         // content queued to be fetched
+	corrupt   map[string]bool         // and of it, what is held but corrupt
 	tombs     map[string]bool         // deletion index entries expected
 	haveTombs map[string]bool         // and found
 	holds     map[string]uint32       // references taken by content held for reuse
@@ -153,8 +156,9 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 		stats:     make(map[string]*bucketStats),
 		refs:      make(map[string]*fsckRef),
 		have:      make(map[string]uint32),
-		inline:    make(map[string]int64),
+		inline:    make(map[string]bool),
 		markers:   make(map[string]bool),
+		corrupt:   make(map[string]bool),
 		tombs:     make(map[string]bool),
 		haveTombs: make(map[string]bool),
 		holds:     make(map[string]uint32),
@@ -215,9 +219,14 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 					}
 					sc.have[string(item.Key()[1:])] = n
 				case 'c':
-					sc.inline[string(item.Key()[1:])] = int64(item.ValueSize())
+					raw := string(item.Key()[1:])
+					ref := sc.refs[raw]
+					sc.inline[raw] = ref != nil && valueIsSize(item, ref.size)
 				case 'm':
 					sc.markers[string(item.Key()[1:])] = true
+					if item.UserMeta() == markCorrupt {
+						sc.corrupt[string(item.Key()[1:])] = true
+					}
 				case 't':
 					sc.haveTombs[string(item.KeyCopy(nil))] = true
 				}
@@ -229,12 +238,29 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 	return sc, err
 }
 
+// valueIsSize reports whether a value is size bytes, without reading it. The
+// size badger gives is exact for a value in the tree. For one in the value log
+// it is worked out from the length of the log entry, taking the entry's header
+// as 6 bytes, which it is only when the value's own length takes 2 bytes as a
+// varint: a value of 16 KB or more is reported a byte too long. So what is
+// reported is compared with what badger reports for a value of this size,
+// which is different for every size, so no other can pass for it.
+func valueIsSize(item *badger.Item, size int64) bool {
+	reported := item.ValueSize()
+	if item.EstimatedSize() == item.KeySize()+reported { // in the tree
+		return reported == size
+	}
+	var v [binary.MaxVarintLen64]byte
+	return reported == size+int64(binary.PutUvarint(v[:], uint64(size)))-2
+}
+
 // contentNow is how some content stands at this moment. The store is in use
 // during a check, so what the scan found of content is looked at again
 // before it is reported.
 type contentNow struct {
 	refs         uint32
 	held, marked bool
+	corrupt      bool // marked as held but corrupt
 }
 
 // goneSince reports whether the files that used the content at the scan have
@@ -254,6 +280,7 @@ func (s *Store) contentNow(sha string, lock sync.Locker) contentNow {
 		now.refs, _ = getRef(txn, sha)
 		now.held, _ = hasKey(txn, shaKey('c', sha))
 		now.marked, _ = hasKey(txn, shaKey('m', sha))
+		now.corrupt, _ = corruptIn(txn, sha)
 		return nil
 	})
 	now.held = now.held || s.blobs.has(sha)
@@ -314,6 +341,7 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 
 	// Content.
 	var missing, corrupt []string
+	otherSize := 0
 	shas := make([]string, 0, len(sc.refs))
 	for raw := range sc.refs {
 		shas = append(shas, raw)
@@ -322,30 +350,49 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	for _, raw := range shas {
 		ref := sc.refs[raw]
 		hexSha := hex.EncodeToString([]byte(raw))
-		size, inline := sc.inline[raw]
-		held := inline
-		if !inline {
+		sizeOK, held := sc.inline[raw]
+		if !held {
 			if info, err := os.Stat(s.blobs.path(hexSha)); err == nil {
-				held, size = true, info.Size()
+				held, sizeOK = true, info.Size() == ref.size
 			}
 		}
 		where := fmt.Sprintf("content %s used by %d files", hexSha[:12], ref.files)
-		switch {
-		case !held:
+		if !held {
 			if now := s.contentNow(hexSha, s.blobMu.RLocker()); now.held || now.goneSince(sc, raw) {
 				continue // it came, or its files went, during the check
 			}
 			missing = append(missing, raw)
 			rep.add(FsckMissingContent, name(ref.bucketId), ref.key, where)
-		case size != ref.size:
-			corrupt = append(corrupt, raw)
-			rep.add(FsckCorruptContent, name(ref.bucketId), ref.key, fmt.Sprintf("%s is %d bytes, the file says %d", where, size, ref.size))
-		case opt.Deep:
-			if ok, err := s.contentSumMatches(hexSha); err == nil && !ok {
-				corrupt = append(corrupt, raw)
-				rep.add(FsckCorruptContent, name(ref.bucketId), ref.key, where+" does not match its checksum")
-			}
+			continue
 		}
+		if sizeOK && !opt.Deep && !sc.corrupt[raw] {
+			continue
+		}
+		// A size only says what to look at: content is corrupt when what is
+		// read now does not match its checksum.
+		size, ok, err := s.contentSumMatches(hexSha)
+		if ok {
+			if size != ref.size {
+				otherSize++
+			}
+			continue
+		}
+		if now := s.contentNow(hexSha, s.blobMu.RLocker()); !now.held || now.goneSince(sc, raw) {
+			continue // its files went during the check
+		}
+		corrupt = append(corrupt, raw)
+		switch {
+		case err != nil:
+			where += " can't be read: " + err.Error()
+		case size != ref.size:
+			where += fmt.Sprintf(" is %d bytes, the file says %d", size, ref.size)
+		default:
+			where += " does not match its checksum"
+		}
+		rep.add(FsckCorruptContent, name(ref.bucketId), ref.key, where)
+	}
+	if otherSize > 0 {
+		rep.note("%d contents match their checksum but are not the size their files' records say", otherSize)
 	}
 
 	// Reference counts, queued content and the deletion index.
@@ -391,7 +438,7 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 			// records read and is held now.
 			now := s.contentNow(hex.EncodeToString([]byte(raw)), &s.blobMu)
 			unwanted := now.refs == 0 || (sc.expect(raw) == 0 && now.refs == sc.have[raw])
-			if !now.marked || !(now.held || unwanted) {
+			if !now.marked || !((now.held && !now.corrupt) || unwanted) {
 				continue
 			}
 			structural++
@@ -498,32 +545,35 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 		rep.Repaired[FsckDecimalMode] += s.fsckRepairModes(sc.modes)
 	}
 
-	// Content comes from the cluster.
-	if len(corrupt) > 0 {
-		for _, raw := range corrupt {
-			if err := s.discardContent(hex.EncodeToString([]byte(raw)), sc.refs[raw]); err != nil {
-				return rep, err
-			}
+	// Content comes from the cluster. What is corrupt is only marked: it stays
+	// until a good copy replaces it, now, later or from a backup.
+	for _, raw := range corrupt {
+		if err := s.queueCorrupt(hex.EncodeToString([]byte(raw)), sc.refs[raw]); err != nil {
+			return rep, err
 		}
 	}
 	todo := append(append([]string(nil), missing...), corrupt...)
 	if len(todo) > 0 {
-		if s.replicator() == nil {
-			rep.note("content cannot be fetched: this server has no cluster to fetch from")
-			return rep, ctx.Err()
-		}
-		fetched := s.fsckFetch(ctx, sc, todo)
-		for _, raw := range todo {
-			if fetched[raw] {
+		cluster := s.replicator() != nil
+		if cluster {
+			for raw := range s.fsckFetch(ctx, sc, todo) {
 				if missingSet[raw] {
 					rep.Repaired[FsckMissingContent]++
 				} else {
 					rep.Repaired[FsckCorruptContent]++
 				}
 			}
+		} else {
+			rep.note("content cannot be fetched: this server has no cluster to fetch from")
 		}
-		if lost := len(todo) - len(fetched); lost > 0 {
+		if lost := len(missing) - rep.Repaired[FsckMissingContent]; lost > 0 && cluster {
 			rep.note("%d contents could not be fetched from any other server; delete the files that use them, or restore the content from a backup", lost)
+		}
+		if kept := len(corrupt) - rep.Repaired[FsckCorruptContent]; kept > 0 {
+			rep.note("%d corrupt contents were kept as they are, as there is no good copy to put in their place; restore them with --repair --from-backup, or write the files again", kept)
+			if cluster {
+				rep.note("corrupt content is replaced by itself once another server has a good copy")
+			}
 		}
 	}
 	return rep, ctx.Err()
@@ -587,7 +637,7 @@ func (s *Store) fsckFetch(ctx context.Context, sc *fsckScan, todo []string) map[
 			defer func() { <-sem }()
 			ref := sc.refs[raw]
 			sha := hex.EncodeToString([]byte(raw))
-			if err := s.fetcher.wait(ctx, sha, ref.size, ref.source); err == nil && s.holds(sha) {
+			if err := s.fetcher.wait(ctx, sha, ref.size, ref.source); err == nil && s.holdsGood(sha) {
 				mu.Lock()
 				fetched[raw] = true
 				mu.Unlock()
@@ -598,22 +648,19 @@ func (s *Store) fsckFetch(ctx context.Context, sc *fsckScan, todo []string) map[
 	return fetched
 }
 
-// discardContent removes held content that is wrong, so it can be fetched
-// again: it is marked as missing, so it is fetched later if it can't be now.
-func (s *Store) discardContent(sha string, ref *fsckRef) error {
+// queueCorrupt marks held content as corrupt, so it is fetched, now or later,
+// and replaced. The content itself is not touched: it may be the only copy.
+// The lock keeps the mark from coming between a good copy's file being put in
+// place and its record being written, which clears the mark.
+func (s *Store) queueCorrupt(sha string, ref *fsckRef) error {
 	s.blobMu.Lock()
 	defer s.blobMu.Unlock()
-	// The file first: a mark for content that is held is taken for stale.
-	s.blobs.remove(sha)
 	err := s.update(func(txn *badger.Txn) error {
-		if err := txn.Delete(shaKey('c', sha)); err != nil {
-			return err
-		}
 		if n, err := getRef(txn, sha); err != nil || n == 0 {
 			return err // its files went during the check
 		}
 		o := &Object{BucketId: ref.bucketId, Key: ref.key, SHA256: sha, Size: ref.size, SourceNode: ref.source}
-		return txn.Set(shaKey('m', sha), encodeRecord(o))
+		return txn.SetEntry(badger.NewEntry(shaKey('m', sha), encodeRecord(o)).WithMeta(markCorrupt))
 	})
 	if err != nil {
 		return err
@@ -622,18 +669,20 @@ func (s *Store) discardContent(sha string, ref *fsckRef) error {
 	return nil
 }
 
-// contentSumMatches reads stored content and checks its checksum.
-func (s *Store) contentSumMatches(sha string) (bool, error) {
+// contentSumMatches reads stored content, giving its size and whether it
+// matches its checksum.
+func (s *Store) contentSumMatches(sha string) (int64, bool, error) {
 	c, err := s.openContent(sha)
 	if err != nil {
-		return false, err
+		return 0, false, err
 	}
 	defer c.Close()
 	h := sha256.New()
-	if _, err := io.Copy(h, c); err != nil {
-		return false, err
+	n, err := io.Copy(h, c)
+	if err != nil {
+		return n, false, err
 	}
-	return hex.EncodeToString(h.Sum(nil)) == sha, nil
+	return n, hex.EncodeToString(h.Sum(nil)) == sha, nil
 }
 
 // fsckRepairStructure rebuilds the reference counts, the queue of content to
@@ -686,11 +735,12 @@ func (s *Store) fsckRepairStructure(rep *FsckReport) error {
 	}
 
 	// Queue content that is missing, and forget what no longer needs it.
+	// Corrupt content is held, and still needs it.
 	wanted := make(map[string]bool)
 	for raw, ref := range sc.refs {
 		raw, ref := raw, ref
 		_, inline := sc.inline[raw]
-		if inline || s.blobs.has(hex.EncodeToString([]byte(raw))) {
+		if !sc.corrupt[raw] && (inline || s.blobs.has(hex.EncodeToString([]byte(raw)))) {
 			continue
 		}
 		wanted[raw] = true
@@ -703,6 +753,13 @@ func (s *Store) fsckRepairStructure(rep *FsckReport) error {
 				return txn.Set(rawKey('m', raw), encodeRecord(o))
 			})
 			fixed(FsckMissingMarker)
+		}
+	}
+	// So does corrupt content no file uses now but a hold keeps, or a file
+	// written back could claim it as good.
+	for raw := range sc.corrupt {
+		if sc.expect(raw) > 0 {
+			wanted[raw] = true
 		}
 	}
 	for raw := range sc.markers {

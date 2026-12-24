@@ -380,6 +380,7 @@ func backupContent(ctx context.Context, client *apiclient.ApiClient, dir, key st
 	defer r.Close()
 
 	var mu sync.Mutex
+	failed := map[string]error{}
 	jobs := make(chan string, contentWorkers*4)
 	var wg sync.WaitGroup
 	for i := 0; i < contentWorkers; i++ {
@@ -390,7 +391,7 @@ func backupContent(ctx context.Context, client *apiclient.ApiClient, dir, key st
 				n, err := copyContent(ctx, client, content, sha)
 				mu.Lock()
 				if err != nil {
-					problems = append(problems, fmt.Sprintf("%s: %v", sha[:12], err))
+					failed[sha] = err
 				} else {
 					copied++
 					total += n
@@ -429,11 +430,46 @@ func backupContent(ctx context.Context, client *apiclient.ApiClient, dir, key st
 	})
 	close(jobs)
 	wg.Wait()
-	return
+	return copied, held, total, filesOf(stagingDir(dir), key, failed)
 }
 
-// copyContent copies one file's content into the backup, retrying a transfer
-// that breaks and carrying on from where it stopped.
+// filesOf says which files of the backup use the contents that failed, and why.
+func filesOf(dir, key string, failed map[string]error) []string {
+	if len(failed) == 0 {
+		return nil
+	}
+	names := map[string]string{}
+	if r, err := backupfile.Open(dir, "file-buckets", key); err == nil {
+		_ = r.Each(func(line []byte) error {
+			var b backupBucket
+			if json.Unmarshal(line, &b) == nil {
+				names[b.Id] = b.Name
+			}
+			return nil
+		})
+		r.Close()
+	}
+	var out []string
+	named := map[string]bool{}
+	_ = eachBackupObject(dir, key, func(o *backupObject, _ []byte) error {
+		if err := failed[o.SHA256]; err != nil {
+			bucket := names[o.BucketId]
+			if bucket == "" {
+				bucket = o.BucketId
+			}
+			out = append(out, fmt.Sprintf("%s:%s: %v", bucket, o.Key, err))
+			named[o.SHA256] = true
+		}
+		return nil
+	})
+	for sha, err := range failed { // its record couldn't be read again
+		if !named[sha] {
+			out = append(out, fmt.Sprintf("%s: %v", sha[:12], err))
+		}
+	}
+	return out
+}
+
 // pruneContent removes the content in the folder that no file in the backup
 // refers to.
 func pruneContent(dir, key string) (int, int64, error) {
@@ -462,11 +498,15 @@ func pruneContent(dir, key string) (int, int64, error) {
 	return content.Prune(wanted)
 }
 
+// copyContent copies one file's content into the backup, retrying a transfer
+// that breaks and carrying on from where it stopped. If what came is corrupt
+// the server is asked once more, to check its copy and send a good one.
 func copyContent(ctx context.Context, client *apiclient.ApiClient, content *backupfile.Content, sha string) (int64, error) {
 	var total int64
-	err := retry(ctx, func() error {
+	check := false
+	download := func() error {
 		n, err := content.Download(sha, func(offset int64) (io.ReadCloser, bool, error) {
-			resp, resumed, err := client.BackupContent(ctx, sha, offset)
+			resp, resumed, err := client.BackupContent(ctx, sha, offset, check)
 			if err != nil {
 				return nil, false, err
 			}
@@ -474,7 +514,12 @@ func copyContent(ctx context.Context, client *apiclient.ApiClient, content *back
 		})
 		total += n
 		return err
-	})
+	}
+	err := retry(ctx, download)
+	if err != nil && strings.Contains(err.Error(), "does not match its checksum") {
+		check = true
+		err = retry(ctx, download)
+	}
 	if err != nil {
 		return 0, cmdutil.CleanErr(err)
 	}

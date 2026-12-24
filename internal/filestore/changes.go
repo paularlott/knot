@@ -585,10 +585,15 @@ func countHolds(txn *badger.Txn, add func(rawSha string)) {
 	}
 }
 
+// beforeReuse, for tests, runs between a reuse finding its content held and
+// the write that claims it.
+var beforeReuse func()
+
 // ReuseObject writes a file whose content this bucket held until recently,
 // a file renamed or changed back, without the content being sent. It fails
 // with ErrContentNotHeld when the content is not held, or not for long enough
-// to be sure of it: the client then sends it.
+// to be sure of it, or is corrupt: the client then sends it, which replaces a
+// corrupt copy.
 func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptions) (*Object, error) {
 	if !ValidKey(key) {
 		return nil, ErrInvalidKey
@@ -614,10 +619,16 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 		return nil, err
 	}
 	var h *hold
-	if err := s.db.View(func(txn *badger.Txn) (err error) { h, err = getHold(txn, b.Id, sha); return }); err != nil {
+	var corrupt bool
+	if err := s.db.View(func(txn *badger.Txn) (err error) {
+		if h, err = getHold(txn, b.Id, sha); err == nil {
+			corrupt, err = corruptIn(txn, sha)
+		}
+		return
+	}); err != nil {
 		return nil, err
 	}
-	if h == nil || time.Until(time.Unix(0, h.expiry)) < reuseMargin {
+	if h == nil || corrupt || time.Until(time.Unix(0, h.expiry)) < reuseMargin {
 		return nil, ErrContentNotHeld
 	}
 	release, err := s.reserveLocked(b.OwnerId, limit, h.size-s.existingSizeLocked(b.Id, key))
@@ -626,6 +637,9 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 	}
 	defer release()
 
+	if beforeReuse != nil {
+		beforeReuse()
+	}
 	o := s.newObjectLocked(b, key, sha, h.etag, h.size, opts)
 	changed, err := s.applyObjects([]objectOp{{
 		obj: o,
@@ -636,7 +650,11 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 			if err != nil {
 				return err
 			}
-			if now == nil {
+			corrupt, err := corruptIn(txn, sha)
+			if err != nil {
+				return err
+			}
+			if now == nil || corrupt {
 				return ErrContentNotHeld
 			}
 			if !s.liveLocked(cur) {

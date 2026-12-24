@@ -138,30 +138,50 @@ func (s *Store) HasContent(sha string) bool {
 	return s.holds(sha)
 }
 
-// MissingContent returns which of shas this server does not hold.
+// MissingContent returns which of shas this server does not hold, or holds
+// only a corrupt copy of.
 func (s *Store) MissingContent(shas []string) []string {
 	var out []string
 	for _, sha := range shas {
-		if validSHA(sha) && !s.holds(sha) {
+		if validSHA(sha) && !s.holdsGood(sha) {
 			out = append(out, sha)
 		}
 	}
 	return out
 }
 
+// RecheckContent reads the content of sha held here, for a backup that was
+// given a copy that did not match its checksum. If it is corrupt it is marked
+// so, as a repair marks it, and ReadContent looks for a good copy elsewhere.
+func (s *Store) RecheckContent(sha string) error {
+	if !s.holdsGood(sha) {
+		return nil // to be fetched as it is
+	}
+	if _, ok, _ := s.contentSumMatches(sha); ok || !s.holds(sha) {
+		return nil
+	}
+	// Its size is not known here: see ReadContent.
+	return s.queueCorrupt(sha, &fsckRef{size: inlineMax + 1})
+}
+
 // ReadContent opens the content of sha for a backup, fetching it from
-// another server first if this one does not hold it.
+// another server first if this one does not hold it, or holds a corrupt copy.
+// That is given only if there is no other: the backup refuses it, and says
+// which files it is of.
 func (s *Store) ReadContent(ctx context.Context, sha string) (Content, error) {
-	if c, err := s.openContent(sha); err == nil {
-		return c, nil
+	if s.holdsGood(sha) {
+		if c, err := s.openContent(sha); err == nil {
+			return c, nil
+		}
 	}
 	// The size is not known here; anything over the inline limit goes through
 	// a temporary file, which is right for content of any size.
-	if err := s.fetcher.wait(ctx, sha, inlineMax+1, ""); err != nil {
-		return nil, err
-	}
+	ferr := s.fetcher.wait(ctx, sha, inlineMax+1, "")
 	c, err := s.openContent(sha)
 	if err != nil {
+		if ferr != nil {
+			return nil, ferr
+		}
 		return nil, ErrUnavailable
 	}
 	return c, nil

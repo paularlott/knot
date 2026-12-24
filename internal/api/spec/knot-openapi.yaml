@@ -2146,8 +2146,8 @@ paths:
       description: |
         Check this server's file storage for inconsistencies, and with `repair` fix what can
         be fixed: missing content is fetched from the cluster, counts and indexes are rebuilt,
-        and buckets of deleted users are removed. With `deep`, every stored content is read
-        and its checksum verified.
+        and buckets of deleted users are removed. Corrupt content is kept until a good copy
+        replaces it. With `deep`, every stored content is read and its checksum verified.
 
         Only file storage administrators may run a check. The request can run for a long time.
       operationId: fsckFiles
@@ -4162,6 +4162,12 @@ paths:
           description: The SHA-256 checksum of the content, as 64 hex characters.
           schema:
             type: string
+        - name: check
+          in: query
+          description: Set to 1 after receiving content that did not match its checksum. The server checks its own copy, and if it is corrupt queues it to be replaced and sends a good copy from another server, if there is one.
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "200":
           description: The content.

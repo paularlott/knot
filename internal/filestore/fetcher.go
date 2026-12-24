@@ -190,7 +190,7 @@ func (f *fetcher) runBatch(jobs []*fetchJob) {
 	bySource := make(map[string][]*fetchJob)
 	for _, j := range jobs {
 		switch {
-		case f.s.holds(j.sha):
+		case f.s.holdsGood(j.sha):
 			f.s.settleMissing(j.sha) // it may have come another way
 			f.finish(j, nil)
 		case repl == nil:
@@ -296,7 +296,7 @@ func (s *Store) WriteContentBatch(w io.Writer, shas []string) error {
 		}
 		var head [72]byte
 		copy(head[:64], sha)
-		c, err := s.openContent(sha)
+		c, err := s.openGood(sha)
 		var data []byte
 		if err == nil {
 			data, err = io.ReadAll(io.LimitReader(c, inlineMax+1))
@@ -326,7 +326,7 @@ func (f *fetcher) finish(j *fetchJob, err error) {
 }
 
 func (f *fetcher) run(j *fetchJob) {
-	if f.s.holds(j.sha) {
+	if f.s.holdsGood(j.sha) {
 		f.s.settleMissing(j.sha) // it may have come another way
 		f.finish(j, nil)
 		return
@@ -464,7 +464,7 @@ func (f *fetcher) install(j *fetchJob, sink fetchSink) error {
 
 // WriteContent streams a blob to another server, from offset to its end.
 func (s *Store) WriteContent(w io.Writer, sha string, offset int64) error {
-	f, err := s.openContent(sha)
+	f, err := s.openGood(sha)
 	if err != nil {
 		return ErrUnavailable
 	}
