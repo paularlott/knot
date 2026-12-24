@@ -59,34 +59,38 @@ var snapshotListCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		loc, list, err := listSnapshots(ctx, client, cmd.GetStringArg("folder"))
-		if err != nil {
-			return err
-		}
-		if cmd.GetBool("json") {
-			return printJSON(list)
-		}
-		if len(list) == 0 {
-			fmt.Println("No snapshots found")
-			return nil
-		}
-		table := [][]string{{"SNAPSHOT", "TAKEN", "BY", "FILES", "SIZE"}}
-		for _, s := range list {
-			by, files, size := s.Kind, fmt.Sprint(s.Files), formatBytes(s.Bytes)
-			if s.TakenBy != "" {
-				by = s.TakenBy
-				if s.Kind == "restore" {
-					by += " (before a restore)"
-				}
-			}
-			if !s.Complete {
-				files, size = "incomplete", ""
-			}
-			table = append(table, []string{remoteName(loc.bucket, s.Id), s.TakenAt.Local().Format("2006-01-02 15:04:05"), by, files, size})
-		}
-		util.PrintTable(table)
-		return nil
+		return runListSnapshots(ctx, client, cmd.GetStringArg("folder"), cmd.GetBool("json"))
 	},
+}
+
+func runListSnapshots(ctx context.Context, client *apiclient.ApiClient, folder string, asJSON bool) error {
+	loc, list, err := listSnapshots(ctx, client, folder)
+	if err != nil {
+		return namedError(folder, err)
+	}
+	if asJSON {
+		return printJSON(list)
+	}
+	if len(list) == 0 {
+		fmt.Println("No snapshots found")
+		return nil
+	}
+	table := [][]string{{"SNAPSHOT", "TAKEN", "BY", "FILES", "SIZE"}}
+	for _, s := range list {
+		by, files, size := s.Kind, fmt.Sprint(s.Files), formatBytes(s.Bytes)
+		if s.TakenBy != "" {
+			by = s.TakenBy
+			if s.Kind == "restore" {
+				by += " (before a restore)"
+			}
+		}
+		if !s.Complete {
+			files, size = "incomplete", ""
+		}
+		table = append(table, []string{remoteName(loc.bucket, s.Id), s.TakenAt.Local().Format("2006-01-02 15:04:05"), by, files, size})
+	}
+	util.PrintTable(table)
+	return nil
 }
 
 var snapshotRestoreCmd = &cli.Command{
@@ -225,7 +229,9 @@ func runSnapshot(ctx context.Context, client *apiclient.ApiClient, from, to stri
 		Dest:         dst.key,
 	})
 	if err != nil {
-		return fmt.Errorf("snapshot of %s: %w", from, apiError(err))
+		// Reading a bucket is the least one that can be seen allows, so a
+		// refusal is the new folder's.
+		return copyError(from, to, err)
 	}
 	newFolder := remoteName(dst.bucket, strings.TrimSuffix(snap.Manifest, ".knot-snapshot.json"))
 	fmt.Printf("%s -> %s: %d files in %d folders (%s), as at %s\n", from, newFolder, snap.Files, snap.Folders, formatBytes(snap.Bytes), snap.TakenAt.Local().Format("2006-01-02 15:04:05"))

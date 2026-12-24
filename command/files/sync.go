@@ -362,7 +362,7 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		}
 		info, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{SourceBucket: srcBucket, SourceKey: o.Key, DestBucket: dstBucket, DestKey: dstPrefix + rel})
 		if err != nil {
-			return fmt.Errorf("%s: %w", from, cmdutil.CleanErr(err))
+			return copyError(from, to, err)
 		}
 		l.Info("copied", "file", from, "to", to, "size", formatBytes(info.Size))
 	}

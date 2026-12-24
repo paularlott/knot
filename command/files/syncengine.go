@@ -1282,7 +1282,12 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 			s.log.Debug("changed in the bucket meanwhile: looking again", "file", remoteName(s.opt.bucket, key))
 			return nil
 		}
-		return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+		// An error opening the file names it already.
+		var pe *fs.PathError
+		if errors.As(err, &pe) && pe.Path == local {
+			return err
+		}
+		return uploadError(local, s.opt.bucket, key, err)
 	}
 	if how != "" {
 		s.log.Info("uploaded", "file", l.rel, "to", remoteName(s.opt.bucket, key), "size", formatBytes(l.size), "content", how)

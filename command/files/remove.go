@@ -47,7 +47,7 @@ func runRemove(ctx context.Context, client *apiclient.ApiClient, args []string, 
 			f, _, err = remoteSources(ctx, client, loc, recursive, true)
 		}
 		if err != nil {
-			return err
+			return namedError(loc.String(), err)
 		}
 		snaps, files = append(snaps, s...), append(files, f...)
 	}
