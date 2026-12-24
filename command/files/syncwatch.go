@@ -236,6 +236,10 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 			if full {
 				ids = nil
 			} else if len(ids) == 0 {
+				if retryIn > 0 {
+					// The last look or pass failed: say that it is over.
+					s.passed(passCounts{}, nil)
+				}
 				retryIn = 0
 				continue
 			}
