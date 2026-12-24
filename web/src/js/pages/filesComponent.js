@@ -752,6 +752,7 @@ window.filesComponent = function (canOwn, isAdmin, canShare, canTransfer) {
       this.files = more ? this.files.concat(files) : files;
       this.next = data.next || '';
       this.truncated = !!data.is_truncated;
+      if (!more) await this.checkWhole();
       if (!more) {
         const count = this.folders.length + this.files.length;
         this.say(`${this.label(this.bucket)}${this.prefix ? ' / ' + this.prefix : ''}: ${count} ${count === 1 ? 'item' : 'items'}`);
