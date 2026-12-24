@@ -374,7 +374,10 @@
           <label for="bucket-name" class="form-label">Name</label>
           <input id="bucket-name" type="text" class="form-field" x-model="createModal.name" autocomplete="off" spellcheck="false" aria-describedby="bucket-name-help bucket-name-error" :aria-invalid="createModal.error !== ''" :class="{'form-field-error': createModal.error}">
           <p id="bucket-name-help" class="description">3-30 lowercase letters, digits and hyphens, without --. The bucket is created under your username as <span class="font-mono">&lt;username&gt;--&lt;name&gt;</span>; you refer to it by the short name, others by the full name.</p>
-          <p id="bucket-name-error" x-show="createModal.error" class="error-message" role="alert" x-text="createModal.error"></p>
+        </div>
+        <!-- Outside the scrolling body, so it is never out of sight. -->
+        <div x-show="createModal.error" class="shrink-0 px-5 pb-3">
+          <p id="bucket-name-error" class="error-message wrap-anywhere" role="alert" x-text="createModal.error"></p>
         </div>
         <div class="ui-modal-footer">
           <button type="button" @click="createModal.show = false" class="ui-button-secondary">Cancel</button>
@@ -440,7 +443,6 @@
           <button type="button" @click="shareModal.show = false" aria-label="Close" class="ui-modal-close"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.4" class="w-5 h-5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
         </div>
         <div class="ui-modal-body">
-          <p x-show="shareModal.error" x-text="shareModal.error" role="alert" class="text-red-600 dark:text-red-400 text-sm mb-3 p-2 bg-red-50 dark:bg-red-900/20 rounded" x-cloak></p>
           <p class="text-sm text-gray-600 dark:text-gray-400 mb-3">Owner: <strong class="text-gray-900 dark:text-white" x-text="shareModal.bucket?.owner_name"></strong></p>
 
           <p x-show="!(shareModal.bucket?.grants || []).length" class="text-gray-500 dark:text-gray-400 text-sm py-4 text-center">Not shared with anyone.</p>
@@ -481,6 +483,10 @@
             </div>
           </div>
         </div>
+        <!-- Outside the scrolling body, so it is never out of sight. -->
+        <div x-show="shareModal.error" class="shrink-0 px-5 pb-3" x-cloak>
+          <p x-text="shareModal.error" role="alert" class="text-red-600 dark:text-red-400 text-sm p-2 bg-red-50 dark:bg-red-900/20 rounded wrap-anywhere"></p>
+        </div>
         <div class="ui-modal-footer rounded-b-2xl">
           <button type="button" @click="openAddShare()" class="ui-button-primary">
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="size-4 mr-2" aria-hidden="true"><path fill-rule="evenodd" d="M12 3.75a.75.75 0 0 1 .75.75v6.75h6.75a.75.75 0 0 1 0 1.5h-6.75v6.75a.75.75 0 0 1-1.5 0v-6.75H4.5a.75.75 0 0 1 0-1.5h6.75V4.5a.75.75 0 0 1 .75-.75Z" clip-rule="evenodd" /></svg>
@@ -491,8 +497,8 @@
     </div>
 
     <!-- Add share (stacks over the list) -->
-    <div x-cloak x-show="shareModal.showAddForm" x-transition.opacity.duration.200ms x-trap.inert.noscroll="shareModal.showAddForm" @keydown.esc.window="if (shareModal.showAddForm && !shareModal.form.open) shareModal.showAddForm = false" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shareAddTitle">
-      <form x-show="shareModal.showAddForm" x-transition:enter="transition ease-out duration-200 delay-100 motion-reduce:transition-opacity" x-transition:enter-start="scale-95 opacity-0" x-transition:enter-end="scale-100 opacity-100" class="ui-modal-panel overflow-visible" @submit.prevent="addShare()">
+    <div x-cloak x-show="shareModal.showAddForm" x-transition.opacity.duration.200ms x-trap.inert.noscroll="shareModal.showAddForm" @keydown.esc.window="if (shareModal.showAddForm && !shareModal.form.open) shareModal.showAddForm = false" class="ui-modal-backdrop overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="shareAddTitle">
+      <form x-show="shareModal.showAddForm" x-transition:enter="transition ease-out duration-200 delay-100 motion-reduce:transition-opacity" x-transition:enter-start="scale-95 opacity-0" x-transition:enter-end="scale-100 opacity-100" class="ui-modal-panel my-auto max-h-none overflow-visible" @submit.prevent="addShare()">
         <div class="ui-modal-header rounded-t-2xl">
           <div class="ui-modal-icon-info">
             <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-5" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" d="M12 4.5v15m7.5-7.5h-15" /></svg>
@@ -574,8 +580,8 @@
     </template>
 
     <!-- Transfer bucket -->
-    <div x-cloak x-show="transferModal.show" x-transition.opacity.duration.200ms x-trap.inert.noscroll="transferModal.show" @keydown.esc.window="if (transferModal.show && !transferModal.open) transferModal.show = false" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="transferBucketTitle">
-      <form x-show="transferModal.show" class="ui-modal-panel overflow-visible" @submit.prevent="transferBucket()">
+    <div x-cloak x-show="transferModal.show" x-transition.opacity.duration.200ms x-trap.inert.noscroll="transferModal.show" @keydown.esc.window="if (transferModal.show && !transferModal.open) transferModal.show = false" class="ui-modal-backdrop overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="transferBucketTitle">
+      <form x-show="transferModal.show" class="ui-modal-panel my-auto max-h-none overflow-visible" @submit.prevent="transferBucket()">
         <div class="ui-modal-header rounded-t-2xl">
           <h2 id="transferBucketTitle" class="ui-modal-title">Transfer - <span x-text="label(transferModal.bucket)"></span></h2>
           <button type="button" @click="transferModal.show = false" aria-label="Close" class="ui-modal-close"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" aria-hidden="true" stroke="currentColor" fill="none" stroke-width="1.4" class="w-5 h-5"><path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12"/></svg></button>
@@ -695,9 +701,12 @@
               <template x-for="l in languages" :key="l[0]"><option :value="l[0]" x-text="l[1]" :selected="editor.mode === l[0]"></option></template>
             </select>
           </div>
-          <div id="editor-ace" data-labelledby="editorTitle" x-show="!editor.loading" class="w-full flex-1 min-h-[50vh] rounded-lg border border-gray-300 dark:border-gray-600"></div>
-          <p class="description mt-1" x-show="canWrite">Ctrl+S or ⌘S saves.</p>
-          <p x-show="editor.error" class="error-message mt-2" role="alert" x-text="editor.error"></p>
+          <div id="editor-ace" data-labelledby="editorTitle" x-show="!editor.loading" class="w-full flex-auto h-[50vh] min-h-24 rounded-lg border border-gray-300 dark:border-gray-600"></div>
+          <p class="description mt-1" x-show="canWrite && !editor.error">Ctrl+S or ⌘S saves.</p>
+        </div>
+        <!-- Outside the scrolling body, so it is never out of sight. -->
+        <div x-show="editor.error" class="shrink-0 px-5 pb-3">
+          <p class="error-message wrap-anywhere" role="alert" x-text="editor.error"></p>
         </div>
         <div class="ui-modal-footer">
           <button type="button" @click="closeEditor()" class="ui-button-secondary" x-text="canWrite ? 'Cancel' : 'Close'"></button>
