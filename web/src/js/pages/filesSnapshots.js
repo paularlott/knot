@@ -33,6 +33,12 @@ function snapshotAt(prefix) {
   return at < 0 ? null : snapshotFromId(parts.slice(0, at + 1).join('/'));
 }
 
+// snapshotFolder is the snapshot a folder is the top of, or null.
+function snapshotFolder(prefix) {
+  const s = snapshotAt(prefix);
+  return s && prefix === `${SNAPSHOT_ROOT}${s.id}/` ? s : null;
+}
+
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
 const counts = (files, folders) => [files && plural(files, 'file'), folders && plural(folders, 'folder')].filter(Boolean).join(' and ');
@@ -101,6 +107,7 @@ export function filesSnapshots(request) {
 
     inSnapshots,
     snapshotAt,
+    snapshotFolder,
 
     // Writers take and restore snapshots; owners and file storage managers,
     // who have an owner's access, also delete them and set schedules.
