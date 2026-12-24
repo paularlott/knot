@@ -930,8 +930,12 @@ func (fs *storeFS) ReadDir(name string) ([]os.FileInfo, error) {
 	}
 	fs.listed(bucket, key, names, ep)
 
-	// Files written but not yet saved, which may be new or changed.
+	// Files written but not yet saved, which may be new or changed; hidden
+	// as saved ones are.
 	for n, fi := range fs.staging.list(bucket, prefix) {
+		if isAppleDouble(n) && !fi.IsDir() {
+			continue
+		}
 		if cur, ok := entries[n]; !ok || !cur.IsDir() {
 			entries[n] = fi
 		}
@@ -1065,12 +1069,15 @@ func (fs *storeFS) Remove(name string) error {
 	if !ok {
 		return pathErr("remove", name, os.ErrNotExist)
 	}
-	if fs.staging.hasUnder(bucket, key+"/") {
-		return pathErr("remove", name, syscall.ENOTEMPTY)
-	}
-	// Empty but for AppleDouble files, which are not listed and so cannot
-	// be removed first: they go with the folder.
+	// Empty but for AppleDouble files, saved or not, which are not listed
+	// and so cannot be removed first: they go with the folder.
 	var hidden []string
+	for _, e := range fs.staging.matching("", bucketKey(bucket, key+"/")) {
+		if n := e.key[len(key)+1:]; !isAppleDouble(n) || strings.Contains(n, "/") {
+			return pathErr("remove", name, syscall.ENOTEMPTY)
+		}
+		hidden = append(hidden, e.key)
+	}
 	after := ""
 	for {
 		res, err := fs.backend.List(ctx(), bucket, key+"/", "/", after, 1000)
@@ -1096,6 +1103,7 @@ func (fs *storeFS) Remove(name string) error {
 		after = res.Next
 	}
 	for _, k := range hidden {
+		fs.staging.remove(bucket, k)
 		fs.backend.Delete(ctx(), bucket, k)
 	}
 	if err := fs.backend.Delete(ctx(), bucket, key+"/"); err != nil && !errors.Is(err, os.ErrNotExist) {

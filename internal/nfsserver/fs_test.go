@@ -453,6 +453,56 @@ func TestAppleDoubleHidden(t *testing.T) {
 	}
 }
 
+// AppleDouble files are hidden from the moment they are written, not only
+// once saved, and are otherwise as they are when saved: there by name, going
+// with their file, and with a folder holding nothing else.
+func TestAppleDoubleHiddenUnsaved(t *testing.T) {
+	fsys, _ := newTestFS(t)
+	fsys.MkdirAll("data/d", 0755)
+	writeFile(t, fsys, "data/d/a.txt", "a")
+	writeFile(t, fsys, "data/d/._a.txt", "xattrs")
+
+	if got := names(t, fsys, "data/d"); len(got) != 1 || got[0] != "a.txt" {
+		t.Fatalf("listing shows an unsaved AppleDouble file: %v", got)
+	}
+	if fi, err := fsys.Stat("data/d/._a.txt"); err != nil || fi.Size() != 6 {
+		t.Fatalf("AppleDouble file by name = %v, %v", fi, err)
+	}
+	if got := readFile(t, fsys, "data/d/._a.txt"); got != "xattrs" {
+		t.Fatalf("AppleDouble file by name = %q", got)
+	}
+	if err := fsys.Rename("data/d/._a.txt", "data/d/._b.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, fsys, "data/d/._b.txt"); got != "xattrs" {
+		t.Fatalf("AppleDouble file renamed = %q", got)
+	}
+
+	// An unsaved file keeps the folder, an unsaved AppleDouble file, which
+	// no listing shows, does not.
+	writeFile(t, fsys, "data/d/._c.txt", "x")
+	if err := fsys.Remove("data/d"); !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Fatalf("removing a folder holding an unsaved file: %v", err)
+	}
+	if err := fsys.Remove("data/d/a.txt"); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, fsys, "data/d/sub/._x", "x")
+	if err := fsys.Remove("data/d"); !errors.Is(err, syscall.ENOTEMPTY) {
+		t.Fatalf("removing a folder holding a folder: %v", err)
+	}
+	if err := fsys.Remove("data/d/sub"); err != nil {
+		t.Fatalf("removing a folder holding only an unsaved AppleDouble file: %v", err)
+	}
+	if err := fsys.Remove("data/d"); err != nil {
+		t.Fatalf("removing a folder holding only AppleDouble files, one unsaved: %v", err)
+	}
+	flushAll(t, fsys)
+	if _, err := fsys.Stat("data/d"); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a removed folder is back once its files are saved: %v", err)
+	}
+}
+
 func TestOwnershipAndFolderAttributes(t *testing.T) {
 	fsys, _ := newTestFS(t)
 	writeFile(t, fsys, "data/f", "f")

@@ -56,15 +56,16 @@ func (v *versionSet) write(key string, b []byte) {
 // any read. Runs shorter than segmentMin, but for the last, are not taken
 // for one: by chance, short runs match some version anywhere.
 func (v *versionSet) segmentsOfVersions(key string, got []byte) bool {
-	_, ok := v.segments(key, got)
+	_, ok := v.segments(key, got, 0, 0)
 	return ok
 }
 
 const segmentMin = 64
 
 // segments splits got into the longest runs of versions' bytes, from the
-// start; ok says it is wholly made of them, else the offset it stops at.
-func (v *versionSet) segments(key string, got []byte) (stop int, ok bool) {
+// start; ok says it is wholly made of them, else the offset it stops at. The
+// bytes [from, to) are taken as they are.
+func (v *versionSet) segments(key string, got []byte, from, to int) (stop int, ok bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	pos := 0
@@ -78,7 +79,7 @@ func (v *versionSet) segments(key string, got []byte) (stop int, ok bool) {
 				if pos+n < len(d) {
 					want = d[pos+n]
 				}
-				if got[pos+n] != want {
+				if got[pos+n] != want && (pos+n < from || pos+n >= to) {
 					break
 				}
 				n++
@@ -93,9 +94,36 @@ func (v *versionSet) segments(key string, got []byte) (stop int, ok bool) {
 	return pos, true
 }
 
+// zeroedAtOldEnd says whether got is runs of versions of key but for a zero
+// where a version ends: one byte, or for an end in the first 512, zeros up to
+// there. The Mac's NFSv3 client returns that for a file replaced by a longer
+// one between its looking at the file and reading it: the server's reply is
+// the new version, whole and with its size, and the client, growing the file
+// it holds to that size, zeroes what follows the old end after taking the new
+// bytes. It reads the file from the server again next. It is taken from no
+// other client.
+func (v *versionSet) zeroedAtOldEnd(key string, got []byte) bool {
+	v.mu.Lock()
+	ends := map[int]int{} // where a version ends, and the zeros from there
+	for sha := range v.m[key] {
+		end := len(v.data[sha])
+		to := min(max(end+1, 512), len(got))
+		if end < to && allZero(got[end:to]) {
+			ends[end] = to
+		}
+	}
+	v.mu.Unlock()
+	for end, to := range ends {
+		if _, ok := v.segments(key, got, end, to); ok {
+			return true
+		}
+	}
+	return false
+}
+
 // explain describes where got stops being runs of versions' bytes.
 func (v *versionSet) explain(key string, got []byte) string {
-	stop, ok := v.segments(key, got)
+	stop, ok := v.segments(key, got, 0, 0)
 	if ok {
 		return "it is runs of versions"
 	}
@@ -318,8 +346,9 @@ func shaOfFile(p string) (string, error) {
 // It checks that nothing hangs or fails; that readers through the API only
 // ever see a whole version of a file, and readers over NFS a whole version
 // or, when the file was replaced as they read it, pages of the versions
-// written (see segmentsOfVersions), never bytes no version had there, or not
-// found or a stale handle (counted); that both servers end with every
+// written (see segmentsOfVersions), never bytes no version had there (but for
+// the Mac's NFSv3 client, see zeroedAtOldEnd), or not found or a stale
+// handle (counted); that both servers end with every
 // file as last written, the files written by all as one of the versions
 // written; that a large file changed by the clients of one server keeps
 // every client's last change, and one changed through both servers holds in
@@ -414,7 +443,7 @@ func TestFileSharedFolder(t *testing.T) {
 	own := fileSet{m: map[string]string{}}
 	var errs errorList
 	var nfsWrites, apiWrites, cpWrites, renames atomic.Int64
-	var apiReads, nfsReads, nfsTorn, nfsMissing, replacedWriting atomic.Int64
+	var apiReads, nfsReads, nfsTorn, nfsZeroed, nfsMissing, replacedWriting atomic.Int64
 	var wg sync.WaitGroup
 	stop := time.Now().Add(duration)
 	running := func() bool { return time.Now().Before(stop) && ctx.Err() == nil }
@@ -649,6 +678,8 @@ func TestFileSharedFolder(t *testing.T) {
 				case versions.has(key, shaOf(data)):
 				case versions.segmentsOfVersions(key, data):
 					nfsTorn.Add(1)
+				case macNFSv3() && versions.zeroedAtOldEnd(key, data):
+					nfsZeroed.Add(1)
 				default:
 					errs.add("read %s on %s: %d bytes, not runs of versions written: %s", key, c.name, len(data), versions.explain(key, data))
 				}
@@ -674,6 +705,9 @@ func TestFileSharedFolder(t *testing.T) {
 	t.Logf("in %s: %d NFS writes, %d renames over, %d API writes, %d by cp, %d changes to large files in place; %d API reads, %d NFS reads",
 		duration, nfsWrites.Load(), renames.Load(), apiWrites.Load(), cpWrites.Load(), bigWrites, apiReads.Load(), nfsReads.Load())
 	t.Logf("NFS reads of a file as it was replaced: %d of more than one version, or cut short or padded, %d not found or stale; %d NFS writes stale, the file renamed over", nfsTorn.Load(), nfsMissing.Load(), replacedWriting.Load())
+	if macNFSv3() {
+		t.Logf("NFS reads with zeros where the replaced version ended, the Mac's NFSv3 client's doing: %d", nfsZeroed.Load())
+	}
 
 	// Both servers have every file of its own as last written.
 	wantOwn := own.copy()

@@ -55,7 +55,9 @@ func onRead(ctx context.Context, w *response, userHandle Handler) error {
 		// knot: read first, then answer with the attributes of the version
 		// read: taken before, they can be of a version replaced meanwhile,
 		// and the client would keep these bytes as that version's.
-		resp.Data = make([]byte, min(obj.Count, MaxRead))
+		// At most maxTransfer, as FSINFO offers: upstream answers up to
+		// MaxRead, held for each request until the client takes the reply.
+		resp.Data = make([]byte, min(obj.Count, maxTransfer))
 		cnt, rinfo, err := vr.ReadAtInfo(resp.Data, int64(obj.Offset))
 		if err != nil && !errors.Is(err, io.EOF) {
 			return &NFSStatusError{NFSStatusIO, err}
@@ -75,8 +77,8 @@ func onRead(ctx context.Context, w *response, userHandle Handler) error {
 			return &NFSStatusError{NFSStatusAccess, err}
 		}
 		// The reported size only hints at where the file ends: virtual files
-		// report zero and still return data.
-		data, eof, err := readUpTo(fh, obj.Offset, min(uint64(obj.Count), MaxRead), info.Size())
+		// report zero and still return data. knot: maxTransfer, as above.
+		data, eof, err := readUpTo(fh, obj.Offset, min(uint64(obj.Count), maxTransfer), info.Size())
 		if err != nil {
 			return &NFSStatusError{NFSStatusIO, err}
 		}

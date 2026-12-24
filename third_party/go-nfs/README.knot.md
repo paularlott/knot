@@ -91,7 +91,9 @@ NFSv3:
   reports the error (`SetFileAttributes.Apply`); upstream answered OK
   though nothing was set.
 - READ and WRITE sizes offered are 1MB (`maxTransfer`), within the 16MB a
-  request may be; upstream offers 1GB.
+  request may be; upstream offers 1GB. A READ asking for more is answered
+  with 1MB, where upstream answers up to 16MB (`MaxRead`): a client sending
+  many and not taking the replies had the server hold that for each.
 
 NFSv4.0:
 
