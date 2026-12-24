@@ -26,14 +26,14 @@ import (
 // use, by method and the path segment after /api/files/. Bucket access is
 // narrowed further to the buckets granted to the space (see
 // api.limitToSpace). Creating, deleting, sharing and transferring buckets
-// are not here.
+// are not here, nor deleting snapshots and setting what schedules take them.
 var restrictedFileRoutes = map[string]map[string]bool{
-	http.MethodGet:    {"buckets": true, "list": true, "changes": true, "objects": true, "stat": true, "uploads": true},
-	http.MethodHead:   {"buckets": true, "list": true, "changes": true, "objects": true, "stat": true, "uploads": true},
+	http.MethodGet:    {"buckets": true, "list": true, "changes": true, "objects": true, "stat": true, "uploads": true, "snapshots": true, "snapshot-schedules": true},
+	http.MethodHead:   {"buckets": true, "list": true, "changes": true, "objects": true, "stat": true, "uploads": true, "snapshots": true, "snapshot-schedules": true},
 	http.MethodPut:    {"objects": true, "uploads": true},
 	http.MethodPatch:  {"objects": true},
 	http.MethodDelete: {"objects": true, "uploads": true},
-	http.MethodPost:   {"uploads": true, "copy": true, "move": true, "snapshot": true},
+	http.MethodPost:   {"uploads": true, "copy": true, "move": true, "snapshot": true, "snapshots": true},
 }
 
 // restrictedAllows reports whether a restricted space may make the request
