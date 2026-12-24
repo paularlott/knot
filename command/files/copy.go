@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/paularlott/cli"
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/command/cmdutil"
+	"github.com/paularlott/knot/internal/util/rest"
 )
 
 var copyCmd = &cli.Command{
@@ -102,6 +104,9 @@ func runCopy(ctx context.Context, client *apiclient.ApiClient, args []string, re
 		var folder bool
 		if l.remote {
 			files, folder, err = remoteSources(ctx, client, l, recursive, false)
+			if apiclient.AsHTTPError(err) != nil {
+				err = fmt.Errorf("%s: %w", l, err)
+			}
 		} else {
 			files, folder, err = localSources(l.raw, recursive)
 		}
@@ -239,6 +244,16 @@ func destinationIsFolder(dst location, needFolder bool) (bool, error) {
 	return false, nil
 }
 
+// uploadError names what an upload of local to bucket/key failed on: the
+// bucket path when the server refused it, else the local file.
+func uploadError(local, bucket, key string, err error) error {
+	name := local
+	if apiclient.AsHTTPError(err) != nil {
+		name = remoteName(bucket, key)
+	}
+	return fmt.Errorf("%s: %w", name, cmdutil.CleanErr(err))
+}
+
 // uploadFile copies a local file to a bucket.
 func uploadFile(ctx context.Context, client *apiclient.ApiClient, local, bucket, key string) error {
 	f, err := os.Open(local)
@@ -255,7 +270,7 @@ func uploadFile(ctx context.Context, client *apiclient.ApiClient, local, bucket,
 		// A large file goes in parts, carrying on from any sent before.
 		_, reused, err := uploadInParts(ctx, client, f, info, bucket, key, contentType(local), apiclient.LocalFileAttrs(info), "", false)
 		if err != nil {
-			return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+			return uploadError(local, bucket, key, err)
 		}
 		note := ""
 		if reused > 0 {
@@ -265,7 +280,7 @@ func uploadFile(ctx context.Context, client *apiclient.ApiClient, local, bucket,
 		return nil
 	}
 	if _, err := client.PutFileObject(ctx, bucket, key, f, info.Size(), contentType(local), apiclient.LocalFileAttrs(info)); err != nil {
-		return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+		return uploadError(local, bucket, key, err)
 	}
 	fmt.Printf("%s -> %s (%s)\n", local, remoteName(bucket, key), formatBytes(info.Size()))
 	return nil
@@ -298,13 +313,13 @@ func uploadFolder(ctx context.Context, client *apiclient.ApiClient, local, bucke
 		if _, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{
 			SourceBucket: bucket, SourceKey: key, DestBucket: bucket, DestKey: key, IfMatch: have.ETag, Meta: meta,
 		}); err != nil {
-			return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+			return uploadError(local, bucket, key, err)
 		}
 		fmt.Printf("%s -> %s (folder mode %04o)\n", local, remoteName(bucket, key), attrs.Mode.Perm())
 		return nil
 	}
 	if _, err := client.PutFileObject(ctx, bucket, key, strings.NewReader(""), 0, "", attrs); err != nil {
-		return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+		return uploadError(local, bucket, key, err)
 	}
 	fmt.Printf("%s -> %s (folder)\n", local, remoteName(bucket, key))
 	return nil
@@ -323,7 +338,7 @@ func uploadLink(ctx context.Context, client *apiclient.ApiClient, local, bucket,
 	}
 	attrs := apiclient.FileAttrs{Mtime: info.ModTime(), Mode: linkMode}
 	if _, err := client.PutFileObject(ctx, bucket, key, strings.NewReader(target), int64(len(target)), "", attrs); err != nil {
-		return fmt.Errorf("%s: %w", local, cmdutil.CleanErr(err))
+		return uploadError(local, bucket, key, err)
 	}
 	fmt.Printf("%s -> %s (link to %s)\n", local, remoteName(bucket, key), target)
 	return nil
@@ -333,7 +348,13 @@ func uploadLink(ctx context.Context, client *apiclient.ApiClient, local, bucket,
 func serverCopy(ctx context.Context, client *apiclient.ApiClient, s source, bucket, key string) error {
 	info, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{SourceBucket: s.bucket, SourceKey: s.key, DestBucket: bucket, DestKey: key})
 	if err != nil {
-		return fmt.Errorf("%s: %w", s, cmdutil.CleanErr(err))
+		// The source has just been listed, so a refusal is the destination's;
+		// any other failure may be either's.
+		name := remoteName(bucket, key)
+		if !rest.IsStatus(err, http.StatusForbidden) {
+			name = s.String() + " -> " + name
+		}
+		return fmt.Errorf("%s: %w", name, cmdutil.CleanErr(err))
 	}
 	fmt.Printf("%s -> %s (%s)\n", s, remoteName(bucket, key), formatBytes(info.Size))
 	return nil
@@ -451,7 +472,7 @@ func copyFromStdin(ctx context.Context, client *apiclient.ApiClient, dst locatio
 		return fmt.Errorf("a file name is required when copying stdin: %s", dst)
 	}
 	if _, err := client.PutFileObject(ctx, dst.bucket, dst.key, os.Stdin, -1, contentType(dst.key), apiclient.FileAttrs{Mtime: time.Now()}); err != nil {
-		return apiError(err)
+		return fmt.Errorf("%s: %w", dst, apiError(err))
 	}
 	fmt.Printf("stdin -> %s\n", dst)
 	return nil

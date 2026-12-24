@@ -273,8 +273,6 @@
       <button type="button" @click="closeSchedule()" aria-label="Close" class="ui-modal-close">{{ template "icon-close" }}</button>
     </div>
     <div class="ui-modal-body space-y-4">
-      <p x-show="scheduleForm.error" x-text="scheduleForm.error" role="alert" class="text-red-600 dark:text-red-400 text-sm p-2 bg-red-50 dark:bg-red-900/20 rounded break-words"></p>
-
       <p x-show="scheduleForm.edit">Snapshots of <strong class="break-all" x-text="snapOf(scheduleForm.path)"></strong></p>
       <div x-show="!scheduleForm.edit">
         <fieldset>
@@ -315,6 +313,10 @@
         <input id="schedule-keep" type="number" inputmode="numeric" min="1" max="168" step="1" class="form-field w-28" x-model="scheduleForm.keep" aria-describedby="schedule-keep-help">
         <p id="schedule-keep-help" class="description mt-1">Past this number the oldest scheduled snapshots are deleted. Snapshots people take, and those taken before a restore, are never deleted by a schedule.</p>
       </div>
+    </div>
+    <!-- Outside the scrolling body, so it is never out of sight. -->
+    <div x-show="scheduleForm.error" class="shrink-0 px-5 pb-3">
+      <p x-text="scheduleForm.error" role="alert" class="text-red-600 dark:text-red-400 text-sm p-2 bg-red-50 dark:bg-red-900/20 rounded break-words"></p>
     </div>
     <div class="ui-modal-footer">
       <button type="button" @click="closeSchedule()" class="ui-button-secondary">Cancel</button>
