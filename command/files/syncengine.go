@@ -269,7 +269,7 @@ func (s *syncer) prepare(ctx context.Context) error {
 
 	b, err := s.client.GetFileBucket(ctx, s.opt.bucket)
 	if err != nil {
-		return apiError(err)
+		return s.remoteError(err)
 	}
 	s.bucketId, s.fullName = b.Id, b.Name
 	if s.opt.mode != modeDown && b.Access == "read" {
@@ -345,6 +345,12 @@ func caseInsensitive(dir string) bool {
 // The bucket side
 // ---------------------------------------------------------------------------
 
+// remoteError names the bucket folder before the server's refusal to look up
+// or list it.
+func (s *syncer) remoteError(err error) error {
+	return namedError(remoteName(s.opt.bucket, s.opt.prefix), apiError(err))
+}
+
 // loadRemote reads the bucket folder in full, but for the bucket's snapshots.
 // With feed set it first takes a cursor to follow the change feed with
 // afterwards, so a change made while it reads is not missed.
@@ -355,13 +361,13 @@ func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	if feed {
 		page, err := s.client.ListFileChanges(ctx, s.opt.bucket, s.opt.prefix, apiclient.FileCursorNow, 0)
 		if err != nil {
-			return apiError(err)
+			return s.remoteError(err)
 		}
 		cursor = page.Cursor
 	}
 	objects, err := listFiles(ctx, s.client, s.opt.bucket, s.opt.prefix)
 	if err != nil {
-		return err
+		return s.remoteError(err)
 	}
 	files := make([]*remoteFile, 0, len(objects))
 	for _, o := range objects {
@@ -480,7 +486,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 			if len(ids) > 0 {
 				s.cursor = "" // changes were read and not acted on: read it all again
 			}
-			return nil, false, apiError(err)
+			return nil, false, s.remoteError(err)
 		}
 		if page.Reset {
 			if err := s.loadRemote(ctx, true); err != nil {

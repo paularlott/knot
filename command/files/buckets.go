@@ -3,6 +3,7 @@ package command_files
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/paularlott/cli"
@@ -120,13 +121,18 @@ var bucketCreateCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		b, err := client.CreateFileBucket(ctx, cmd.GetStringArg("name"))
-		if err != nil {
-			return apiError(err)
-		}
-		fmt.Printf("Bucket %s created (full name %s)\n", b.Display, b.Name)
-		return nil
+		return runBucketCreate(ctx, client, cmd.GetStringArg("name"))
 	},
+}
+
+func runBucketCreate(ctx context.Context, client *apiclient.ApiClient, name string) error {
+	b, err := client.CreateFileBucket(ctx, name)
+	if err != nil {
+		// Refused for the name or for who is asking.
+		return namedError("create bucket "+name, apiError(err))
+	}
+	fmt.Printf("Bucket %s created (full name %s)\n", b.Display, b.Name)
+	return nil
 }
 
 var bucketDeleteCmd = &cli.Command{
@@ -144,17 +150,23 @@ var bucketDeleteCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		name := cmd.GetStringArg("name")
-		if err := client.DeleteFileBucket(ctx, name, cmd.GetBool("force")); err != nil {
-			msg := cmdutil.CleanAPIError(err)
-			if strings.Contains(msg, "not empty") {
-				msg += " (use --force to delete it and its files)"
-			}
-			return fmt.Errorf("%s", msg)
-		}
-		fmt.Printf("Bucket %s deleted\n", name)
-		return nil
+		return runBucketDelete(ctx, client, cmd.GetStringArg("name"), cmd.GetBool("force"))
 	},
+}
+
+func runBucketDelete(ctx context.Context, client *apiclient.ApiClient, name string, force bool) error {
+	if err := client.DeleteFileBucket(ctx, name, force); err != nil {
+		msg := cmdutil.CleanAPIError(err)
+		if apiclient.AsHTTPError(err) != nil {
+			msg = name + ": " + msg
+		}
+		if strings.Contains(msg, "not empty") {
+			msg += " (use --force to delete it and its files)"
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	fmt.Printf("Bucket %s deleted\n", name)
+	return nil
 }
 
 var bucketInfoCmd = &cli.Command{
@@ -170,16 +182,20 @@ var bucketInfoCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		b, err := client.GetFileBucket(ctx, cmd.GetStringArg("name"))
-		if err != nil {
-			return apiError(err)
-		}
-		if cmd.GetBool("json") {
-			return printJSON(b)
-		}
-		printBucket(b)
-		return nil
+		return runBucketInfo(ctx, client, cmd.GetStringArg("name"), cmd.GetBool("json"))
 	},
+}
+
+func runBucketInfo(ctx context.Context, client *apiclient.ApiClient, name string, asJSON bool) error {
+	b, err := client.GetFileBucket(ctx, name)
+	if err != nil {
+		return namedError(name, apiError(err))
+	}
+	if asJSON {
+		return printJSON(b)
+	}
+	printBucket(b)
+	return nil
 }
 
 var bucketPermissionsCmd = &cli.Command{
@@ -196,37 +212,59 @@ var bucketPermissionsCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		b, err := client.GetFileBucket(ctx, cmd.GetStringArg("name"))
-		if err != nil {
-			return apiError(err)
-		}
-		if cmd.GetBool("json") {
-			grants := b.Grants
-			if grants == nil {
-				grants = []apiclient.FileGrant{}
-			}
-			return printJSON(struct {
-				Bucket string                `json:"bucket" msgpack:"bucket"`
-				Owner  string                `json:"owner" msgpack:"owner"`
-				Access string                `json:"access" msgpack:"access"`
-				Grants []apiclient.FileGrant `json:"grants" msgpack:"grants"`
-			}{b.Name, b.OwnerName, b.Access, grants})
-		}
-
-		table := [][]string{{"TYPE", "NAME", "ACCESS"}, {"owner", b.OwnerName, "owner"}}
-		if b.Access != "owner" {
-			table = append(table, []string{"you", "", b.Access})
-		}
-		for _, g := range b.Grants {
-			name := g.Name
-			if g.Type == "all" {
-				name = "all users"
-			}
-			table = append(table, []string{g.Type, name, g.Access})
-		}
-		util.PrintTable(table)
-		return nil
+		return runBucketPermissions(ctx, client, cmd.GetStringArg("name"), cmd.GetBool("json"))
 	},
+}
+
+func runBucketPermissions(ctx context.Context, client *apiclient.ApiClient, name string, asJSON bool) error {
+	b, err := client.GetFileBucket(ctx, name)
+	if err != nil {
+		return namedError(name, apiError(err))
+	}
+	if asJSON {
+		grants := b.Grants
+		if grants == nil {
+			grants = []apiclient.FileGrant{}
+		}
+		return printJSON(struct {
+			Bucket string                `json:"bucket" msgpack:"bucket"`
+			Owner  string                `json:"owner" msgpack:"owner"`
+			Access string                `json:"access" msgpack:"access"`
+			Grants []apiclient.FileGrant `json:"grants" msgpack:"grants"`
+		}{b.Name, b.OwnerName, b.Access, grants})
+	}
+
+	table := [][]string{{"TYPE", "NAME", "ACCESS"}, {"owner", b.OwnerName, "owner"}}
+	if b.Access != "owner" {
+		table = append(table, []string{"you", "", b.Access})
+	}
+	for _, g := range b.Grants {
+		name := g.Name
+		if g.Type == "all" {
+			name = "all users"
+		}
+		table = append(table, []string{g.Type, name, g.Access})
+	}
+	util.PrintTable(table)
+	return nil
+}
+
+// principalError words a refusal to do something with a bucket and a user or
+// group. No such bucket (or one hidden from the caller) names the bucket, and
+// an unknown user or group is named by the server already. Anything else may
+// be about either, so it says what was tried.
+func principalError(verb, bucket, preposition, grantType, name string, err error) error {
+	he := apiclient.AsHTTPError(err)
+	switch {
+	case he == nil || he.Message() == grantType+" "+name+" not found":
+		return apiError(err)
+	case he.StatusCode == http.StatusNotFound:
+		return namedError(bucket, apiError(err))
+	}
+	if grantType == "all" {
+		name = "all users"
+	}
+	return fmt.Errorf("%s %s %s %s: %w", verb, bucket, preposition, name, apiError(err))
 }
 
 // printSharing reports who a bucket is shared with after a share changes.
@@ -302,13 +340,17 @@ var bucketShareCmd = &cli.Command{
 		if cmd.GetBool("write") {
 			access = "write"
 		}
-		b, err := client.ShareFileBucket(ctx, cmd.GetStringArg("name"), apiclient.FileShareRequest{Type: grantType, Name: name, Access: access})
-		if err != nil {
-			return apiError(err)
-		}
-		printSharing(b)
-		return nil
+		return runShare(ctx, client, cmd.GetStringArg("name"), grantType, name, access)
 	},
+}
+
+func runShare(ctx context.Context, client *apiclient.ApiClient, bucket, grantType, name, access string) error {
+	b, err := client.ShareFileBucket(ctx, bucket, apiclient.FileShareRequest{Type: grantType, Name: name, Access: access})
+	if err != nil {
+		return principalError("share", bucket, "with", grantType, name, err)
+	}
+	printSharing(b)
+	return nil
 }
 
 var bucketUnshareCmd = &cli.Command{
@@ -328,13 +370,17 @@ var bucketUnshareCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		b, err := client.UnshareFileBucket(ctx, cmd.GetStringArg("name"), apiclient.FileUnshareRequest{Type: grantType, Name: name})
-		if err != nil {
-			return apiError(err)
-		}
-		printSharing(b)
-		return nil
+		return runUnshare(ctx, client, cmd.GetStringArg("name"), grantType, name)
 	},
+}
+
+func runUnshare(ctx context.Context, client *apiclient.ApiClient, bucket, grantType, name string) error {
+	b, err := client.UnshareFileBucket(ctx, bucket, apiclient.FileUnshareRequest{Type: grantType, Name: name})
+	if err != nil {
+		return principalError("unshare", bucket, "from", grantType, name, err)
+	}
+	printSharing(b)
+	return nil
 }
 
 var bucketTransferCmd = &cli.Command{
@@ -354,11 +400,15 @@ var bucketTransferCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		b, err := client.TransferFileBucket(ctx, cmd.GetStringArg("name"), cmd.GetStringArg("user"), cmd.GetBool("force"))
-		if err != nil {
-			return apiError(err)
-		}
-		fmt.Printf("Bucket now owned by %s as %s\n", b.OwnerName, b.Name)
-		return nil
+		return runTransfer(ctx, client, cmd.GetStringArg("name"), cmd.GetStringArg("user"), cmd.GetBool("force"))
 	},
+}
+
+func runTransfer(ctx context.Context, client *apiclient.ApiClient, bucket, user string, force bool) error {
+	b, err := client.TransferFileBucket(ctx, bucket, user, force)
+	if err != nil {
+		return principalError("transfer", bucket, "to", "user", user, err)
+	}
+	fmt.Printf("Bucket now owned by %s as %s\n", b.OwnerName, b.Name)
+	return nil
 }
