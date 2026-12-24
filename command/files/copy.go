@@ -500,7 +500,7 @@ func copyToStdout(ctx context.Context, client *apiclient.ApiClient, srcs []locat
 	}
 	files, _, err := remoteSources(ctx, client, srcs[0], false, false)
 	if err != nil {
-		return err
+		return namedError(srcs[0].String(), err)
 	}
 	if len(files) != 1 || files[0].marker {
 		return fmt.Errorf("stdout (-) takes a single file, but %s names %d", srcs[0], len(files))

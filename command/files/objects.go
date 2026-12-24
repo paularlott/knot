@@ -83,7 +83,7 @@ func listRemote(ctx context.Context, client *apiclient.ApiClient, loc location, 
 		root, _ := globRoot(loc.key)
 		objects, _, err := listAll(ctx, client, loc.bucket, root, "")
 		if err != nil {
-			return nil, err
+			return nil, namedError(loc.String(), err)
 		}
 		seen := make(map[string]bool)
 		for _, o := range objects {
@@ -104,7 +104,7 @@ func listRemote(ctx context.Context, client *apiclient.ApiClient, loc location, 
 	if !isFolderKey(loc.key) {
 		info, err := statRemote(ctx, client, loc.bucket, loc.key)
 		if err != nil {
-			return nil, err
+			return nil, namedError(loc.String(), err)
 		}
 		switch {
 		case info.folder:
@@ -120,7 +120,7 @@ func listRemote(ctx context.Context, client *apiclient.ApiClient, loc location, 
 
 	objects, prefixes, err := listAll(ctx, client, loc.bucket, prefix, delimiter)
 	if err != nil {
-		return nil, err
+		return nil, namedError(loc.String(), err)
 	}
 	for _, o := range objects {
 		if o.Key != prefix { // not the folder's own marker
@@ -195,28 +195,33 @@ var catCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		var files []source
-		for _, arg := range cmd.GetArgs() {
-			loc, err := requireRemote(arg)
-			if err != nil {
-				return err
-			}
-			list, _, err := remoteSources(ctx, client, loc, false, false)
-			if err != nil {
-				return err
-			}
-			files = append(files, list...)
-		}
-		for _, f := range files {
-			if f.marker {
-				continue
-			}
-			if err := downloadFile(ctx, client, f.bucket, f.key, "-"); err != nil {
-				return err
-			}
-		}
-		return nil
+		return runCat(ctx, client, cmd.GetArgs())
 	},
+}
+
+// runCat writes the files that paths name to stdout.
+func runCat(ctx context.Context, client *apiclient.ApiClient, args []string) error {
+	var files []source
+	for _, arg := range args {
+		loc, err := requireRemote(arg)
+		if err != nil {
+			return err
+		}
+		list, _, err := remoteSources(ctx, client, loc, false, false)
+		if err != nil {
+			return namedError(loc.String(), err)
+		}
+		files = append(files, list...)
+	}
+	for _, f := range files {
+		if f.marker {
+			continue
+		}
+		if err := downloadFile(ctx, client, f.bucket, f.key, "-"); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var rmCmd = &cli.Command{
