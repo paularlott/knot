@@ -389,17 +389,29 @@ func TestConflictName(t *testing.T) {
 
 // fakeEvents stands in for the server's event stream.
 type fakeEvents struct {
-	mu   sync.Mutex
-	subs []func(apiclient.Event)
+	mu     sync.Mutex
+	subs   []func(apiclient.Event)
+	states []func(bool)
 }
 
 func (f *fakeEvents) follow(ctx context.Context, onEvent func(apiclient.Event), onState func(bool)) error {
 	f.mu.Lock()
 	f.subs = append(f.subs, onEvent)
+	f.states = append(f.states, onState)
 	f.mu.Unlock()
 	onState(true)
 	<-ctx.Done()
 	return ctx.Err()
+}
+
+// reconnect has the stream drop and open again.
+func (f *fakeEvents) reconnect() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, s := range f.states {
+		s(false)
+		s(true)
+	}
 }
 
 func (f *fakeEvents) filesChanged() {

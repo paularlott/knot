@@ -142,6 +142,8 @@ func (s *syncer) planDirs(ids []string) []action {
 			}
 		case modeTwoWay:
 			switch {
+			case d == nil && s.waits(b) && (b != nil || m != nil):
+				a.kind = actHold
 			case d != nil && m != nil:
 				a.kind = actAgree
 				var base os.FileMode

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -41,6 +42,8 @@ const (
 	// server restarting for example, is tried again, doubling each time.
 	retryMin = 2 * time.Second
 	retryMax = time.Minute
+	// retrySpread spreads out the syncs that try again as the server is back.
+	retrySpread = 2 * time.Second
 )
 
 // eventFollower follows the server's event stream; tests replace it.
@@ -74,8 +77,10 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 	}
 	defer s.saveHashes(true)
 
-	// The bucket's event stream says when to ask for its changes.
+	// The bucket's event stream says when to ask for its changes, and by
+	// opening that the server is there.
 	remoteKick := make(chan struct{}, 1)
+	opened := make(chan struct{}, 1)
 	kick := func() {
 		select {
 		case remoteKick <- struct{}{}:
@@ -108,6 +113,12 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 					s.log.Debug("live updates lost: asking the server for changes regularly until they are back", "every", pollDown)
 				}
 				live.Store(connected)
+				if connected {
+					select {
+					case opened <- struct{}{}:
+					default:
+					}
+				}
 				// Changes made while it was down are caught up on now.
 				kick()
 			})
@@ -135,6 +146,7 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 	} else if rescan {
 		settle = time.After(0)
 	}
+	var hurried time.Time // when the next try was last brought forward
 	lastPoll := time.Now()
 	lastRescan := time.Now()
 	tick := time.NewTicker(time.Second)
@@ -184,6 +196,16 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 			remoteDue = true
 			if settle == nil {
 				settle = time.After(settleTime)
+			}
+
+		case <-opened:
+			// The server is back: what failed is tried again now, not after
+			// the rest of the wait. The waits stay as long as they were, and
+			// this is done once a retryMax, as the server can take the stream
+			// and fail the rest.
+			if retryIn > 0 && time.Since(hurried) >= retryMax {
+				hurried = time.Now()
+				settle = time.After(rand.N(retrySpread))
 			}
 
 		case <-tick.C:
