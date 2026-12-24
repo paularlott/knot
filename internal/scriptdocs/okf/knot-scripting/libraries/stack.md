@@ -53,7 +53,7 @@ The `knot.stack` library provides stack template (definition) management and sta
 | `create(definition_name, prefix, stack_name=None)` | Create spaces from a stack template (by name or ID); returns `{"spaces": {component_name: space_id, ...}}` |
 | `delete(stack_name, user_id=None)` | Delete all spaces in a stack |
 | `start(stack_name, user_id=None)` | Start all spaces in a stack in dependency order |
-| `stop(stack_name, user_id=None)` | Stop all spaces in reverse dependency order |
+| `stop(stack_name, user_id=None)` | Stop all spaces in a stack, all at the same time |
 | `restart(stack_name, user_id=None)` | Restart all spaces in a stack |
 | `exists(stack_name, user_id=None)` | `True` if at least one space belongs to the stack |
 | `list()` | List stacks by grouping spaces by stack name |

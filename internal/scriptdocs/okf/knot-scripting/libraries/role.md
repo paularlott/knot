@@ -30,6 +30,8 @@ The `knot.role` library provides role management functions.
 | `update(role_id, name=None, permissions=None, plugin_permissions=None)` | Update role properties; omitted lists keep their current values |
 | `delete(role_id)` | Delete a role |
 
+Unless you're an admin, `create()` and `update()` can only add permissions you have yourself.
+
 ---
 
 ## Usage

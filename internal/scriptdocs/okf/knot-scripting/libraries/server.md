@@ -137,7 +137,7 @@ List the servers of the cluster, as the Cluster Info page shows them. Needs the 
 
 ## search(query)
 
-Search everything the current user may see by name, as the web UI's command palette does. Matching is a case-insensitive substring match on each entity's name, with at most 5 hits per type. Admin entities appear only with the matching manage permission; personal ones (scripts, skills, commands, MCP servers, tokens) are your own plus global ones.
+Search everything the current user may see by name, as the web UI's command palette does. Matching is a case-insensitive substring match on each entity's name, with at most 5 hits per type. Admin entities appear only with the matching manage permission; scripts, skills and commands are your own plus the global ones you may see; MCP servers and tokens are only your own.
 
 **Parameters:**
 - `query` (string): Text to look for

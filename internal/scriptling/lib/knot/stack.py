@@ -504,7 +504,7 @@ def start(stack_name, user_id=None):
 
 
 def stop(stack_name, user_id=None):
-    """Stop all spaces in a stack in reverse dependency order.
+    """Stop all spaces in a stack, all at the same time.
 
     Args:
         stack_name: Stack name
