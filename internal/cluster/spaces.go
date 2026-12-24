@@ -1,9 +1,13 @@
 package cluster
 
 import (
+	"context"
 	"math/rand"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
@@ -90,6 +94,94 @@ func (c *Cluster) DoSpaceFullSync(node *gossip.Node) error {
 	return nil
 }
 
+const (
+	// spaceSyncInterval is how often WaitSpacesSynced looks for servers to
+	// sync with.
+	spaceSyncInterval = 2 * time.Second
+	// spaceSyncRounds is how many times it asks the servers that don't
+	// answer, once another has.
+	spaceSyncRounds = 5
+	// spaceSyncTimeout is how long it waits for a first server to answer,
+	// and spaceSyncAlone how long when no other is configured or known.
+	spaceSyncTimeout = 2 * time.Minute
+	spaceSyncAlone   = 5 * time.Second
+)
+
+// WaitSpacesSynced blocks until this server has the space records of the
+// servers it can reach, or none has answered for a while: a server left alone
+// goes ahead with its own. It reports false when ctx ends first. It returns at
+// once when this server isn't in a cluster.
+func (c *Cluster) WaitSpacesSynced(ctx context.Context) bool {
+	if c.gossipCluster == nil {
+		return true
+	}
+	alone := spaceSyncAlone
+	if c.hasPeers {
+		alone = spaceSyncTimeout
+		c.logger.Info("waiting for another server of the cluster before starting again the spaces that were running", "for_up_to", spaceSyncTimeout)
+	}
+	synced := waitSynced(ctx, spaceSyncInterval, alone, spaceSyncTimeout, func() []*gossip.Node {
+		return slices.DeleteFunc(c.gossipCluster.AliveNodes(), c.gossipCluster.NodeIsLocal)
+	}, c.DoSpaceFullSync)
+	if ctx.Err() != nil {
+		return false
+	}
+	if !synced && c.hasPeers {
+		c.logger.Warn("no other server of the cluster has answered: going ahead with this server's own records of its spaces; what was changed on another meanwhile is applied when it answers")
+	}
+	return true
+}
+
+// waitSynced reports whether it has synced with a server. It gives up on a
+// first one after alone, or after limit if it has seen any.
+func waitSynced(ctx context.Context, interval, alone, limit time.Duration, others func() []*gossip.Node, syncWith func(*gossip.Node) error) bool {
+	synced := make(map[gossip.NodeID]bool)
+	began := time.Now()
+	for rounds := 0; ; {
+		waiting := false
+		for _, node := range others() {
+			if synced[node.ID] {
+				continue
+			}
+			if err := syncWith(node); err != nil {
+				waiting = true
+				alone = limit
+				continue
+			}
+			synced[node.ID] = true
+		}
+		if len(synced) > 0 {
+			if rounds++; !waiting || rounds >= spaceSyncRounds {
+				return true
+			}
+		} else if time.Since(began) >= alone {
+			return false
+		}
+
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(interval):
+		}
+	}
+}
+
+// hasOtherPeers reports whether peers lists a server other than the one at
+// advertiseAddr, told apart as the gossip library does.
+func hasOtherPeers(peers []string, advertiseAddr string) bool {
+	self := advertiseAddr
+	web := strings.HasPrefix(self, "http://") || strings.HasPrefix(self, "https://")
+	if u, err := url.Parse(self); web && err == nil {
+		self = u.Host
+	}
+	return slices.ContainsFunc(peers, func(peer string) bool {
+		if u, err := url.Parse(peer); web && err == nil {
+			peer = u.Host
+		}
+		return peer != self
+	})
+}
+
 func (c *Cluster) EnqueueSpaceCleanup(space *model.Space) {
 	if space == nil {
 		return
@@ -155,7 +247,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 	// Merge the spaces
 	var agentUpdates []spaceAgentUpdate
-	var cleanups, orphans []*model.Space
+	var cleanups, orphans, stopped []*model.Space
 	for _, space := range spaces {
 		if localSpace, ok := localSpacesMap[space.Id]; ok {
 			// If the remote space is newer than the local space then use its data
@@ -218,6 +310,12 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					}
 				}
 
+				// Stopped by a server that couldn't reach this one, where it
+				// runs on, or has been started again after a restart.
+				if localSpace.IsDeployed && !space.IsDeployed && !space.IsDeleted && space.NodeId != "" && service.SpaceHostedHere(space) {
+					stopped = append(stopped, space)
+				}
+
 				if shouldQueueCleanup {
 					cleanups = append(cleanups, cleanupSpace)
 				}
@@ -258,6 +356,9 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 	for _, space := range orphans {
 		service.GetContainerService().DeleteSpace(space)
+	}
+	for _, space := range stopped {
+		service.GetContainerService().StopOrphanedSpace(space)
 	}
 
 	// An agent may not be answering, and the clean-up queue may be full, so

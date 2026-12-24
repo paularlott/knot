@@ -102,7 +102,8 @@ type containerCreateResponse struct {
 
 type containerInspectResponse struct {
 	State *struct {
-		Running bool `json:"Running" msgpack:"Running"`
+		Running bool   `json:"Running" msgpack:"Running"`
+		Status  string `json:"Status" msgpack:"Status"`
 	} `json:"State" msgpack:"State"`
 }
 
@@ -255,6 +256,9 @@ func (c *DockerClient) containerCreate(ctx context.Context, name string, req con
 func (c *DockerClient) containerStart(ctx context.Context, id string) error {
 	code, err := c.httpClient.PostJSON(ctx, fmt.Sprintf("/v1.41/containers/%s/start", id), nil, nil, http.StatusNoContent)
 	if err != nil {
+		if code == http.StatusNotModified { // already running
+			return nil
+		}
 		return fmt.Errorf("container start failed (HTTP %d): %w", code, err)
 	}
 	return nil
@@ -985,4 +989,32 @@ func (c *DockerClient) StopSpaceRuntime(space *model.Space) error {
 	}
 
 	return c.containerRemove(ctx, space.ContainerId)
+}
+
+// SpaceRuntimeState reports the state of the space's container.
+func (c *DockerClient) SpaceRuntimeState(ctx context.Context, space *model.Space) (container.RuntimeState, error) {
+	inspect, code, err := c.containerInspect(ctx, space.ContainerId)
+	if err != nil {
+		if code == http.StatusNotFound {
+			return container.RuntimeMissing, nil
+		}
+		return container.RuntimeOther, err
+	}
+	if inspect.State == nil {
+		return container.RuntimeOther, fmt.Errorf("the runtime gave no state for container %s", space.ContainerId)
+	}
+	switch inspect.State.Status {
+	case "running":
+		return container.RuntimeRunning, nil
+	case "exited", "stopped", "created", "configured":
+		return container.RuntimeStopped, nil
+	}
+	return container.RuntimeOther, nil
+}
+
+// StartSpaceRuntime starts the space's existing container. Its network,
+// ports, devices and mounts are part of the container, so the runtime sets
+// them up again.
+func (c *DockerClient) StartSpaceRuntime(ctx context.Context, space *model.Space, template *model.Template) error {
+	return c.containerStart(ctx, space.ContainerId)
 }

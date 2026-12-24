@@ -95,12 +95,24 @@ func ListRunningRuntimeRefs(template *model.Template, spaces []*model.Space) (ma
 }
 
 func MarkSpaceStopped(space *model.Space) error {
+	return markSpaceStopped(space, hlc.Now())
+}
+
+// MarkOldSpaceStopped is MarkSpaceStopped for a record that may be out of
+// date, with other servers not reached: the change is made the least bit newer
+// than the record, so servers that have the same one take it, while whatever
+// was recorded elsewhere since, a deletion for one, still wins.
+func MarkOldSpaceStopped(space *model.Space) error {
+	return markSpaceStopped(space, space.UpdatedAt+1)
+}
+
+func markSpaceStopped(space *model.Space, updatedAt hlc.Timestamp) error {
 	db := database.GetInstance()
 
 	oldSpace := *space
 	space.IsPending = false
 	space.IsDeployed = false
-	space.UpdatedAt = hlc.Now()
+	space.UpdatedAt = updatedAt
 
 	if err := db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"}); err != nil {
 		return err
