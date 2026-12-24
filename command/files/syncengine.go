@@ -139,8 +139,9 @@ type syncer struct {
 	// Two ways, the files here held back as the bucket was empty, and those
 	// in the bucket held back as the directory was (see syncheld.go).
 	heldSide
-	there heldSide
-	kept  int // files held back a pass kept beside another version put back
+	there   heldSide
+	filling bool // the directory stood empty, and is being or has been filled since
+	kept    int  // files held back a pass kept beside another version put back
 
 	unsent bool // an upload was left for a later pass
 
@@ -816,6 +817,9 @@ func (s *syncer) plan(ids []string) []action {
 }
 
 func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
+	if l == nil && s.waits(b) && (b != nil || r != nil) {
+		return actHold
+	}
 	localIsBase := l != nil && b != nil && s.matchesBase(l, b)
 	remoteIsBase := r != nil && b != nil && r.sha == b.SHA
 	switch {
@@ -919,11 +923,10 @@ func (s *syncer) guardDeletes(plan []action) ([]action, error) {
 	if first {
 		switch {
 		case s.opt.allowMassDelete:
-		case s.opt.mode == modeTwoWay && len(s.remote) == 0 && len(s.local) > 0:
-			s.hold(&s.heldSide, plan)
 		case s.opt.mode == modeTwoWay:
-			if s.opt.replaced || len(s.local) == 0 {
-				s.hold(&s.there, plan)
+			// The other way, see standEmpty.
+			if len(s.remote) == 0 && len(s.local) > 0 {
+				s.hold(plan)
 			}
 		case s.opt.replaced:
 			s.heldKind, s.heldWhy = actDeleteRemote, s.opt.dir+" was replaced or unmounted"
@@ -1012,9 +1015,13 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 	sort.Strings(ids)
 	s.noteRefill(&s.heldSide)
 	s.noteRefill(&s.there)
+	if !s.begun {
+		s.standEmpty()
+	}
 	plan := s.planAll(ids)
 	plan, guardErr := s.guardDeletes(plan)
 	guardErr = errors.Join(guardErr, s.noteHeld(&s.heldSide, plan), s.noteHeld(&s.there, plan))
+	s.filling = s.filling || len(s.there.holding) > 0
 	// What is held is on disk before anything is copied: with a file on the
 	// empty side, a start that did not know would delete the rest.
 	if len(s.holding)+len(s.there.holding) > 0 {
@@ -1168,7 +1175,11 @@ func (s *syncer) agree(id string, l *localFile, r *remoteFile) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.base[id] = &baseEntry{Key: r.key, SHA: r.sha, Size: r.size, LocalSize: l.size, LocalMtime: l.mtime.UnixNano(), LocalIno: l.stamp.ino, LocalCtime: l.stamp.ctime, Mode: uint32(l.mode)}
+	filled := s.filling
+	if b := s.base[id]; b != nil && b.SHA == r.sha {
+		filled = b.Filled
+	}
+	s.base[id] = &baseEntry{Key: r.key, SHA: r.sha, Size: r.size, LocalSize: l.size, LocalMtime: l.mtime.UnixNano(), LocalIno: l.stamp.ino, LocalCtime: l.stamp.ctime, Mode: uint32(l.mode), Filled: filled}
 	s.baseDirt = true
 }
 

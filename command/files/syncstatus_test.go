@@ -44,8 +44,9 @@ func gated(t *testing.T, client *apiclient.ApiClient, gate func(r *http.Request)
 // can be down.
 type statusRig struct {
 	*deleteRig
-	down atomic.Bool // every request fails
-	puts atomic.Bool // uploads fail
+	down atomic.Bool  // every request fails
+	puts atomic.Bool  // uploads fail
+	bad  atomic.Int32 // requests failed
 	m    *ProjectManager
 	ev   *fakeEvents
 }
@@ -58,7 +59,11 @@ func newStatusRig(t *testing.T, r *deleteRig, mode string) *statusRig {
 	t.Setenv("APPDATA", home)
 	s := &statusRig{deleteRig: r, ev: &fakeEvents{}}
 	client := gated(t, r.client, func(q *http.Request) bool {
-		return s.down.Load() || (s.puts.Load() && q.Method == http.MethodPut)
+		if s.down.Load() || (s.puts.Load() && q.Method == http.MethodPut) {
+			s.bad.Add(1)
+			return true
+		}
+		return false
 	})
 	s.m = NewProjectManager(context.Background(), t.TempDir(), fixedClient(client), (&logBuf{}).logger())
 	s.m.follow = s.ev.follow
@@ -191,4 +196,45 @@ func TestFailedLookKeepsChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.want(5, 5)
+}
+
+// With the next try some way off, the event stream opening again brings it
+// forward. One that keeps opening does so once: the tries stay as far apart
+// as they were, whether looks or uploads fail.
+func TestRetryWhenStreamIsBack(t *testing.T) {
+	for _, c := range []struct {
+		name          string
+		uploads, back bool
+	}{{"back", false, true}, {"flapping", false, false}, {"uploads failing", true, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStatusRig(t, newDeleteRig(t, 3, modeTwoWay), "two-way")
+			if c.uploads {
+				s.puts.Store(true)
+				writeFile(t, filepath.Join(s.dir, "new.txt"), "n")
+			} else {
+				s.down.Store(true)
+				s.ev.filesChanged()
+			}
+			// Tried after 0, 2 and 6 s, and next after 14 s.
+			waitUntil(t, "three tries", func() bool { return s.bad.Load() == 3 })
+			time.Sleep(settleTime)
+			if c.back {
+				s.down.Store(false)
+				s.ev.reconnect()
+				from := time.Now()
+				waitUntil(t, "the error cleared", s.errorHas(""))
+				if took := time.Since(from); took > retrySpread+2*time.Second {
+					t.Errorf("tried again after %v", took)
+				}
+				return
+			}
+			for range 50 {
+				s.ev.reconnect()
+				time.Sleep(100 * time.Millisecond)
+			}
+			if n := s.bad.Load(); n != 4 {
+				t.Errorf("%d tries, want 4", n)
+			}
+		})
+	}
 }

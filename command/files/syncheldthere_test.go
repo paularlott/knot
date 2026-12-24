@@ -163,7 +163,7 @@ func TestHeldThereWaitForQuiet(t *testing.T) {
 }
 
 // A file held back that comes back here, or is changed or deleted in the
-// bucket, is synced as any other. One downloaded does not fill the directory.
+// bucket, is synced as any other, once the directory has files again.
 func TestHeldThereChange(t *testing.T) {
 	const files = 30
 	r := newHeldThereRig(t, files)
@@ -171,12 +171,12 @@ func TestHeldThereChange(t *testing.T) {
 	putRemote(t, r.client, "sync-test", "md/new.txt", "new there")
 	r.remove(false, 1, 3)
 	r.held(r.step(), emptyDir, files-3)
-	r.want(2, files-1)
+	r.want(0, files-1)
 	for range 2 {
 		r.held(r.quietHere(), emptyDir, files-3)
 		r.held(r.start(), emptyDir, files-3)
 	}
-	r.want(2, files-1)
+	r.want(0, files-1)
 
 	r.write(rigFile(3), "older")
 	r.write(rigFile(4), "older")
@@ -185,7 +185,7 @@ func TestHeldThereChange(t *testing.T) {
 	if c, _ := remoteContent(t, r.client, "sync-test", "md/"+rigFile(3)); c != "3" {
 		t.Errorf("a file held was replaced before it was quiet, by %q", c)
 	}
-	r.want(5, files) // both versions of the one changed on both sides
+	r.want(3, files) // both versions of the one changed on both sides
 	r.ok(r.quietHere())
 	r.both(rigFile(3), "older", "3")
 	r.want(files+1, files+1)
