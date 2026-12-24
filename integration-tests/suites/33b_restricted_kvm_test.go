@@ -113,10 +113,10 @@ func freeVsockPort(t *testing.T) int {
 	return 0
 }
 
-// removeKVMLeftovers removes dir and fails the test if knot left the domain,
+// removeKVMLeftovers removes dir and fails the test if knot left a domain,
 // or a storage pool inside dir, in libvirt, removing them too. Nothing else
 // in libvirt is touched.
-func removeKVMLeftovers(t *testing.T, dir, domain string) {
+func removeKVMLeftovers(t *testing.T, dir string, domains ...string) {
 	virsh := func(args ...string) string {
 		out, err := exec.Command("virsh", append([]string{"--connect", "qemu:///system"}, args...)...).CombinedOutput()
 		if err != nil {
@@ -124,10 +124,13 @@ func removeKVMLeftovers(t *testing.T, dir, domain string) {
 		}
 		return string(out)
 	}
-	if slices.Contains(strings.Fields(virsh("list", "--all", "--name")), domain) {
-		t.Errorf("libvirt domain %s was left behind", domain)
-		virsh("destroy", domain)
-		virsh("undefine", domain)
+	found := strings.Fields(virsh("list", "--all", "--name"))
+	for _, domain := range domains {
+		if slices.Contains(found, domain) {
+			t.Errorf("libvirt domain %s was left behind", domain)
+			virsh("destroy", domain)
+			virsh("undefine", domain)
+		}
 	}
 	for _, pool := range strings.Split(virsh("pool-list", "--all", "--name"), "\n") {
 		if pool = strings.TrimSpace(pool); pool == "" {

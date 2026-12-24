@@ -47,6 +47,7 @@ func TestUpgradeInPlaceKVM(t *testing.T) {
 	if os.Getenv("KNOT_TEST_KVM_IMAGE") == "" {
 		t.Skip("set KNOT_TEST_KVM_IMAGE to the path of a cloud image (qcow2)")
 	}
+	restoreDefaultNetwork(t)
 	upgradeInPlace(t, prev, "upgrade-kvm", false, true)
 }
 

@@ -40,7 +40,7 @@ Copy `.env.example` to `.env`. The knobs:
 | `KNOT_TEST_BIG_TREE` | runs `TestFileSyncBigTree`: `1` for 180,000 files, or a number; skipped when unset, as it takes minutes |
 | `KNOT_TEST_LOAD` | multiplies the writers and the time spent writing in `TestFileMultiWriter` (default `1`, about 35 seconds; `4` takes about 70), and the time spent writing in `TestFileSharedFolder` (15 seconds at `1`) |
 | `KNOT_TEST_PREV_BIN` | the previous release's `knot` binary, for `TestRestoreFromPreviousRelease`, `TestUpgradeInPlace` and `TestUpgradeInPlaceKVM`; unset, they are skipped. Use the released program, e.g. on Linux `/usr/local/bin/knot` copied out of the `paularlott/knot:<version>` image; for the pro suite, the pro release, as the suite starts servers with `--license`. One built from the tag with this checkout's generated `web/` assets and `legal/` files copied in does for `TestRestoreFromPreviousRelease` only: it embeds this checkout's space agents, so the upgrade tests would not see the agent upgraded |
-| `KNOT_TEST_KVM_IMAGE` | path of a cloud image, e.g. `/srv/images/ubuntu-26.04.qcow2`, for `TestRestrictedKVMSpace` and `TestUpgradeInPlaceKVM`; unset, or not on Linux, they are skipped. See [KVM](#kvm) |
+| `KNOT_TEST_KVM_IMAGE` | path of a cloud image, e.g. `/srv/images/ubuntu-26.04.qcow2`, for `TestRestrictedKVMSpace`, `TestKVMSpacesRestart` and `TestUpgradeInPlaceKVM`; unset, or not on Linux, they are skipped. See [KVM](#kvm) |
 
 ### Rootless Podman
 
@@ -59,13 +59,13 @@ On Ubuntu 26.04 the cause is the `pasta` AppArmor profile refusing Podman's sign
 
 ### KVM
 
-`TestRestrictedKVMSpace` runs beside any `KNOT_TEST_RUNTIME`, on its own server. Its host needs what a restricted KVM space needs: `virsh` access to `qemu:///system`, `virt-install`, `qemu-img`, an ISO tool (`genisoimage`, `mkisofs` or `xorriso`) and `/dev/vhost-vsock`; also a LAN address and internet access. To run it alone:
+`TestRestrictedKVMSpace` and `TestKVMSpacesRestart` run beside any `KNOT_TEST_RUNTIME`, each on its own server. Their host needs what a restricted KVM space needs: `virsh` access to `qemu:///system`, `virt-install`, `qemu-img`, an ISO tool (`genisoimage`, `mkisofs` or `xorriso`) and `/dev/vhost-vsock`; also a LAN address and internet access. `TestKVMSpacesRestart` runs four VMs of 2 GB at once, and needs the libvirt network `default`: if that was off before the test, and no other VM is on, it is stopped during the test, to see knot start it, and at the end; otherwise it is left alone. To run them alone:
 
 ```shell
-KNOT_TEST_KVM_IMAGE=/srv/images/ubuntu-26.04.qcow2 go test -tags integration -count=1 -timeout 30m -v -run '^TestRestrictedKVMSpace$' ./integration-tests/suites
+KNOT_TEST_KVM_IMAGE=/srv/images/ubuntu-26.04.qcow2 go test -tags integration -count=1 -timeout 30m -v -run '^(TestRestrictedKVMSpace|TestKVMSpacesRestart)$' ./integration-tests/suites
 ```
 
-The image is copied to a folder under `/tmp`, which libvirt's qemu user can reach, and the VM's disk is kept there too, so `/tmp` needs a few GB free. The image itself only has to be readable by you, and is not changed.
+The image is copied to a folder under `/tmp`, which libvirt's qemu user can reach, and the VMs' disks are kept there too, so `/tmp` needs a few GB free. The image itself only has to be readable by you, and is not changed.
 
 Every run of the suite starts and ends by removing test containers, those of another run on the same host included. While another is running, set `KNOT_TEST_KEEP=1` as well (a value in `.env` wins over the shell's); the VM and its files are still removed.
 
@@ -132,6 +132,7 @@ resources → events → ports → logs → clustering.
 | `TestSpaceTransfer` | a stopped space transfers to another owner and shows under the new owner only |
 | `TestRestrictedSpaces` | a restricted space has no network but the egress proxy: plain `curl` fetches https://getknot.dev/ and a local HTTPS site its template allows, and is refused an unlisted site and an unlisted port; the knot API, port forwards, events, custom fields and buckets are limited from inside, and work from outside, also after restarts. Needs `KNOT_TEST_RESTRICTED_IMAGE`, and Docker or Podman on Linux or Apple containers on macOS |
 | `TestRestrictedKVMSpace` | a restricted KVM space has no network device but `lo` and no direct route; plain `curl` in it fetches https://getknot.dev/, which its template allows, is refused an unlisted site and reaches the knot server; deleting it leaves no libvirt domain or pool. Needs `KNOT_TEST_KVM_IMAGE` |
+| `TestKVMSpacesRestart` | as after a restart of the host: the server is killed (SIGKILL) and two running KVM spaces are switched off while it is down; started again, it boots both within five minutes, with their files, the restricted one still with no network but the egress proxy and the NAT one with its network; a restricted space left running is not restarted, and one stopped before stays off. Needs `KNOT_TEST_KVM_IMAGE` |
 
 ### Resources
 

@@ -275,21 +275,26 @@ func StartServerAt(cfg *Config, bins *Binaries, name, hostAddr string, extraArgs
 // ports, data dir and flags. State in badger (users, tokens, spaces)
 // survives; in-memory state (auth rate-limit blocks) is cleared — which is
 // exactly what the rate-limit journey stage needs.
-func (s *Server) Restart() error { return s.restart(false) }
+func (s *Server) Restart() error { return s.restart(false, nil) }
 
 // Crash kills the server process at once (SIGKILL), as a crash would, with
 // no chance to finish what it was doing, and starts it again as Restart
 // does.
-func (s *Server) Crash() error { return s.restart(true) }
+func (s *Server) Crash() error { return s.restart(true, nil) }
+
+// CrashWith is Crash, calling down while the server is not running. The test
+// must not end in down (t.Fatal): the server starts again whatever it finds,
+// as the test's clean-up needs it.
+func (s *Server) CrashWith(down func()) error { return s.restart(true, down) }
 
 // RestartWith is Restart, or with kill Crash, starting another build's
 // binary in place of the server's own: an upgrade where it stands.
 func (s *Server) RestartWith(bins *Binaries, kill bool) error {
 	s.bins = bins
-	return s.restart(kill)
+	return s.restart(kill, nil)
 }
 
-func (s *Server) restart(kill bool) error {
+func (s *Server) restart(kill bool, down func()) error {
 	s.mu.Lock()
 	if s.stopped {
 		s.mu.Unlock()
@@ -312,6 +317,10 @@ func (s *Server) restart(kill bool) error {
 		}
 	}
 	s.mu.Unlock()
+
+	if down != nil {
+		down()
+	}
 
 	// Re-exec with the same arguments, working dir and environment.
 	cmd := exec.Command(s.bins.Server, oldCmd.Args[1:]...)
