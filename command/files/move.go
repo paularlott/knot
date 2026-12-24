@@ -3,11 +3,13 @@ package command_files
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"path"
 	"strings"
 
 	"github.com/paularlott/cli"
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/util/rest"
 )
 
 var moveCmd = &cli.Command{
@@ -73,7 +75,7 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 	}
 	dstFull, err := fullName(dst.bucket)
 	if err != nil {
-		return err
+		return namedError(dst.String(), err)
 	}
 
 	// A destination that ends in a slash, or names an existing folder, takes
@@ -82,7 +84,7 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 	if !destFolder {
 		info, err := statRemote(ctx, client, dst.bucket, dst.key)
 		if err != nil {
-			return err
+			return namedError(dst.String(), err)
 		}
 		destFolder = info.folder && info.file == nil
 	}
@@ -111,7 +113,7 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 		}
 		full, err := fullName(loc.bucket)
 		if err != nil {
-			return err
+			return namedError(loc.String(), err)
 		}
 		unit := func(from, to string, folder bool) moveUnit {
 			return moveUnit{bucket: loc.bucket, full: full, from: from, to: to, folder: folder,
@@ -121,7 +123,7 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 		if hasGlob(loc.key) {
 			files, _, err := remoteSources(ctx, client, loc, false, false)
 			if err != nil {
-				return err
+				return namedError(loc.String(), err)
 			}
 			if !destFolder && len(files) > 1 {
 				return fmt.Errorf("%s matches %d files: the destination must be a folder, ending in /", loc, len(files))
@@ -138,7 +140,7 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 
 		info, err := statRemote(ctx, client, loc.bucket, loc.key)
 		if err != nil {
-			return err
+			return namedError(loc.String(), err)
 		}
 		if info.file == nil && !info.folder {
 			return fmt.Errorf("%s: no such file or folder", loc)
@@ -170,10 +172,16 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 		if u.full == u.destFull {
 			n, err = client.MoveFileObjects(ctx, apiclient.FileMoveRequest{Bucket: u.bucket, From: u.from, To: u.to, Overwrite: overwrite})
 			if err != nil {
-				return fmt.Errorf("%s: %s", u.display, apiError(err))
+				// Both ends are in the one bucket, so a refusal is the
+				// source's as much as the destination's.
+				name := u.display
+				if apiclient.AsHTTPError(err) != nil && !rest.IsStatus(err, http.StatusForbidden) {
+					name += " -> " + u.toDisplay
+				}
+				return fmt.Errorf("%s: %w", name, apiError(err))
 			}
 		} else if n, err = moveAcross(ctx, client, u, overwrite); err != nil {
-			return fmt.Errorf("%s: %w", u.display, err)
+			return err
 		}
 		fmt.Printf("moved %s -> %s\n", u.display, u.toDisplay)
 		total += n
@@ -186,22 +194,23 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 
 // moveAcross moves a file or folder to another bucket: every file is copied
 // on the server first, and the sources are removed only once all have been.
+// Its errors name the path they are about.
 func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, overwrite bool) (int, error) {
 	var keys []string
 	if info, err := statRemote(ctx, client, u.bucket, u.from); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%s: %w", u.display, err)
 	} else if info.file != nil {
 		keys = append(keys, u.from)
 	}
 	objects, _, err := listAll(ctx, client, u.bucket, u.from+"/", "")
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%s: %w", u.display, apiError(err))
 	}
 	for _, o := range objects {
 		keys = append(keys, o.Key)
 	}
 	if len(keys) == 0 {
-		return 0, fmt.Errorf("no such file or folder")
+		return 0, fmt.Errorf("%s: no such file or folder", u.display)
 	}
 
 	dest := make([]string, len(keys))
@@ -210,7 +219,7 @@ func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, ov
 		if !overwrite {
 			info, err := statRemote(ctx, client, u.destBucket, dest[i])
 			if err != nil {
-				return 0, err
+				return 0, fmt.Errorf("%s: %w", remoteName(u.destBucket, dest[i]), err)
 			}
 			if info.file != nil {
 				return 0, fmt.Errorf("%s already exists: use --overwrite to replace it", remoteName(u.destBucket, dest[i]))
@@ -221,12 +230,26 @@ func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, ov
 		if _, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{
 			SourceBucket: u.bucket, SourceKey: k, DestBucket: u.destBucket, DestKey: dest[i],
 		}); err != nil {
-			return 0, apiError(err)
+			err = copyError(remoteName(u.bucket, k), remoteName(u.destBucket, dest[i]), err)
+			if i > 0 {
+				err = fmt.Errorf("%w: nothing was removed, but %d of %d files had been copied to %s and remain there", err, i, len(keys), u.toDisplay)
+			}
+			return 0, err
 		}
 	}
-	for _, k := range keys {
+	for i, k := range keys {
 		if err := client.DeleteFileObject(ctx, u.bucket, k); err != nil {
-			return 0, fmt.Errorf("copied, but could not remove %s: %w", remoteName(u.bucket, k), apiError(err))
+			// Without the server's answer the file may have been removed.
+			is, are := "is now", "are now"
+			if apiclient.AsHTTPError(err) == nil {
+				is, are = "may now be", "may now be"
+			}
+			left := "the file " + is
+			if n := len(keys) - i; n > 1 {
+				left = fmt.Sprintf("%d files %s", n, are)
+			}
+			return 0, fmt.Errorf("%s: %w: copied to %s, but the original could not be removed, so %s in both places",
+				remoteName(u.bucket, k), apiError(err), remoteName(u.destBucket, dest[i]), left)
 		}
 	}
 	return len(keys), nil
