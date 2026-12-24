@@ -1,7 +1,7 @@
 ---
 type: "API Reference"
 title: "knot.files"
-description: "File storage from scripts — read, write, list, copy, move and delete files in buckets, snapshot folders, manage the buckets, and run sync projects in a space."
+description: "File storage from scripts — read, write, list, copy, move and delete files in buckets, take, restore and schedule snapshots, manage the buckets, and run sync projects in a space."
 resource: "https://getknot.dev/reference/libraries/files/"
 tags:
   - "files"
@@ -34,6 +34,13 @@ Buckets are named `<owner>--<name>`. Give your own buckets by their short name; 
 | `copy_file(source_bucket, source_key, dest_bucket, dest_key)` | Copy a file on the server, within or between buckets |
 | `move(bucket, source, dest, overwrite=False)` | Rename a file or folder on the server |
 | `snapshot(source_bucket, source, dest_bucket, dest)` | Copy a folder as it was at one moment |
+| `take_snapshot(bucket, path="", timeout=3600)` | Take a snapshot of a folder or bucket, to go back to later |
+| `list_snapshots(bucket, path="")` | List the snapshots of a folder or bucket |
+| `restore_snapshot(bucket, id, timeout=3600)` | Put a folder back as it was when a snapshot was taken |
+| `delete_snapshot(bucket, id)` | Delete a snapshot |
+| `set_snapshot_schedule(bucket, path="", every="daily", keep=7)` | Snapshot a folder or bucket on a schedule |
+| `list_snapshot_schedules(bucket)` | List a bucket's snapshot schedules |
+| `remove_snapshot_schedule(bucket, path="")` | Stop snapshotting a folder on a schedule |
 | `stat(bucket, key)` | Say what a path is: a file, a folder or nothing |
 | `set_attrs(bucket, key, mode=None, mtime=None)` | Change a file's permission bits or modification time |
 | `file_exists(bucket, key)` | Check whether a file exists |
@@ -168,7 +175,7 @@ Rename a file, or a folder and everything in it, within a bucket, on the server:
 
 ### snapshot(source_bucket, source, dest_bucket, dest)
 
-Copy a folder, as it was at one moment, to a new folder, on the server, as [`knot file snapshot`](https://getknot.dev/docs/file-storage/using-files/#working-with-files) does. No content is transferred, and the copy takes no more storage until it changes. Files written into the folder while the snapshot is made aren't in it. The snapshot ends with a manifest, `.knot-snapshot.json`, written last, so a folder holding it is a complete snapshot.
+Copy a folder, as it was at one moment, to a new folder, on the server, as [`knot file snapshot`](https://getknot.dev/docs/file-storage/using-files/#copying-a-folder-at-one-moment) does when given a new folder. For snapshots that knot lists, restores and takes on a schedule, use [`take_snapshot`](#take_snapshot). No content is transferred, and the copy takes no more storage until it changes. Files written into the folder while the snapshot is made aren't in it. The snapshot ends with a manifest, `.knot-snapshot.json`, written last, so a folder holding it is a complete snapshot.
 
 **Parameters:**
 - `source_bucket` (string): Bucket holding the folder (read access)
@@ -305,6 +312,109 @@ Check file storage, as `knot admin file fsck` does. Only file storage administra
 - `timeout` (number, optional): Seconds to wait for the check (default 3600)
 
 **Returns:** `dict` containing `buckets` and `files` (how many were checked), `found` and `repaired` (dicts of issue kind to count), `issues` (dicts with `kind`, `bucket`, `key` and `detail`; capped) and `notes` (strings).
+
+---
+
+## Snapshots
+
+[Snapshots](https://getknot.dev/docs/file-storage/using-files/#snapshots) that knot keeps in the bucket, in its read-only `.snapshots` folder. Each counts in full towards the owner's quota.
+
+### take_snapshot(bucket, path="", timeout=3600) {#take_snapshot}
+
+Take a snapshot of a folder, or of a whole bucket, as it is at one moment. You need write access. No content is transferred.
+
+**Parameters:**
+- `bucket` (string): Bucket name
+- `path` (string, optional): The folder; `""` for the whole bucket
+- `timeout` (number, optional): Seconds to wait for it to be taken (default 3600)
+
+**Returns:** `dict` containing:
+- `id` (string): What `restore_snapshot` and `delete_snapshot` take
+- `path` (string): The folder it's of, `""` for the whole bucket
+- `folder` (string): Where its files are in the bucket, ending in `/`
+- `taken_at` (string): The moment it shows
+- `files`, `folders`, `bytes` (int): How many files and folder markers it holds, and their total size
+- `kind` (string): `"user"`, `"scheduled"`, or `"restore"` for one a restore took of what it was about to replace
+- `taken_by` (string): Username of who took it, `""` for a scheduled one
+- `complete` (bool): `False` while it's being made or deleted, or if it was only partly made. Its counts and `taken_by` aren't known then, and it can only be deleted
+
+Raises if the folder is empty or doesn't exist, access is lacking, or the owner's quota would be exceeded.
+
+### list_snapshots(bucket, path="") {#list_snapshots}
+
+List the snapshots of a folder and of the folders below it, newest first; `path=""` lists every snapshot in the bucket.
+
+**Returns:** `list` of snapshot dicts, as [`take_snapshot`](#take_snapshot) returns.
+
+### restore_snapshot(bucket, id, timeout=3600) {#restore_snapshot}
+
+Make the folder a snapshot is of exactly what it was when the snapshot was taken: files added since are removed. A snapshot of the folder as it is now is taken first, so restoring that one undoes this. You need write access.
+
+**Parameters:**
+- `bucket` (string): Bucket name
+- `id` (string): The snapshot's id
+- `timeout` (number, optional): Seconds to wait for it to finish (default 3600)
+
+**Returns:** `dict` containing:
+- `snapshot` (dict): The snapshot restored
+- `before` (dict or None): The snapshot taken first, or `None` when the folder was empty or already the same
+- `written`, `removed` (int): How many files were written and removed; files already the same are left
+- `kept` (int): How many files others changed while it ran, left as they made them
+
+Raises, changing nothing, if there's no such snapshot, it isn't complete, access is lacking, or the owner's quota has no room for the snapshot taken first and the files restored. If it fails part way, the message says so and gives the id of the snapshot taken first.
+
+### delete_snapshot(bucket, id) {#delete_snapshot}
+
+Delete a snapshot. Only the bucket's owner and file storage managers may.
+
+**Returns:** `bool` - `True`. Raises if there's no such snapshot or you may not delete it.
+
+### set_snapshot_schedule(bucket, path="", every="daily", keep=7) {#set_snapshot_schedule}
+
+Snapshot a folder, or a whole bucket, on a schedule, replacing any schedule it has. A run is skipped when nothing has changed since the folder's newest snapshot. Only the bucket's owner and file storage managers may set one.
+
+**Parameters:**
+- `bucket` (string): Bucket name
+- `path` (string, optional): The folder; `""` for the whole bucket
+- `every` (string, optional): `"hourly"` (on the hour), `"daily"` (00:00 UTC) or `"weekly"` (Monday 00:00 UTC)
+- `keep` (int, optional): How many scheduled snapshots to keep, 1 to 168. Older ones are deleted; those taken by people or by a restore never are
+
+**Returns:** `dict` containing:
+- `path`, `every`, `keep`: As set
+- `set_by`, `set_at` (string): Who set it, and when
+- `next_run` (string): When it next runs
+- `last_run` (string or None): When it last ran, `None` before the first run
+- `last_result` (string): `"taken"`, `"unchanged"` (nothing had changed, so none was taken), `"empty"` (the folder is empty or missing), `"failed"`, or `""` before the first run
+- `last_error` (string): Why the last run failed, else `""`
+- `last_snapshot` (string): The id of the last snapshot it took, else `""`
+
+Raises if you may not set it, `every` or `keep` isn't valid, or the bucket already has 10 schedules.
+
+### list_snapshot_schedules(bucket) {#list_snapshot_schedules}
+
+**Returns:** `list` of the bucket's schedules, by path, as dicts like the one [`set_snapshot_schedule`](#set_snapshot_schedule) returns.
+
+### remove_snapshot_schedule(bucket, path="") {#remove_snapshot_schedule}
+
+Stop snapshotting a folder on a schedule. The snapshots it took stay.
+
+**Returns:** `bool` - `True`. Raises if the folder has no schedule or you may not remove it.
+
+```python
+import knot.files as files
+
+# Set up a bucket whose site/ folder is snapshotted every hour, two days' worth kept
+files.create_bucket("web")
+files.set_snapshot_schedule("web", "site", every="hourly", keep=48)
+
+# Snapshot the site before a deploy, and go back to it if the deploy fails
+before = files.take_snapshot("web", "site")
+try:
+    deploy()
+except Exception as e:
+    files.restore_snapshot("web", before["id"])
+    raise e
+```
 
 ---
 
