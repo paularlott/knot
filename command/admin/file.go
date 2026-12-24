@@ -245,6 +245,8 @@ var fileRestoreCmd = &cli.Command{
 	Usage: "Restore a file or folder from a backup into the running server",
 	Description: `Copy files from a backup folder back into a running server: one file, bucket:path/file.txt, or a folder with -r, bucket:path/. They go back to the bucket they came from, found by its id, so it works after the owner has been renamed; the bucket must still exist. Use --to to restore into another bucket, or another folder, instead, for example to look at them first.
 
+Restoring a whole bucket, bucket:/, leaves out its snapshots, which are read-only on the server; rebuilding a server with knot admin restore brings them back too. To get files out of a snapshot in the backup, name it, bucket:.snapshots/id/, and an ordinary folder with --to.
+
 Files already on the server are left alone and reported unless --overwrite is given, so nothing is replaced without your say-so. With --dry-run nothing is changed: it lists what would be restored.
 
 The files are written as the user the command connects as, who needs the Manage File Storage permission to write into other users' buckets. The owner's quota is charged. Choose the server with --server and --token, or --alias for one in the configuration file; with neither, the default alias is used.`,
@@ -291,12 +293,14 @@ The files are written as the user the command connects as, who needs the Manage 
 
 		// What the path names: a file, or a folder.
 		var matches []backupObject
-		exact := false
+		exact, snapshots := false, 0
 		if err := eachBackupObject(dir, key, func(o *backupObject, _ []byte) error {
 			if o.BucketId != src.Id {
 				return nil
 			}
 			switch {
+			case prefix == "" && apiclient.InFileSnapshots(o.Key):
+				snapshots++ // no part of the bucket's own files, and read-only
 			case o.Key == prefix && !folder:
 				exact = true
 				matches = append(matches, *o)
@@ -310,7 +314,13 @@ The files are written as the user the command connects as, who needs the Manage 
 			return err
 		}
 		if len(matches) == 0 {
+			if snapshots > 0 {
+				return fmt.Errorf("the backup has only snapshots of %s: name one, %s:.snapshots/id/, and restore it to an ordinary folder with --to", src.Name, src.Name)
+			}
 			return fmt.Errorf("no files at %s in the backup", cmd.GetStringArg("path"))
+		}
+		if cmd.GetString("to") == "" && apiclient.InFileSnapshots(prefix) {
+			return fmt.Errorf("%s: snapshots are read-only, so can't be restored in place: use --to to restore to an ordinary folder", cmd.GetStringArg("path"))
 		}
 		isFolder := folder || !exact
 		if isFolder && !recursive {
@@ -338,6 +348,9 @@ The files are written as the user the command connects as, who needs the Manage 
 					return err
 				}
 				b, p = to, ""
+			}
+			if apiclient.InFileSnapshots(p) {
+				return fmt.Errorf("%s: snapshots are read-only: choose another folder to restore to", to)
 			}
 			destName, destPrefix = b, p
 		}
@@ -436,6 +449,9 @@ The files are written as the user the command connects as, who needs the Manage 
 			fmt.Printf(", %d already exist (use --overwrite to replace them)", exists)
 		}
 		fmt.Println()
+		if snapshots > 0 {
+			fmt.Printf("%d files in .snapshots left out: to restore one, name it and use --to\n", snapshots)
+		}
 		for _, p := range problems {
 			fmt.Println("  ", p)
 		}

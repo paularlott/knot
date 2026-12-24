@@ -37,7 +37,7 @@ func TestBlobInstallConcurrentIdentical(t *testing.T) {
 			go func() {
 				defer wg.Done()
 				<-start
-				errs <- bs.install(tw.Path(), tw.SHA256())
+				errs <- bs.install(tw.Path(), tw.SHA256(), false)
 			}()
 		}
 		close(start)
@@ -95,7 +95,7 @@ func TestBlobInstallDuringSweep(t *testing.T) {
 					return
 				}
 				sha := tw.SHA256()
-				if err := bs.install(tw.Path(), sha); err != nil {
+				if err := bs.install(tw.Path(), sha, false); err != nil {
 					errs <- err
 					return
 				}

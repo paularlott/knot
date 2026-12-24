@@ -27,7 +27,7 @@ The `knot.user` library provides user management functions.
 | `list(state='', zone='')` | List users; `state` is `all` (default), `active` or `inactive`, and `zone` defaults to the server's zone. Each entry has `id`, `username`, `email`, `active` and `number_spaces` |
 | `get(user_id)` | Get user by ID or username |
 | `get_me()` | Get the current user |
-| `create(username, email, password, active=True, max_spaces=0, compute_units=0, storage_units=0, max_tunnels=0, ssh_public_key='', github_username='', file_storage_mb=0, max_buckets=0, preferred_shell='bash', timezone='UTC', roles=None, groups=None)` | Create a new user and return its ID. `preferred_shell` is `bash`, `zsh`, `fish` or `sh`; `timezone` is an IANA name such as `Europe/London`; `roles` and `groups` are lists of role and group IDs |
+| `create(username, email, password, active=True, max_spaces=0, compute_units=0, storage_units=0, max_tunnels=0, ssh_public_key='', github_username='', file_storage_mb=0, max_buckets=0, preferred_shell='bash', timezone='UTC', roles=None, groups=None)` | Create a new user and return its ID. `preferred_shell` is `bash`, `zsh`, `fish` or `sh`; `timezone` is an IANA name such as `Europe/London`; `roles` and `groups` are lists of role and group IDs. Unless you're an admin, you can only give roles whose permissions you have yourself |
 | `update(user_id, username=None, email=None, password=None, active=None, max_spaces=None, ssh_public_key=None, github_username=None, compute_units=None, storage_units=None, max_tunnels=None, file_storage_mb=None, max_buckets=None)` | Update user properties; omitted arguments (and roles, groups, shell and timezone) keep their current values, including `file_storage_mb` and `max_buckets`. Returns `True` |
 | `set_ssh_public_key(ssh_public_key, github_username=None)` | Set the current user's SSH public keys |
 | `set_ssh_private_key(ssh_private_key)` | Set the current user's SSH private key |
@@ -110,7 +110,7 @@ user.set_ssh_private_key("-----BEGIN OPENSSH PRIVATE KEY-----\n...")
 
 `get_me()` reads the lighter `whoami` endpoint, which does not fill the usage fields: `number_spaces`, `number_spaces_deployed`, `used_compute_units`, `used_storage_units` and `used_tunnels` are always `0` and `linked_users` is empty. Call `get(get_me()["id"])` when you need them.
 
-`get_me()` also withholds credentials in two cases: with a scoped API token, `ssh_public_key` and `ssh_private_key` are empty, and in a space with restrictions active, `ssh_private_key` is empty.
+`get_me()` also withholds credentials in two cases: with a scoped API token, `ssh_public_key` and `ssh_private_key` are empty, and in a space with restrictions active, `ssh_private_key` is empty. `get()` for yourself also returns an empty `ssh_private_key` in such a space.
 
 ---
 

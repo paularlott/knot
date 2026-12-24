@@ -2020,7 +2020,7 @@ export const knotLibraries = [
       {
         "name": "stop",
         "signature": "stop(stack_name, user_id)",
-        "description": "Stop all spaces in a stack in reverse dependency order. user_id names another user's stack (needs manage spaces)",
+        "description": "Stop all spaces in a stack, all at the same time. user_id names another user's stack (needs manage spaces)",
         "returns": "bool"
       },
       {

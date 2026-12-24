@@ -71,13 +71,18 @@ func (c *ApiClient) BackupStream(ctx context.Context, kind string, params url.Va
 
 // BackupContent opens the content of a file by its checksum, from byte
 // offset; the caller closes the body. Resumed reports whether the stream
-// starts at offset, as asked, rather than at the beginning.
-func (c *ApiClient) BackupContent(ctx context.Context, sha string, offset int64) (resp *http.Response, resumed bool, err error) {
+// starts at offset, as asked, rather than at the beginning. With check the
+// server first checks its copy, and sends another server's if it is corrupt.
+func (c *ApiClient) BackupContent(ctx context.Context, sha string, offset int64, check bool) (resp *http.Response, resumed bool, err error) {
 	var headers map[string]string
 	if offset > 0 {
 		headers = map[string]string{"Range": fmt.Sprintf("bytes=%d-", offset)}
 	}
-	resp, err = c.doTransfer(ctx, http.MethodGet, "/api/backup/content/"+url.PathEscape(sha), nil, 0, headers)
+	path := "/api/backup/content/" + url.PathEscape(sha)
+	if check {
+		path += "?check=1"
+	}
+	resp, err = c.doTransfer(ctx, http.MethodGet, path, nil, 0, headers)
 	if err != nil {
 		return nil, false, err
 	}

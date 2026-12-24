@@ -25,7 +25,7 @@ var FsckCmd = &cli.Command{
 	Usage: "Check file storage on the running server for damage, and repair it",
 	Description: `Check a running server's file storage for damage: file content that is missing or wrong, reference counts and indexes that disagree with the file records, statistics that have drifted, buckets whose owner was deleted, and file modes in the decimal form knot wrote before 0.42.
 
-With --repair, content that is missing or wrong is fetched from the other servers in the cluster, counts, indexes and statistics are rebuilt from the file records, buckets of deleted users are removed, and modes are rewritten in the octal form knot and rclone read. Run it once on one server after upgrading to 0.42, and after restoring a backup made before then: the rewritten modes reach the rest of the cluster. A file whose content no server holds can't be repaired from the cluster: add --from-backup to restore it from a backup folder made by knot admin backup, or delete the file. Records of files are never removed by a check.
+With --repair, content that is missing or wrong is fetched from the other servers in the cluster, counts, indexes and statistics are rebuilt from the file records, buckets of deleted users are removed, and modes are rewritten in the octal form knot and rclone read. Run it once on one server after upgrading to 0.42, and after restoring a backup made before then: the rewritten modes reach the rest of the cluster. A file whose content no server holds can't be repaired from the cluster: add --from-backup to restore it from a backup folder made by knot admin backup, or delete the file. Content that is wrong is kept until a good copy, its checksum checked, is there to replace it; with nowhere to get one it stays as it is. Records of files are never removed by a check.
 
 --deep also reads every stored file and checks its checksum, which takes a while on a large store. Writes pause briefly while counts are rebuilt, and only if they were wrong.
 
@@ -33,7 +33,7 @@ The check needs the Manage File Storage permission; --from-backup also needs the
 	Flags: []cli.Flag{
 		&cli.BoolFlag{Name: "repair", Usage: "Fix what can be fixed."},
 		&cli.BoolFlag{Name: "deep", Usage: "Check the checksum of every stored file."},
-		&cli.StringFlag{Name: "from-backup", Usage: "With --repair, restore content no server holds from this backup folder."},
+		&cli.StringFlag{Name: "from-backup", Usage: "With --repair, restore content no server holds, or holds a good copy of, from this backup folder."},
 		&cli.BoolFlag{Name: "json", Usage: "Print the report as JSON."},
 		encryptKeyFlag,
 	},
@@ -72,7 +72,17 @@ The check needs the Manage File Storage permission; --from-backup also needs the
 		var notInBackup []string
 		if backup != "" && report.Found[filestore.FsckMissingContent]+report.Found[filestore.FsckCorruptContent] > 0 {
 			restored, held, notInBackup = restoreContent(ctx, client, backup, key)
-			report.Repaired[filestore.FsckMissingContent] = min(report.Found[filestore.FsckMissingContent], report.Repaired[filestore.FsckMissingContent]+restored)
+			// What that put right is looked for, not counted: the backup can
+			// hold content no file uses any more. The notes are the new
+			// check's, as the first one's were written before the restore.
+			after := &filestore.FsckReport{}
+			if err := client.FilesFsck(ctx, filestore.FsckOptions{}, after); err != nil {
+				return fmt.Errorf("couldn't check the file storage after restoring content: %w", cmdutil.CleanErr(err))
+			}
+			for _, kind := range []string{filestore.FsckMissingContent, filestore.FsckCorruptContent} {
+				report.Repaired[kind] = max(0, report.Found[kind]-after.Found[kind])
+			}
+			report.Notes = after.Notes
 		}
 
 		if cmd.GetBool("json") {

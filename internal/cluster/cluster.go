@@ -44,6 +44,7 @@ type Cluster struct {
 	agentEndpoints   []string
 	tunnelServers    []string
 	sessionGossip    bool
+	hasPeers         bool // the peers list has another server than this one
 	election         *leader.LeaderElection
 	electionRunning  bool
 	electionMux      sync.Mutex
@@ -435,6 +436,8 @@ func (c *Cluster) Start(peers []string, originServer string, originToken string)
 				peers[i] = url.String()
 			}
 		}
+
+		c.hasPeers = hasOtherPeers(peers, c.config.AdvertiseAddr)
 
 		// Join the initial peers
 		if err := c.gossipCluster.Join(peers); err != nil {

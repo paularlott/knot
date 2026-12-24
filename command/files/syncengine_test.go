@@ -197,6 +197,55 @@ func TestSyncRenameReusesContent(t *testing.T) {
 	}
 }
 
+// Content the bucket let go that is corrupt there is sent when its file comes
+// back, not reused, though the client saw it there a moment ago.
+func TestSyncSendsContentCorruptInBucket(t *testing.T) {
+	client, store := newFilesServer(t)
+	ctx := context.Background()
+	src := t.TempDir()
+	big := strings.Repeat("content ", 20000)
+	writeFile(t, filepath.Join(src, "f.bin"), big)
+	if err := runSync(ctx, client, src, "sync-test:r", false, false); err != nil {
+		t.Fatal(err)
+	}
+	o, _ := store.HeadObject(admin, "tester--sync-test", "r/f.bin")
+	tmp, err := store.TempFile("find-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp.Close()
+	blob := filepath.Join(filepath.Dir(filepath.Dir(tmp.Name())), "blobs", o.SHA256[:2], o.SHA256[2:4], o.SHA256)
+	if err := os.WriteFile(blob, []byte("X"+big[1:]), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if r, err := store.Fsck(ctx, filestore.FsckOptions{Deep: true, Repair: true}); err != nil || r.Found[filestore.FsckCorruptContent] != 1 {
+		t.Fatalf("check: %v %v", r, err)
+	}
+
+	os.Rename(filepath.Join(src, "f.bin"), filepath.Join(src, "back.bin"))
+	s := newSyncer(client, syncOptions{mode: modeUp, dir: src, bucket: "sync-test", prefix: "r/", del: true})
+	if err := s.prepare(ctx); err != nil {
+		t.Fatal(err)
+	}
+	s.loadRemote(ctx, false)
+	s.scanLocal()
+	s.mu.Lock()
+	gone := s.remote["f.bin"]
+	s.mu.Unlock()
+	if err := s.apply(ctx, action{kind: actDeleteRemote, id: "f.bin", r: gone}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.pass(ctx, []string{"back.bin"}); err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := remoteContent(t, client, "sync-test", "r/back.bin"); c != big {
+		t.Error("the file points at the corrupt copy")
+	}
+	if r, err := store.Fsck(ctx, filestore.FsckOptions{Deep: true}); err != nil || len(r.Found) != 0 {
+		t.Errorf("afterwards: %v %v", r.Found, err)
+	}
+}
+
 func TestSyncCaseInsensitiveFileSystem(t *testing.T) {
 	dir := t.TempDir()
 	if !caseInsensitive(dir) {

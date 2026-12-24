@@ -16,6 +16,10 @@ type Container interface {
 	RestartSpace(space *model.Space) error
 	DeleteSpace(space *model.Space)
 
+	// StopOrphanedSpace stops, in the background, what still runs here of a
+	// space that another server has recorded as stopped.
+	StopOrphanedSpace(space *model.Space)
+
 	// Helpers
 	CleanupOnBoot()
 }

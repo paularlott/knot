@@ -632,6 +632,22 @@ func (s *Store) holds(sha string) bool {
 	return found || s.blobs.has(sha)
 }
 
+// holdsGood is holds for content not marked as corrupt; false when the
+// database can't say.
+func (s *Store) holdsGood(sha string) bool {
+	corrupt, err := s.isCorrupt(sha)
+	return err == nil && !corrupt && s.holds(sha)
+}
+
+// openGood opens stored content to send to another server, which has no use
+// for a corrupt copy.
+func (s *Store) openGood(sha string) (Content, error) {
+	if corrupt, err := s.isCorrupt(sha); err != nil || corrupt {
+		return nil, ErrUnavailable
+	}
+	return s.openContent(sha)
+}
+
 // openContent opens stored content.
 func (s *Store) openContent(sha string) (Content, error) {
 	if !validSHA(sha) {
@@ -700,7 +716,7 @@ func (s *Store) removeUnlinked(shas []string) {
 		n := min(len(shas), unlinkBatch)
 		s.blobMu.Lock()
 		for _, sha := range shas[:n] {
-			if s.refCount(sha) == 0 {
+			if s.unreferenced(sha) {
 				s.blobs.remove(sha)
 			}
 		}
@@ -755,10 +771,14 @@ func (s *Store) storeContent(sha string, size int64, data []byte, path string, f
 		os.Remove(path)
 		return nil
 	}
-	if err := s.blobs.install(path, sha); err != nil {
+	replace, err := s.replaces(sha)
+	if err != nil {
 		return err
 	}
-	err := s.update(func(txn *badger.Txn) error {
+	if err := s.blobs.install(path, sha, replace); err != nil {
+		return err
+	}
+	err = s.update(func(txn *badger.Txn) error {
 		// Writing the count, unchanged, has a record that is being applied,
 		// and looked for the file before it was there, look again.
 		n, err := getRef(txn, sha)
@@ -825,8 +845,9 @@ func (s *Store) syncMissing(shas ...string) {
 	}
 }
 
-// settleMissing forgets that content is missing if it is held, or no record
-// refers to it, reporting whether it still has to be fetched.
+// settleMissing forgets that content is missing if it is held and not known
+// to be corrupt, or no record refers to it, reporting whether it still has to
+// be fetched.
 func (s *Store) settleMissing(sha string) bool {
 	wanted := true
 	err := s.update(func(txn *badger.Txn) error {
@@ -838,7 +859,11 @@ func (s *Store) settleMissing(sha string) bool {
 		if err != nil {
 			return err
 		}
-		if wanted = n > 0 && !inline && !s.blobs.has(sha); wanted {
+		corrupt, err := corruptIn(txn, sha)
+		if err != nil {
+			return err
+		}
+		if wanted = n > 0 && (corrupt || (!inline && !s.blobs.has(sha))); wanted {
 			return nil
 		}
 		return unmark(txn, sha)
@@ -1228,15 +1253,18 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 		}
 		switch op.content {
 		case contentInline:
-			// Another file's content may be the same and not here yet: this
-			// is it.
-			held := false
+			// Another file's content may be the same and not here yet, or
+			// corrupt: this is it.
+			held, corrupt := false, false
 			if refs > 0 {
 				if held, err = hasKey(txn, shaKey('c', n.SHA256)); err != nil {
 					return applied{}, err
 				}
+				if corrupt, err = corruptIn(txn, n.SHA256); err != nil {
+					return applied{}, err
+				}
 			}
-			if !held {
+			if !held || corrupt {
 				if err := txn.Set(shaKey('c', n.SHA256), op.data); err != nil {
 					return applied{}, err
 				}
@@ -1845,7 +1873,7 @@ func (s *Store) removeOrphanBlobs() int {
 		n := min(len(orphans), unlinkBatch)
 		s.blobMu.Lock()
 		for _, sha := range orphans[:n] {
-			if s.refCount(sha) == 0 {
+			if s.unreferenced(sha) {
 				s.blobs.remove(sha)
 				removed++
 			}

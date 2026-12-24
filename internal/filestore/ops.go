@@ -723,7 +723,11 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 		if kind == contentFile {
 			s.blobMu.RLock()
 			defer s.blobMu.RUnlock()
-			if err := s.blobs.install(st.tw.Path(), sha); err != nil {
+			replace, err := s.replaces(sha)
+			if err == nil {
+				err = s.blobs.install(st.tw.Path(), sha, replace)
+			}
+			if err != nil {
 				st.discard()
 				return nil, err
 			}

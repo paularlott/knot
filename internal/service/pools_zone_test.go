@@ -66,6 +66,8 @@ func (c *fakeContainer) DeleteSpace(space *model.Space) {
 }
 func (c *fakeContainer) CleanupOnBoot() {}
 
+func (c *fakeContainer) StopOrphanedSpace(*model.Space) {}
+
 func (c *fakeContainer) deletedCount(id string) int {
 	c.mu.Lock()
 	defer c.mu.Unlock()

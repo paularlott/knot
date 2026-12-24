@@ -79,10 +79,11 @@ func (bs *blobStore) remove(sha string) {
 	}
 }
 
-// install moves a fully written temporary file into place as sha.
-func (bs *blobStore) install(tmpPath, sha string) error {
+// install moves a fully written temporary file into place as sha. A file
+// already there is kept, unless replace is set (see Store.replaces).
+func (bs *blobStore) install(tmpPath, sha string, replace bool) error {
 	dst := bs.path(sha)
-	if _, err := os.Stat(dst); err == nil {
+	if _, err := os.Stat(dst); err == nil && !replace {
 		// Identical content is already stored.
 		os.Remove(tmpPath)
 		return nil

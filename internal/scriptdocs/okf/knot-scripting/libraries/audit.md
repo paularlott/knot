@@ -154,6 +154,7 @@ Each audit log entry contains:
 | `Volume Create` / `Update` / `Delete` | Volume management |
 | `Bucket Create` / `Delete` / `Rename` | File storage bucket management |
 | `Bucket Share` / `Bucket Unshare` / `Bucket Transfer` | File storage bucket sharing and ownership |
+| `Bucket Snapshot` / `Bucket Snapshot Restore` / `Bucket Snapshot Delete` / `Bucket Snapshot Schedule` | A file storage snapshot taken, restored or deleted, or a snapshot schedule set or removed. Snapshots taken by a schedule aren't logged |
 | `Backup` / `Restore` | Server backup and restore |
 | `Script Create` / `Update` / `Delete` / `Execute` | Script management |
 | `AI Script Run` | An AI-written script ran through the `run_script` tool |

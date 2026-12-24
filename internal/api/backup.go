@@ -325,7 +325,8 @@ func streamKind(ctx context.Context, kind, limitUser, ownerId, limitTemplate str
 }
 
 // GET /api/backup/content/{sha}: a file's content by its checksum, fetched
-// from another server if this one does not hold it.
+// from another server if this one does not hold it. With check=1 the copy held
+// here is checked first, for a client that was sent one that is corrupt.
 func HandleBackupContent(w http.ResponseWriter, r *http.Request) {
 	store := filestore.Get()
 	if store == nil {
@@ -337,6 +338,12 @@ func HandleBackupContent(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest.NoDeadlines(w)
+	if r.URL.Query().Get("check") == "1" {
+		if err := store.RecheckContent(r.PathValue("sha")); err != nil {
+			filesError(w, r, err)
+			return
+		}
+	}
 	c, err := store.ReadContent(r.Context(), r.PathValue("sha"))
 	if err != nil {
 		filesError(w, r, err)

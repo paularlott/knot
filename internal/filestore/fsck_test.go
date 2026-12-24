@@ -111,8 +111,8 @@ func TestFsckFetchesFromCluster(t *testing.T) {
 }
 
 // Corrupt content that a repair can't replace, as no other server can be
-// reached, is not served, and is queued: it is fetched once one can be,
-// without another repair.
+// reached, is kept, and is queued: it is fetched once one can be, without
+// another repair.
 func TestFsckQueuesCorruptContent(t *testing.T) {
 	cl, stores := newCluster(t, 2)
 	a, b := stores[0], stores[1]
@@ -136,14 +136,14 @@ func TestFsckQueuesCorruptContent(t *testing.T) {
 		t.Fatalf("repair with nowhere to fetch from: %+v", r)
 	}
 	for _, sha := range shas {
-		if b.holds(sha) {
-			t.Errorf("corrupt content %s is still served", sha[:12])
+		if !b.holds(sha) || b.holdsGood(sha) {
+			t.Errorf("corrupt content %s is not kept, or is taken for good", sha[:12])
 		}
 		if !b.isMissing(sha) {
 			t.Errorf("content %s is not queued", sha[:12])
 		}
 	}
-	if r = fsck(t, b, FsckOptions{}); r.Found[FsckMissingContent] != 2 || r.Found[FsckMissingMarker] != 0 {
+	if r = fsck(t, b, FsckOptions{}); r.Found[FsckCorruptContent] != 2 || r.Found[FsckMissingMarker]+r.Found[FsckStaleMarker] != 0 {
 		t.Errorf("after the repair: %v", r.Found)
 	}
 
@@ -235,7 +235,7 @@ func TestFsckDeletedBucketAndOrphanFiles(t *testing.T) {
 	s.Merge(nil, []*Object{{BucketId: NewBucketId(), Key: "early", SHA256: contentSHA("e"), UpdatedAt: 5}})
 	// A content file nothing uses.
 	orphan := strings.Repeat("c", 64)
-	s.blobs.install(writeTempFile(t, s, "junk"), orphan)
+	s.blobs.install(writeTempFile(t, s, "junk"), orphan, false)
 
 	s.sweepPaused.Store(false)
 	r = fsck(t, s, FsckOptions{Repair: true})

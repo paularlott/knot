@@ -21,7 +21,8 @@ import (
 //	o<id><key>                      object record, tombstones included
 //	r<sha>                          number of records referencing content
 //	c<sha>                          content stored inline
-//	m<sha>                          content referenced but not held, with the record
+//	m<sha>                          content referenced but not held, with the record;
+//	                                held but corrupt, with markCorrupt as its meta
 //	t<updated><id><key>             index of tombstones, oldest first
 //	q<id>                           deleted bucket with records left to sweep
 //	s<id>                           bucket statistics saved at a clean close
@@ -167,6 +168,57 @@ func (s *Store) refCount(sha string) uint32 {
 		return nil
 	})
 	return n
+}
+
+// unreferenced reports whether no record references sha, so its content can
+// be removed. It is false when the database can't say, as when it is closed.
+func (s *Store) unreferenced(sha string) bool {
+	var n uint32
+	err := s.db.View(func(txn *badger.Txn) (err error) {
+		n, err = getRef(txn, sha)
+		return
+	})
+	return err == nil && n == 0
+}
+
+// markCorrupt is the badger meta byte of a mark of content as missing that is
+// held, but corrupt: a check read it and its checksum was wrong. It is kept
+// as it is until a good copy, fetched, restored or written, replaces it.
+const markCorrupt byte = 1
+
+// corruptIn reports whether content is marked as corrupt.
+func corruptIn(txn *badger.Txn, sha string) (bool, error) {
+	item, err := txn.Get(shaKey('m', sha))
+	if errors.Is(err, badger.ErrKeyNotFound) {
+		return false, nil
+	}
+	return err == nil && item.UserMeta() == markCorrupt, err
+}
+
+// isCorrupt is corruptIn outside a transaction.
+func (s *Store) isCorrupt(sha string) (corrupt bool, err error) {
+	err = s.db.View(func(txn *badger.Txn) error {
+		corrupt, err = corruptIn(txn, sha)
+		return err
+	})
+	return corrupt, err
+}
+
+// replaces reports whether a good copy of sha replaces a content file already
+// here: one marked as corrupt, or one no record references, which is only
+// waiting to be removed and can have been corrupt, its mark gone with the
+// last reference.
+func (s *Store) replaces(sha string) (yes bool, err error) {
+	err = s.db.View(func(txn *badger.Txn) error {
+		n, err := getRef(txn, sha)
+		if err != nil {
+			return err
+		}
+		corrupt, err := corruptIn(txn, sha)
+		yes = corrupt || n == 0
+		return err
+	})
+	return yes, err
 }
 
 // ---------------------------------------------------------------------------

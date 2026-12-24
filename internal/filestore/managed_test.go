@@ -222,9 +222,7 @@ func TestManagedSnapshotRefusals(t *testing.T) {
 
 // Nothing but the managed snapshots' own functions changes .snapshots.
 func TestSnapshotsReadOnly(t *testing.T) {
-	grace := contentGrace
-	contentGrace = time.Hour
-	defer func() { contentGrace = grace }()
+	withGrace(t, time.Hour) // put back once the store has closed
 	s := newStore(t)
 	mustCreate(t, s, alice, "src")
 	mustCreate(t, s, alice, "dst")
@@ -558,9 +556,7 @@ func TestRestoreKeepsLaterWrites(t *testing.T) {
 func TestRestoresAndWritesAtOnce(t *testing.T) {
 	// Content replaced is held a while, as a server does, so a snapshot can
 	// share it.
-	grace := contentGrace
-	contentGrace = time.Hour
-	defer func() { contentGrace = grace }()
+	withGrace(t, time.Hour) // put back once the store has closed
 	s := newStore(t)
 	mustCreate(t, s, alice, "src")
 	fill := func(v string) {

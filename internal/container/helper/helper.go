@@ -469,7 +469,20 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 				}
 				flushSpaceSyncs(space)
 
-				err = containerClient.DeleteSpaceJob(space, nil)
+				if template.IsNodeRuntime() {
+					// Stopped before going on: the runtime doesn't remove
+					// volumes that are in use.
+					if err = containerClient.StopSpaceRuntime(space); err == nil {
+						oldSpace := *space
+						space.IsPending = false
+						space.IsDeployed = false
+						space.UpdatedAt = hlc.Now()
+						db.SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"})
+						service.CheckSpaceLifecycleEvents(&oldSpace, space)
+					}
+				} else {
+					err = containerClient.DeleteSpaceJob(space, nil)
+				}
 				if err != nil {
 					logger.WithError(err).Error("delete space job")
 					space.IsDeleting = false
@@ -535,7 +548,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 // Clean up spaces in broken states during boot.
 // Runs before joining the cluster so only stops orphaned runtimes and
 // handles definitive state transitions (IsDeleting, IsPending stops).
-// Does NOT start stopped spaces — monitoring will catch those after sync.
+// Does NOT start stopped spaces: StartExitedSpaces does, after the sync.
 func (h *Helper) CleanupOnBoot() {
 	logger := log.WithGroup("server")
 	logger.Info("cleaning spaces...")
@@ -600,6 +613,9 @@ func (h *Helper) CleanupOnBoot() {
 				}
 			}
 			if !found {
+				if space.IsDeployed && !space.IsPending && startsExited(template) {
+					service.SetSpaceHealth(space.Id, false, 0)
+				}
 				continue
 			}
 		}
@@ -638,6 +654,14 @@ func (h *Helper) CleanupOnBoot() {
 		if space.IsPending && space.IsDeployed && running {
 			logger.Info("found space  pending stop with live runtime, stopping...", "space_name", space.Name)
 			h.StopSpace(space)
+			continue
+		}
+
+		if space.IsDeployed && !space.IsPending && !running && startsExited(template) {
+			// StartExitedSpaces queues the reconcile once it has dealt with the
+			// space: a reconcile may recreate the runtime, which would lose
+			// what was written in it.
+			service.SetSpaceHealth(space.Id, false, 0)
 			continue
 		}
 

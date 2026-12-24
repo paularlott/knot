@@ -3,6 +3,7 @@ package kvm
 import (
 	"context"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,8 +13,11 @@ import (
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
+	"github.com/paularlott/knot/internal/container/runtime"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util"
@@ -667,6 +671,53 @@ func (c *KVMClient) StopSpaceRuntime(space *model.Space) error {
 	defer cancel()
 
 	return c.shutdownDomain(ctx, space.ContainerId)
+}
+
+// SpaceRuntimeState reports the state of the space's VM.
+func (c *KVMClient) SpaceRuntimeState(ctx context.Context, space *model.Space) (container.RuntimeState, error) {
+	state, err := c.domainState(ctx, space.ContainerId)
+	switch {
+	case err != nil:
+		return container.RuntimeOther, err
+	case state == "":
+		return container.RuntimeMissing, nil
+	case state == "shut off":
+		return container.RuntimeStopped, nil
+	case state == "running":
+		return container.RuntimeRunning, nil
+	}
+	return container.RuntimeOther, nil
+}
+
+// StartSpaceRuntime boots the space's existing VM, as it was last defined.
+func (c *KVMClient) StartSpaceRuntime(ctx context.Context, space *model.Space, template *model.Template) error {
+	if egress.TemplateRestricted(template) {
+		if reason := runtime.NetRestrictionUnavailableReason(model.PlatformKvm); reason != "" {
+			return errors.New(reason)
+		}
+		def, err := c.runVirsh(ctx, "dumpxml", space.ContainerId)
+		if err != nil {
+			return err
+		}
+		if strings.Contains(def, "<interface") || !strings.Contains(def, "<vsock") {
+			return errors.New("the restricted space's VM has a network, or no vsock device")
+		}
+	}
+	if template.IsKvmNat() {
+		name := template.KvmBridge
+		if name == "" {
+			name = "default"
+		}
+		c.ensureAttachmentActive(ctx, &attachment{Mode: "network", Name: name})
+	}
+	if _, err := c.runVirsh(ctx, "start", space.ContainerId); err != nil {
+		// libvirt may have started it itself in the meantime.
+		if state, stateErr := c.domainState(ctx, space.ContainerId); stateErr == nil && state == "running" {
+			return nil
+		}
+		return err
+	}
+	return nil
 }
 
 func (c *KVMClient) CreateVolume(vol *model.Volume, variables map[string]interface{}) error {

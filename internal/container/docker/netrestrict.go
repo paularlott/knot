@@ -202,3 +202,21 @@ func (c *DockerClient) copyAgentIntoContainer(ctx context.Context, containerID, 
 	}
 	return nil
 }
+
+// checkRestrictedContainer refuses to start again an existing container of a
+// restricted space that has a network, and makes the files mounted into it
+// again, as the host's restart may have removed them.
+func (c *DockerClient) checkRestrictedContainer(ctx context.Context, id string) error {
+	if err := c.checkNetRestrictionSupported(ctx); err != nil {
+		return err
+	}
+	inspect, _, err := c.containerInspect(ctx, id)
+	if err != nil {
+		return err
+	}
+	if inspect.HostConfig.NetworkMode != "none" {
+		return fmt.Errorf("the restricted space's container has a network (%q)", inspect.HostConfig.NetworkMode)
+	}
+	_, err = container.NetRestrictionResolvConf(config.GetServerConfig().RestrictedSocketDir)
+	return err
+}

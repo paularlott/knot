@@ -730,7 +730,7 @@ paths:
         Create a new user. A caller who isn't an admin can only give roles whose
         permissions they hold themselves.
 
-        Only admin users can create users.
+        Needs the Manage Users permission.
       operationId: createUser
       requestBody:
         required: true
@@ -1110,13 +1110,13 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID or username of the first user.
+          description: The ID of the first user.
           schema:
             type: string
         - name: linked_user_id
           in: path
           required: true
-          description: The ID or username of the user the first user will be able to become.
+          description: The ID of the user the first user will be able to become.
           schema:
             type: string
       responses:
@@ -1150,13 +1150,13 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID or username of the first user.
+          description: The ID of the first user.
           schema:
             type: string
         - name: linked_user_id
           in: path
           required: true
-          description: The ID or username of the user to detach.
+          description: The ID of the user to detach.
           schema:
             type: string
       responses:
@@ -1380,7 +1380,7 @@ paths:
       description: |
         Keyword search across the entity types the current user may see. Matching is a case-insensitive substring match on each entity's primary name (or namespace for MCP servers, or username for users).
 
-        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own (all in-zone for space admins); admin entities (templates, variables, volumes, users, groups, roles) appear only with the relevant manage permission; scripts, skills, slash commands, stacks and event sinks are the caller's own plus the global ones they may see; MCP servers and tokens are the caller's own; leaf nodes get the reduced sidebar set (no users/groups/roles).
+        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own and those shared with them; admin entities (templates, variables, volumes, users, groups, roles) appear only with the relevant manage permission; scripts, skills, slash commands, stacks and event sinks are the caller's own plus the global ones they may see; MCP servers and tokens are the caller's own; leaf nodes get the reduced sidebar set (no users/groups/roles).
       operationId: search
       parameters:
         - name: q
@@ -2146,8 +2146,8 @@ paths:
       description: |
         Check this server's file storage for inconsistencies, and with `repair` fix what can
         be fixed: missing content is fetched from the cluster, counts and indexes are rebuilt,
-        and buckets of deleted users are removed. With `deep`, every stored content is read
-        and its checksum verified.
+        and buckets of deleted users are removed. Corrupt content is kept until a good copy
+        replaces it. With `deep`, every stored content is read and its checksum verified.
 
         Only file storage administrators may run a check. The request can run for a long time.
       operationId: fsckFiles
@@ -4162,6 +4162,12 @@ paths:
           description: The SHA-256 checksum of the content, as 64 hex characters.
           schema:
             type: string
+        - name: check
+          in: query
+          description: Set to 1 after receiving content that did not match its checksum. The server checks its own copy, and if it is corrupt queues it to be replaced and sends a good copy from another server, if there is one.
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "200":
           description: The content.
@@ -5063,7 +5069,7 @@ paths:
 
     delete:
       summary: Clear Space Restrictions
-      description: Lift all the restrictions added to a space. Refused with 403 when called from inside a space.
+      description: "Lift all the restrictions added to a space. Only the space's owner can, and not from inside a space: both are refused with 403."
       operationId: clearSpaceRestrictions
       tags:
         - Spaces
@@ -5235,7 +5241,7 @@ paths:
   /api/spaces/stacks/{stack_name}/stop:
     post:
       summary: Stop a Stack
-      description: Stop all spaces in a stack. Spaces are stopped in reverse dependency order.
+      description: Stop all spaces in a stack, all at the same time.
       operationId: stopStack
       tags:
         - Spaces
@@ -12771,7 +12777,7 @@ components:
           description: KVM only. The size of the VM's disk, e.g. "20G"; empty keeps the base image's size.
         host_devices:
           type: array
-          description: KVM only. Host devices passed through to the VM, such as `pci_0000_01_00_0`, `usb_002_003` or `0x8086:0x1234`.
+          description: KVM only. Host devices passed through to the VM, such as `pci_0000_01_00_0`, `usb_1_1`, `002.003` or `0x8086:0x1234`.
           items:
             type: string
         kvm_network:

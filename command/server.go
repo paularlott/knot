@@ -1704,6 +1704,17 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	// next metadata refresh.
 	cluster.RefreshRuntimeMetadata()
 
+	// Start the spaces that were running when the host went down and whose
+	// runtime doesn't start them itself, as Podman doesn't. The cluster may
+	// know that a space was stopped, deleted or moved since, so its records
+	// are waited for, though not for ever. Must stay after everything a space needs from
+	// this server is up.
+	go func() {
+		if cluster.WaitSpacesSynced(serverCtx) {
+			containerHelper.NewContainerHelper().StartExitedSpaces(serverCtx)
+		}
+	}()
+
 	// Start a tunnel server only if using different addresses
 	if cfg.ListenTunnel != "" && !sameAddress {
 		tunnel_server.ListenAndServe(tunnelAddr, tlsConfig)
