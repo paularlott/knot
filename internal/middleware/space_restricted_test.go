@@ -106,6 +106,7 @@ func TestRestrictedSpaceAllowlist(t *testing.T) {
 		{"GET", "/proxy/spaces/db2/port/5432", false},
 		{"POST", "/mcp", false},
 		{"POST", "/api/chat/stream", false},
+		{"GET", "/api/events", false},
 		{"POST", "/v1/chat/completions", false},
 		{"POST", "/v1/responses", false},
 		{"GET", "/api/scripts", false},

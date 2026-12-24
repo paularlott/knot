@@ -323,3 +323,12 @@ func PublishFilesChanged(userId string, bucketIds []string, changes []FileChange
 		Payload: FilesPayload{BucketIds: bucketIds, Changes: changes},
 	})
 }
+
+// PublishFilesChangedTo is PublishFilesChanged for one files-only client.
+func PublishFilesChangedTo(client *Client, bucketIds []string, changes []FileChange) {
+	GetHub().Broadcast(&Event{
+		Type:     EventFilesChanged,
+		Payload:  FilesPayload{BucketIds: bucketIds, Changes: changes},
+		toClient: client,
+	})
+}

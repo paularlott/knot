@@ -65,7 +65,8 @@ type Event struct {
 	Type    EventType   `json:"type" msgpack:"type"`
 	Payload interface{} `json:"payload,omitempty" msgpack:"payload,omitempty"`
 
-	toUser string // set for an event for one user's clients only
+	toUser   string  // set for an event for one user's clients only
+	toClient *Client // set for an event for one files-only client
 }
 
 // ResourcePayload contains data for resource-specific events
@@ -99,6 +100,11 @@ type Client struct {
 	sessionId string
 	send      chan []byte
 	hub       *Hub
+
+	// A files-only client is sent nothing that is broadcast, whatever its
+	// type: only the events addressed to it by PublishFilesChangedTo.
+	filesOnly bool
+	spaceId   string // the space whose credential it uses, if any
 }
 
 // Hub manages all SSE client connections and event broadcasting
@@ -183,6 +189,9 @@ func (h *Hub) run(stop <-chan struct{}) {
 				continue
 			}
 			for client := range h.clients {
+				if (client.filesOnly || event.toClient != nil) && client != event.toClient {
+					continue
+				}
 				if event.toUser != "" && client.userId != event.toUser {
 					continue
 				}
@@ -200,15 +209,31 @@ func (h *Hub) run(stop <-chan struct{}) {
 
 // NewClient creates a new SSE client and registers it with the hub
 func (h *Hub) NewClient(userId, sessionId string) *Client {
-	client := &Client{
-		userId:    userId,
-		sessionId: sessionId,
-		send:      make(chan []byte, 500),
-		hub:       h,
-	}
+	return h.addClient(&Client{userId: userId, sessionId: sessionId})
+}
+
+// NewFilesClient registers a client for a credential that may only follow
+// file storage: a space's own (spaceId), or an API token with the files
+// scope (spaceId empty).
+func (h *Hub) NewFilesClient(userId, sessionId, spaceId string) *Client {
+	return h.addClient(&Client{userId: userId, sessionId: sessionId, filesOnly: true, spaceId: spaceId})
+}
+
+func (h *Hub) addClient(client *Client) *Client {
+	client.send = make(chan []byte, 500)
+	client.hub = h
 	h.register <- client
 	return client
 }
+
+// UserId returns the user the client acts as.
+func (c *Client) UserId() string { return c.userId }
+
+// SessionId returns the session or credential the client was opened with.
+func (c *Client) SessionId() string { return c.sessionId }
+
+// SpaceId returns the space whose own credential the client uses, or "".
+func (c *Client) SpaceId() string { return c.spaceId }
 
 // Close unregisters a client from the hub
 func (c *Client) Close() {
@@ -220,14 +245,27 @@ func (c *Client) Send() <-chan []byte {
 	return c.send
 }
 
-// UserIds returns the users with a stream open.
+// FilesClients returns the clients that may only follow file storage.
+func (h *Hub) FilesClients() []*Client {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	var out []*Client
+	for client := range h.clients {
+		if client.filesOnly {
+			out = append(out, client)
+		}
+	}
+	return out
+}
+
+// UserIds returns the users with a stream open, other than files-only ones.
 func (h *Hub) UserIds() []string {
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	seen := make(map[string]bool)
 	var out []string
 	for client := range h.clients {
-		if !seen[client.userId] {
+		if !client.filesOnly && !seen[client.userId] {
 			seen[client.userId] = true
 			out = append(out, client.userId)
 		}
@@ -242,7 +280,7 @@ func (h *Hub) SendToUser(userId string, event *Event) {
 	h.Broadcast(&e)
 }
 
-// Broadcast sends an event to all connected clients
+// Broadcast sends an event to all connected clients but the files-only ones
 func (h *Hub) Broadcast(event *Event) {
 	select {
 	case h.broadcast <- event:

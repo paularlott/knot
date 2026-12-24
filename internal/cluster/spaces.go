@@ -194,7 +194,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					restrictions: (space.Restrictions.Active && space.Restrictions.Locked) != (localSpace.Restrictions.Active && localSpace.Restrictions.Locked),
 					sshKeys:      space.UserId != localSpace.UserId || !slices.Equal(space.SharedUserIds(), localSpace.SharedUserIds()),
 				}
-				if update.sshKeys {
+				if update.sshKeys || space.IsDeleted {
 					spaceconn.SpaceChanged(space.Id)
 				}
 				if update.restrictions || update.sshKeys {

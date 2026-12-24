@@ -14,6 +14,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/dns"
 	"github.com/paularlott/knot/internal/middleware"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 
 	"github.com/gorilla/websocket"
@@ -331,6 +332,7 @@ func (c *Cluster) handleLeafGossipUser(msg *leafmsg.Message) {
 		if err := db.SaveUser(user, nil); err != nil {
 			c.logger.WithError(err).Error("error while updating user from leaf", "username", user.Username)
 		}
+		spaceconn.UserChanged(user.Id)
 	}
 
 	// Track that we now have users so auth applies

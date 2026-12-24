@@ -89,7 +89,8 @@ func Open(r *http.Request, user *model.User, space *model.Space, check Check) (r
 }
 
 // SpaceChanged closes the connections to a space of those who have lost their
-// access to it, after a change of its owner or shares. It doesn't wait.
+// access to it, after a change of its owner or shares or its deletion. It
+// doesn't wait.
 func SpaceChanged(spaceId string) {
 	open := matching(func(c *connection) bool { return c.spaceId == spaceId })
 	if len(open) == 0 {
@@ -134,13 +135,14 @@ func matching(match func(*connection) bool) []*connection {
 }
 
 // recheck closes the connection if its user is no longer to the space what
-// they were, and the check it was opened with now refuses them.
+// they were, or the space was deleted, and the check it was opened with now
+// refuses them.
 func (c *connection) recheck(space *model.Space) {
 	now := standingOf(c.userId, space)
 	mu.Lock()
 	same := now == c.standing
 	mu.Unlock()
-	if same {
+	if same && !space.IsDeleted {
 		return
 	}
 

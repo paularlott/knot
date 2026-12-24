@@ -19,6 +19,7 @@ import (
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/spaceutil"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/startlog"
@@ -521,6 +522,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
+		spaceconn.SpaceChanged(space.Id)
 		sse.PublishSpaceDeleted(space.Id, space.UserId)
 
 		// Delete the agent state if present

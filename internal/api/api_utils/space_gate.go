@@ -54,18 +54,24 @@ func RequestSpaceTemplate(r *http.Request) *model.Template {
 // themselves.
 func FileStorageAllowed(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if template := RequestSpaceTemplate(r); template != nil && template.DisableFileStorage {
+		if refusal := FileStorageRefusal(RequestSpace(r), RequestSpaceTemplate(r)); refusal != "" {
 			rest.WriteResponse(http.StatusForbidden, w, r, struct {
 				Error string `json:"error" msgpack:"error"`
-			}{Error: "file storage is switched off for spaces made from this template"})
-			return
-		}
-		if space := RequestSpace(r); space != nil && space.Restrictions.Active && space.Restrictions.Files == model.SpaceFilesNone {
-			rest.WriteResponse(http.StatusForbidden, w, r, struct {
-				Error string `json:"error" msgpack:"error"`
-			}{Error: "file storage is switched off for this space by its restrictions"})
+			}{Error: refusal})
 			return
 		}
 		next(w, r)
 	}
+}
+
+// FileStorageRefusal says why a space made from template may not use file
+// storage, or "" when it may. Either may be nil, which refuses nothing.
+func FileStorageRefusal(space *model.Space, template *model.Template) string {
+	if template != nil && template.DisableFileStorage {
+		return "file storage is switched off for spaces made from this template"
+	}
+	if space != nil && space.Restrictions.Active && space.Restrictions.Files == model.SpaceFilesNone {
+		return "file storage is switched off for this space by its restrictions"
+	}
+	return ""
 }

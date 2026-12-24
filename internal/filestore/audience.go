@@ -70,11 +70,13 @@ func (a *audience) sawBefore(p *Principal, bucketId string) bool {
 // MaySee reports whether p can see a bucket, or could in the last while
 // before it changed: whether to tell them it changed.
 func (s *Store) MaySee(p *Principal, bucketId string) bool {
+	return s.MayRead(p, bucketId) || s.audience.sawBefore(p, bucketId)
+}
+
+// MayRead reports whether p can read a bucket now.
+func (s *Store) MayRead(p *Principal, bucketId string) bool {
 	s.mu.RLock()
 	b := s.buckets[bucketId]
 	s.mu.RUnlock()
-	if live(b) && b.AccessFor(p) != AccessNone {
-		return true
-	}
-	return s.audience.sawBefore(p, bucketId)
+	return live(b) && b.AccessFor(p) != AccessNone
 }
