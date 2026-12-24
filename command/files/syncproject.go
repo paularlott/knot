@@ -264,17 +264,17 @@ func (j *jobRun) attempt(ctx context.Context, client clientFunc, follow eventFol
 	if err != nil {
 		return err
 	}
-	if j.job.Snapshot != "" {
+	dir, err := filepath.Abs(expandHome(j.job.Local))
+	if err != nil {
+		return err
+	}
+	if j.job.Snapshot != "" && !syncedBefore(ctx, c, remote, dir) {
 		j.set(func(st *syncproject.JobStatus) { st.State = "snapshotting" })
 		if err := ensureSnapshot(ctx, c, j.job.Snapshot, remote, j.log); err != nil {
 			return err
 		}
 	}
 
-	dir, err := filepath.Abs(expandHome(j.job.Local))
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
@@ -371,6 +371,32 @@ func readRemote(ctx context.Context, c *apiclient.ApiClient, bucket, key string)
 	}
 	defer resp.Body.Close()
 	return io.ReadAll(resp.Body)
+}
+
+// syncedBefore reports whether a directory with files in it was synced two ways
+// with the bucket folder before. The folder is then synced as it is: emptied,
+// it is not made again from its snapshot, which would have the files here that
+// are not in that one deleted, nor is a manifest waited for, which a folder
+// restored from a snapshot does not have.
+func syncedBefore(ctx context.Context, c *apiclient.ApiClient, remote location, dir string) bool {
+	real, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return false
+	}
+	if entries, err := os.ReadDir(real); err != nil || len(entries) == 0 {
+		return false
+	}
+	b, err := c.GetFileBucket(ctx, remote.bucket)
+	if err != nil {
+		return false
+	}
+	prefix := dirPrefix(remote.key)
+	path, err := defaultStatePath(c.GetBaseURL(), b.Name, prefix, real)
+	if err != nil {
+		return false
+	}
+	state, err := newRecordFile(path, stateMagic, stateVersion, stateIdentity(b.Name, prefix, real), baseCodec(prefix)).load()
+	return err == nil && len(state) > 0
 }
 
 // ensureSnapshot makes the job's bucket folder from its snapshot source

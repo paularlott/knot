@@ -153,14 +153,13 @@ func (s *syncer) planDirs(ids []string) []action {
 				// Gone from the bucket since both had it, or new here.
 				a.kind = actUpload
 				if b != nil {
-					a.kind = s.goneThere(b)
+					a.kind = s.gone(&s.heldSide, b)
 				}
 			case m != nil:
 				// Gone from here since both had it, or new in the bucket.
-				if b != nil && s.opt.del {
-					a.kind = actDeleteRemote
-				} else {
-					a.kind = actDownload
+				a.kind = actDownload
+				if b != nil {
+					a.kind = s.gone(&s.there, b)
 				}
 			case b != nil:
 				a.kind = actForget
@@ -245,7 +244,7 @@ func (s *syncer) agreeDir(id string, d *localDir, m *remoteFile) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if b := s.base[id]; b != nil && b.Key == m.key && b.Mode == uint32(d.mode) && !b.Held {
+	if b := s.base[id]; b != nil && b.Key == m.key && b.Mode == uint32(d.mode) && !b.Held && !b.HeldThere {
 		return
 	}
 	s.base[id] = &baseEntry{Key: m.key, Mode: uint32(d.mode)}

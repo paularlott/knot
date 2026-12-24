@@ -2,6 +2,7 @@ package command_files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -341,15 +342,20 @@ func serverCopy(ctx context.Context, client *apiclient.ApiClient, s source, buck
 // downloadFile writes a bucket's file to local via a temporary file, or to
 // stdout for -.
 func downloadFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, local string) error {
-	n, err := fetchFile(ctx, client, bucket, key, local)
+	n, err := fetchFile(ctx, client, bucket, key, local, nil)
 	if err == nil && local != "-" {
 		fmt.Printf("%s -> %s (%s)\n", remoteName(bucket, key), local, formatBytes(n))
 	}
 	return err
 }
 
+// errChangedHere is a download not put in place, as the file here changed.
+var errChangedHere = errors.New("changed here meanwhile")
+
 // fetchFile is downloadFile without the report: it returns the bytes written.
-func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, local string) (int64, error) {
+// ready, if given, is asked just before the file is put in place whether it
+// still may be.
+func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, local string, ready func() bool) (int64, error) {
 	resp, err := client.GetFileObject(ctx, bucket, key)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", remoteName(bucket, key), cmdutil.CleanErr(err))
@@ -369,6 +375,9 @@ func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, lo
 		}
 		if len(target) == 0 || len(target) > maxLinkTarget {
 			return 0, fmt.Errorf("%s: not a valid symbolic link", remoteName(bucket, key))
+		}
+		if ready != nil && !ready() {
+			return 0, errChangedHere
 		}
 		if err := makeLink(string(target), local); err != nil {
 			return 0, err
@@ -403,12 +412,16 @@ func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, lo
 		mode = m
 	}
 	os.Chmod(tmp.Name(), mode)
+	if mtime, ok := apiclient.ParseMtime(resp.Header.Get(apiclient.FileMtimeHeader)); ok {
+		os.Chtimes(tmp.Name(), mtime, mtime)
+	}
+	if ready != nil && !ready() {
+		os.Remove(tmp.Name())
+		return 0, errChangedHere
+	}
 	if err := os.Rename(tmp.Name(), local); err != nil {
 		os.Remove(tmp.Name())
 		return 0, err
-	}
-	if mtime, ok := apiclient.ParseMtime(resp.Header.Get(apiclient.FileMtimeHeader)); ok {
-		os.Chtimes(local, mtime, mtime)
 	}
 	return n, nil
 }

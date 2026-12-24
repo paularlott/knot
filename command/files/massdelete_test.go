@@ -184,8 +184,8 @@ func TestEmptySideAtStart(t *testing.T) {
 		refused := func(what string, err error, n int) {
 			t.Helper()
 			why := "is empty: refusing to delete %d files in "
-			if r.opt.mode == modeTwoWay && !local && strings.HasPrefix(what, "some") {
-				why = "has files again: %d files in " // to be sent, not deleted
+			if r.opt.mode == modeTwoWay && strings.HasPrefix(what, "some") {
+				why = "has files again: %d files in " // to be copied back, not deleted
 			}
 			if !isRefusal(err) || !strings.Contains(err.Error(), fmt.Sprintf(why, n)) {
 				t.Errorf("%s: not refused: %v", what, err)
@@ -297,7 +297,11 @@ func TestRootChangesWhileWatching(t *testing.T) {
 					others = 1
 				}
 				waitUntil(t, "the refusal", func() bool {
-					return strings.Contains(jobState(m, "p", "a").Error, fmt.Sprintf("refusing to delete %d files", files))
+					why := "refusing to delete %d files"
+					if mode == modeTwoWay && place == "others" {
+						why = "has files again: %d files in " // to be copied back
+					}
+					return strings.Contains(jobState(m, "p", "a").Error, fmt.Sprintf(why, files))
 				})
 				if err := m.Flush(ctx); err == nil {
 					t.Error("the flush reported success with deletions held")

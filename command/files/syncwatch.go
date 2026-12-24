@@ -206,10 +206,9 @@ func (s *syncer) watch(ctx context.Context, w dirwatch.Watcher, firstErr error, 
 				s.log.WithError(err).Warn("starting the sync again, deleting nothing for what is missing")
 				return err
 			}
-			// Files held back wait for the bucket to go quiet: ask it whether it has.
-			if s.refilled && len(s.holding) > 0 && time.Since(s.changedAt) >= refillQuiet {
-				remoteDue = true
-			}
+			// Files held back wait for the other side to go quiet: look whether it has.
+			remoteDue = remoteDue || s.quiet()
+			rescan = rescan || s.there.quiet()
 			if (remoteDue || rescan) && settle == nil {
 				settle = time.After(0)
 			}
@@ -352,12 +351,15 @@ func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, re
 	for id := range s.held {
 		seen[id] = true
 	}
-	for id := range s.holding {
-		seen[id] = true
+	for _, h := range []*heldSide{&s.heldSide, &s.there} {
+		for id := range h.holding {
+			seen[id] = true
+		}
 	}
 	for id, rel := range dirty {
 		seen[id] = true
 		s.mu.Lock()
+		was := s.local[id]
 		if isDirId(id) {
 			if d := s.statLocalDir(rel); d != nil {
 				s.dirs[s.identity(d.rel)] = d
@@ -368,6 +370,9 @@ func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, re
 			s.local[s.identity(l.rel)] = l
 		} else {
 			delete(s.local, id)
+		}
+		if !sameLocal(was, s.local[id]) {
+			s.there.changedAt = time.Now()
 		}
 		s.mu.Unlock()
 	}
