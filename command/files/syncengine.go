@@ -476,6 +476,9 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 	for {
 		page, err := s.client.ListFileChanges(ctx, s.opt.bucket, s.opt.prefix, s.cursor, 0)
 		if err != nil {
+			if len(ids) > 0 {
+				s.cursor = "" // changes were read and not acted on: read it all again
+			}
 			return nil, false, apiError(err)
 		}
 		if page.Reset {
