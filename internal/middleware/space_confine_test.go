@@ -21,6 +21,8 @@ func TestSpaceConfinementAllows(t *testing.T) {
 		{"GET", "/api/scripts/name/setup", true},
 		{"GET", "/tunnel/spaces/web/8080", true},
 		{"GET", "/api/forward-target", true},
+		{"GET", "/api/events", true},
+		{"POST", "/api/events/emit", false},
 
 		// Itself, by id or name.
 		{"POST", "/api/spaces/" + space.Id + "/restrict", true},
@@ -85,6 +87,8 @@ func TestSpaceCliAllows(t *testing.T) {
 		{"GET", "/api/files/buckets", true}, // file storage: the bucket restrictions govern it
 		{"PUT", "/api/files/objects/notes/a.txt", true},
 		{"GET", "/api/filesystem", false},
+		{"GET", "/api/events", true}, // of file storage only
+		{"POST", "/api/events/emit", false},
 		{"GET", "/api/users/whoami", false},
 		{"POST", "/api/spaces/dev/restart", false},
 		{"GET", "/tunnel/spaces/web/8080", false},

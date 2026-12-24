@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -210,6 +211,13 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 					// Look up space to get userId
 					space, err := db.GetSpace(spaceId)
 					if err != nil {
+						// As for API tokens below: a database that cannot
+						// answer is not a bad token.
+						if !tokenNotFound(err) {
+							logger.Error("failed to look up space", "error", err)
+							rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Authentication is temporarily unavailable"})
+							return
+						}
 						returnUnauthorized(w, r)
 						return
 					}
@@ -276,7 +284,7 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 			} else {
 				// Get the session
 				session, err := GetSessionFromCookie(r)
-				if session == nil {
+				if session == nil && (err == nil || tokenNotFound(err)) {
 					logger.Debug("session not found", "path", r.URL.Path, "user_agent", r.Header.Get("User-Agent"))
 					returnUnauthorized(w, r)
 					return
@@ -607,8 +615,8 @@ func ApiPermissionManageScripts(next http.HandlerFunc) http.HandlerFunc {
 	})
 }
 
-// tokenNotFound reports whether an error from looking a token up means there
-// is no such token, as opposed to the database failing.
+// tokenNotFound reports whether an error from looking one up means there
+// is no such token, space or session, as opposed to the database failing.
 func tokenNotFound(err error) bool {
 	msg := strings.ToLower(err.Error())
 	return strings.Contains(msg, "not found") || strings.Contains(msg, "no rows") ||
@@ -683,6 +691,12 @@ var tokenScopeAllowedPaths = map[string][]string{
 	model.ScopeBackup:  {"/api/backup", "/api/restore"},
 }
 
+// tokenScopeExactPaths maps scopes to single endpoints they also cover, not
+// the paths below them.
+var tokenScopeExactPaths = map[string][]string{
+	model.ScopeFiles: {"/api/events"}, // file storage events only, see api.HandleSSE
+}
+
 // tokenScopeBaselinePaths are the endpoints every scoped token can reach
 // regardless of its scopes: the token's own identity, which scoped clients
 // need to operate (e.g. the tunnel client reads the username to build its
@@ -698,6 +712,9 @@ func tokenScopeAllows(scopes []string, path string) bool {
 		}
 	}
 	for _, scope := range scopes {
+		if slices.Contains(tokenScopeExactPaths[scope], path) {
+			return true
+		}
 		for _, prefix := range tokenScopeAllowedPaths[scope] {
 			if path == prefix {
 				return true

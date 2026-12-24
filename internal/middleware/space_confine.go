@@ -25,6 +25,7 @@ var confinedReadPaths = []string{
 	"/api/templates",
 	"/api/forward-target",
 	"/api/tunnels/server-info",
+	"/api/events", // file storage events only, see api.HandleSSE
 }
 
 // confinedReadPrefixes cover the paths below them, for reading only.
@@ -119,13 +120,13 @@ func underPath(path, prefix string) bool {
 
 // spaceLockAllows reports whether processes in a locked space (knot
 // restrict --lock) may make the request with the token the agent hands
-// them. The lock covers everything except file storage, which the bucket
-// restrictions govern, reading the space's own restrictions, and adding to
+// them. The lock covers everything except file storage and its events,
+// which the bucket restrictions govern, reading the space's own restrictions, and adding to
 // them, which can only tighten; personal secrets aren't asked for over
 // HTTP. Restarting and shutting the space down go through the agent
 // instead.
 func spaceLockAllows(space *model.Space, method, path string) bool {
-	if underPath(path, "/api/files") {
+	if underPath(path, "/api/files") || (method == http.MethodGet && path == "/api/events") {
 		return true
 	}
 	rest, ok := strings.CutPrefix(path, "/api/spaces/")

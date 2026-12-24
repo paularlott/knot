@@ -8,6 +8,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util/validate"
 )
@@ -450,6 +451,7 @@ func (s *SpaceService) DeleteSpace(spaceId string, user *model.User) error {
 	if transport := GetTransport(); transport != nil {
 		transport.GossipSpace(space)
 	}
+	spaceconn.SpaceChanged(space.Id)
 	sse.PublishSpaceDeleted(space.Id, space.UserId)
 
 	return nil

@@ -30,6 +30,9 @@ func TestTokenScopeAllows(t *testing.T) {
 		{"files objects", []string{model.ScopeFiles}, "/api/files/objects/cfg/a/b.toml", true},
 		{"files denies spaces", []string{model.ScopeFiles}, "/api/spaces", false},
 		{"files denies near-miss path", []string{model.ScopeFiles}, "/api/filesystem", false},
+		{"files events", []string{model.ScopeFiles}, "/api/events", true},
+		{"files denies emitting events", []string{model.ScopeFiles}, "/api/events/emit", false},
+		{"tunnels denies events", []string{model.ScopeTunnels}, "/api/events", false},
 		{"tunnels denies files", []string{model.ScopeTunnels}, "/api/files/buckets", false},
 
 		// Every scoped token can read its own identity: the tunnel client

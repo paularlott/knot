@@ -276,7 +276,7 @@ func ApiRoutes(router *http.ServeMux) {
 	router.HandleFunc("GET /api/cluster/node", HandleGetClusterNode)
 
 	// Server-Sent Events for real-time updates
-	router.HandleFunc("GET /api/events", HandleSSE)
+	router.HandleFunc("GET /api/events", middleware.ApiAuth(api_utils.FileStorageAllowed(HandleSSE)))
 
 	// Unauthenticated routes
 	router.HandleFunc("POST /api/auth", HandleAuthorization)

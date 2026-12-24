@@ -605,6 +605,12 @@ paths:
         no event when none of the changed buckets is theirs. Clients following a bucket typically call `/api/files/changes/{bucket}`
         with their cursor when the bucket's id is named (or none is).
 
+        **Limited credentials:**
+        An API token with scopes needs the `files` scope, and is sent `files:changed` events
+        only. So is a space's own credential, which can open the stream when it may use file
+        storage, and is sent only the ids of buckets it can read at the time. Its stream ends
+        when the space is deleted or transferred, or its owner is deactivated or deleted.
+
         **Reconnecting:**
         Clients should implement automatic reconnection with exponential backoff
         if the connection is lost.
@@ -628,6 +634,8 @@ paths:
                 data: {"type":"files:changed","payload":{"bucket_ids":["..."]}}
         "401":
           $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
         "500":
           $ref: "#/components/responses/internal-server-error"
         "503":

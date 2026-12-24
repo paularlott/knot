@@ -127,3 +127,30 @@ func TestMergeUsersClosesConnections(t *testing.T) {
 	wantEnded(t, "the connection of the person deactivated", gone)
 	wantOpen(t, "that of someone else", stays)
 }
+
+// Deleting a space closes the connections whose check refuses a deleted one,
+// as that of an event stream opened with the space's credential does.
+func TestMergeDeletedSpaceClosesConnections(t *testing.T) {
+	c := responsesCluster(t)
+	ids, _ := mergedSpaces(t, c, "", 1)
+	space, err := database.GetInstance().GetSpace(ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, release, ok := spaceconn.Open(httptest.NewRequest(http.MethodGet, "/", nil), &model.User{Id: "owner"}, space, func(_ *model.User, space *model.Space) bool {
+		return !space.IsDeleted
+	})
+	if !ok {
+		t.Fatal("refused")
+	}
+	t.Cleanup(release)
+	other := openConnection(t, "owner", ids[0])
+
+	deleted := sharedSpace(ids[0], "", "")
+	deleted.IsDeleted = true
+	if err := c.mergeSpaces([]*model.Space{deleted}); err != nil {
+		t.Fatal(err)
+	}
+	wantEnded(t, "the connection that needs the space", r.Context())
+	wantOpen(t, "the owner's other connection", other)
+}
