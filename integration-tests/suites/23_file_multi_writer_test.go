@@ -507,8 +507,14 @@ func TestFileMultiWriter(t *testing.T) {
 	// is open and locked over it: the client takes back its open and its
 	// lock, and the mount goes on working. Told the server had no state to
 	// take back, the Mac's client tried again every second, forever, and
-	// every process using the mount hung.
+	// every process using the mount hung. NFSv3 on a Mac is mounted without
+	// locks, and every lock is refused by the client itself: there the test
+	// is of the open file only.
 	t.Run("NFS server restarted", func(t *testing.T) {
+		locks := !macNFSv3()
+		if !locks {
+			t.Log("NFSv3 on a Mac is mounted without locks: not testing the lock")
+		}
 		mnt, restart := mountNFSRestartable(t, nodeA, adminA, filepath.Join(root, "restart-mnt"))
 		dir := filepath.Join(mnt, "load", "restart")
 		if err := os.MkdirAll(dir, 0755); err != nil {
@@ -528,8 +534,10 @@ func TestFileMultiWriter(t *testing.T) {
 		if err := held.Sync(); err != nil {
 			t.Fatal(err)
 		}
-		if err := lockFile(held, true, true); err != nil {
-			t.Fatal(err)
+		if locks {
+			if err := lockFile(held, true, true); err != nil {
+				t.Fatal(err)
+			}
 		}
 
 		restart()
@@ -545,11 +553,16 @@ func TestFileMultiWriter(t *testing.T) {
 			if err := held.Sync(); err != nil {
 				errs.add("sync the file held open: %v", err)
 			}
-			if err := unlockFile(held); err != nil {
-				errs.add("unlock: %v", err)
+			if locks {
+				if err := unlockFile(held); err != nil {
+					errs.add("unlock: %v", err)
+				}
 			}
 			if err := os.WriteFile(filepath.Join(dir, "new"), []byte("new"), 0644); err != nil {
 				errs.add("write a new file: %v", err)
+			}
+			if !locks {
+				return
 			}
 			// The lock is free for another opener. Open for writing: over
 			// NFS, Linux takes an flock as a POSIX lock, and an exclusive

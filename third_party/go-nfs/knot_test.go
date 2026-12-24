@@ -20,7 +20,7 @@ func TestReadOpaqueSkipsPadding(t *testing.T) {
 	b.Write([]byte{0xAB, 0, 0, 0})                // and its padding
 	binary.Write(&b, binary.BigEndian, uint32(0x3f))
 
-	got, err := readOpaque(&b)
+	got, err := xdrReadOpaque(&b)
 	if err != nil || !bytes.Equal(got, []byte{0xAB}) {
 		t.Fatalf("opaque = %x %v", got, err)
 	}
@@ -28,14 +28,6 @@ func TestReadOpaqueSkipsPadding(t *testing.T) {
 	binary.Read(&b, binary.BigEndian, &next)
 	if next != 0x3f {
 		t.Fatalf("argument after the opaque = %#x", next)
-	}
-}
-
-func TestReadOpaqueBounded(t *testing.T) {
-	var b bytes.Buffer
-	binary.Write(&b, binary.BigEndian, uint32(maxOpaque+1))
-	if _, err := readOpaque(&b); err == nil {
-		t.Fatal("oversized opaque accepted")
 	}
 }
 

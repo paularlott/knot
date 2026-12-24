@@ -400,6 +400,11 @@ func nfsVersion() string {
 	return "4"
 }
 
+// macNFSv3 says whether tests mount with the Mac's NFSv3 client, which does
+// less than the others: mounted without locks, it refuses every one, and see
+// versionSet.zeroedAtOldEnd.
+func macNFSv3() bool { return runtime.GOOS == "darwin" && nfsVersion() == "3" }
+
 // mountCommand mounts the NFS server on port at dir, as the docs say to.
 func mountCommand(ctx context.Context, port int, dir string) *exec.Cmd {
 	p := strconv.Itoa(port)

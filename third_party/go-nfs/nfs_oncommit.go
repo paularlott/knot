@@ -13,8 +13,7 @@ import (
 // for any other, writes already went to the backing store.
 func onCommit(ctx context.Context, w *response, userHandle Handler) error {
 	w.errorFmt = wccDataErrorFormatter
-	// knot: readOpaque skips the XDR padding, which xdr.ReadOpaque ignores.
-	handle, err := readOpaque(w.req.Body)
+	handle, err := xdrReadOpaque(w.req.Body)
 	if err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}

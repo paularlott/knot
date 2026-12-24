@@ -71,6 +71,10 @@ var (
 	// nfs4SupportedAttrs lists the write-only time_access_set and
 	// time_modify_set too: clients only send the attributes a server
 	// says it supports.
+	//
+	// knot: hidden and system too, which upstream leaves out since v0.1.1 as
+	// it has nowhere to store them: they are listed, and accepted when set
+	// (see nfs4WritableAttrs).
 	nfs4SupportedAttrs = nfs4BitmapOf(
 		nfs4AttrSupportedAttrs,
 		nfs4AttrType,
@@ -212,8 +216,10 @@ func nfs4BuildAttrs(ctx context.Context, userHandle Handler, fh *nfs4FileHandle,
 			v = fh.changeID()
 		case nfs4AttrSize:
 			v = attr.Filesize
-		case nfs4AttrLinkSupport, nfs4AttrSymlinkSupport, nfs4AttrNamedAttr,
-			nfs4AttrCaseInsensitive, nfs4AttrHidden, nfs4AttrSystem:
+		case nfs4AttrLinkSupport:
+			v = linkMax(userHandle, fh.fs) > 1
+		case nfs4AttrSymlinkSupport, nfs4AttrNamedAttr, nfs4AttrCaseInsensitive,
+			nfs4AttrHidden, nfs4AttrSystem:
 			v = false
 		case nfs4AttrFSID:
 			v = nfs4FSID{Major: 0, Minor: 1}
@@ -239,7 +245,7 @@ func nfs4BuildAttrs(ctx context.Context, userHandle Handler, fh *nfs4FileHandle,
 		case nfs4AttrMaxFileSize:
 			v = uint64(math.MaxInt64)
 		case nfs4AttrMaxLink:
-			v = uint32(1)
+			v = linkMax(userHandle, fh.fs)
 		case nfs4AttrMaxName:
 			v = uint32(255)
 		case nfs4AttrMaxRead:
@@ -336,7 +342,7 @@ func nfs4DecodeSetAttrs(fattr nfs4FAttr) (nfs4SetAttrs, nfs4Status) {
 			// knot: owners are given as they are reported, by number; a
 			// name, which there is no mapping for here, leaves it as is.
 			var who string
-			if err := xdr.Read(vals, &who); err != nil {
+			if err := xdrReadLimited(vals, &who, nfs4ArgLimit); err != nil {
 				return nfs4SetAttrs{}, nfs4ErrBadXDR
 			}
 			if n, err := strconv.ParseUint(who, 10, 32); err == nil {

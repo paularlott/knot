@@ -38,7 +38,7 @@ require (
 	github.com/shamaton/msgpack/v3 v3.3.0
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/valkey-io/valkey-go v1.0.81
-	github.com/willscott/go-nfs v0.1.0
+	github.com/willscott/go-nfs v0.1.1
 	github.com/willscott/go-nfs-client v0.0.1
 	github.com/yeqown/go-qrcode/v2 v2.3.0
 	github.com/yeqown/go-qrcode/writer/standard v1.4.0

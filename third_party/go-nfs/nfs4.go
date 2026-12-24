@@ -35,6 +35,13 @@ const (
 	// other than WRITE data, so a malformed length cannot make the decoder
 	// allocate much memory.
 	nfs4ArgLimit = 64 << 10
+
+	// nfs4MaxOps bounds the operations in one COMPOUND, and nfs4MaxReply the
+	// bytes of results it may build up before they are sent. Past either,
+	// the compound stops with NFS4ERR_RESOURCE (RFC 7530 section 15.2), so
+	// a small request cannot make the server hold an outsized reply.
+	nfs4MaxOps   = 128
+	nfs4MaxReply = 2*MaxRead + 64<<10 // two full READs, plus headroom
 )
 
 type nfs4Status uint32
@@ -46,16 +53,17 @@ const (
 	nfs4ErrIO                nfs4Status = 5
 	nfs4ErrAccess            nfs4Status = 13
 	nfs4ErrExist             nfs4Status = 17
+	nfs4ErrXDev              nfs4Status = 18
 	nfs4ErrNotDir            nfs4Status = 20
 	nfs4ErrIsDir             nfs4Status = 21
 	nfs4ErrInval             nfs4Status = 22
 	nfs4ErrFBig              nfs4Status = 27
 	nfs4ErrNoSpc             nfs4Status = 28
 	nfs4ErrROFS              nfs4Status = 30
-	nfs4ErrXDev              nfs4Status = 18 // knot: as NFSv3
-	nfs4ErrNameTooLong       nfs4Status = 63 // knot
+	nfs4ErrMlink             nfs4Status = 31
+	nfs4ErrNameTooLong       nfs4Status = 63
 	nfs4ErrNotEmpty          nfs4Status = 66
-	nfs4ErrDQuot             nfs4Status = 69 // knot
+	nfs4ErrDQuot             nfs4Status = 69
 	nfs4ErrStale             nfs4Status = 70
 	nfs4ErrBadHandle         nfs4Status = 10001
 	nfs4ErrBadCookie         nfs4Status = 10003
@@ -70,6 +78,7 @@ const (
 	nfs4ErrMinorVersMismatch nfs4Status = 10021
 	nfs4ErrStaleClientID     nfs4Status = 10022
 	nfs4ErrStaleStateID      nfs4Status = 10023
+	nfs4ErrOldStateID        nfs4Status = 10024
 	nfs4ErrBadStateID        nfs4Status = 10025
 	nfs4ErrAttrNotSupp       nfs4Status = 10032
 	nfs4ErrNoGrace           nfs4Status = 10033
@@ -131,7 +140,7 @@ var nfs4OpHandlers = map[nfs4Op]nfs4OpHandler{
 	nfs4OpCreate:             nfs4OnCreate,
 	nfs4OpGetAttr:            nfs4OnGetAttr,
 	nfs4OpGetFH:              nfs4OnGetFH,
-	nfs4OpLink:               nfs4OnNotSupp,
+	nfs4OpLink:               nfs4OnLink,
 	nfs4OpLock:               nfs4OnLock,
 	nfs4OpLockT:              nfs4OnLockT,
 	nfs4OpLockU:              nfs4OnLockU,
@@ -242,6 +251,7 @@ func nfs4OnCompound(ctx context.Context, w *response, userHandle Handler) error 
 
 	c := &nfs4Compound{ctx: ctx, w: w, handler: userHandle}
 	var results []nfs4Result
+	var replyBytes int
 	status := nfs4OK
 	for i := uint32(0); i < opCount && status == nfs4OK; i++ {
 		opNum, err := xdr.ReadUint32(w.req.Body)
@@ -255,10 +265,20 @@ func nfs4OnCompound(ctx context.Context, w *response, userHandle Handler) error 
 		if !ok {
 			op, handler = nfs4OpIllegal, nfs4OnIllegal
 		}
+		if i >= nfs4MaxOps {
+			results = append(results, nfs4Result{op: op, status: nfs4ErrResource})
+			status = nfs4ErrResource
+			break
+		}
 		var body bytes.Buffer
 		status = handler(c, w.req.Body, &body)
 		if status != nfs4OK {
 			Log.Debugf("nfs4 op %d returned status %d", op, status)
+		}
+		if replyBytes += body.Len(); replyBytes > nfs4MaxReply {
+			results = append(results, nfs4Result{op: op, status: nfs4ErrResource})
+			status = nfs4ErrResource
+			break
 		}
 		results = append(results, nfs4Result{op: op, status: status, body: body.Bytes()})
 	}
@@ -280,18 +300,15 @@ func nfs4WriteCompound(w *response, status nfs4Status, tag []byte, results []nfs
 	return w.Write(out.Bytes())
 }
 
-func nfs4OnNotSupp(*nfs4Compound, io.Reader, io.Writer) nfs4Status {
-	return nfs4ErrNotSupp
-}
-
 func nfs4OnIllegal(*nfs4Compound, io.Reader, io.Writer) nfs4Status {
 	return nfs4ErrOpIllegal
 }
 
 // xdrReadLimited decodes v like xdr.Read, but refuses any variable-length item
-// longer than limit instead of allocating whatever length a request claims.
+// longer than limit, or than the rest of the request, instead of allocating
+// whatever length a request claims.
 func xdrReadLimited(r io.Reader, v interface{}, limit uint) error {
-	_, err := xdr2.UnmarshalLimited(r, v, limit)
+	_, err := xdr2.UnmarshalLimited(r, v, min(limit, bodyLimit(r)))
 	return err
 }
 
@@ -480,6 +497,8 @@ func nfs4StatusFromNFS3(status NFSStatus) nfs4Status {
 		return nfs4ErrAccess
 	case NFSStatusExist:
 		return nfs4ErrExist
+	case NFSStatusXDev:
+		return nfs4ErrXDev
 	case NFSStatusNotDir:
 		return nfs4ErrNotDir
 	case NFSStatusIsDir:
@@ -492,15 +511,14 @@ func nfs4StatusFromNFS3(status NFSStatus) nfs4Status {
 		return nfs4ErrNoSpc
 	case NFSStatusROFS:
 		return nfs4ErrROFS
-	// knot: the statuses statusFromError adds.
-	case NFSStatusXDev:
-		return nfs4ErrXDev
+	case NFSStatusMlink:
+		return nfs4ErrMlink
 	case NFSStatusNameTooLong:
 		return nfs4ErrNameTooLong
-	case NFSStatusDQuot:
-		return nfs4ErrDQuot
 	case NFSStatusNotEmpty:
 		return nfs4ErrNotEmpty
+	case NFSStatusDQuot:
+		return nfs4ErrDQuot
 	case NFSStatusStale:
 		return nfs4ErrStale
 	case NFSStatusBadHandle:

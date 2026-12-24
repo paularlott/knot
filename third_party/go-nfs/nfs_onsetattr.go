@@ -11,8 +11,7 @@ import (
 
 func onSetAttr(ctx context.Context, w *response, userHandle Handler) error {
 	w.errorFmt = wccDataErrorFormatter
-	// knot: readOpaque skips the XDR padding, which xdr.ReadOpaque ignores.
-	handle, err := readOpaque(w.req.Body)
+	handle, err := xdrReadOpaque(w.req.Body)
 	if err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
@@ -43,7 +42,7 @@ func onSetAttr(ctx context.Context, w *response, userHandle Handler) error {
 	} else if guard != 0 {
 		// read the ctime.
 		t := FileTime{}
-		if err := xdr.Read(w.req.Body, &t); err != nil {
+		if err := xdrRead(w.req.Body, &t); err != nil {
 			return &NFSStatusError{NFSStatusInval, err}
 		}
 		attr := ToFileAttribute(info, fullPath)

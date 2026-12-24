@@ -26,8 +26,7 @@ const (
 const maxTransfer = 1 << 20
 
 func onFSInfo(ctx context.Context, w *response, userHandle Handler) error {
-	// knot: readOpaque skips the XDR padding, which xdr.ReadOpaque ignores.
-	roothandle, err := readOpaque(w.req.Body)
+	roothandle, err := xdrReadOpaque(w.req.Body)
 	if err != nil {
 		return &NFSStatusError{NFSStatusInval, err}
 	}
@@ -71,9 +70,10 @@ func onFSInfo(ctx context.Context, w *response, userHandle Handler) error {
 		Properties:  0,
 	}
 
-	// TODO: these aren't great indications of support, really.
-	if _, ok := fs.(billy.Symlink); ok {
+	if linkMax(userHandle, fs) > 1 {
 		res.Properties |= FSInfoPropertyLink
+	}
+	if _, ok := fs.(billy.Symlink); ok {
 		res.Properties |= FSInfoPropertySymlink
 	}
 	// TODO: if the nfs share spans multiple virtual mounts, may need
