@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -26,7 +27,7 @@ var syncFlags = []cli.Flag{
 	&cli.BoolFlag{Name: "two-way", Usage: "Sync both ways: changes on either side are made on the other."},
 	&cli.StringSliceFlag{Name: "exclude", Aliases: []string{"x"}, Usage: "Leave out paths matching a pattern, such as node_modules/ or *.log (a trailing / matches folders only). Repeatable."},
 	&cli.BoolFlag{Name: "no-default-excludes", Usage: "With --watch or --two-way, sync version control folders and editor scratch files too."},
-	&cli.BoolFlag{Name: "allow-mass-delete", Usage: "Delete even when most of a side's files would go, or the other side is empty."},
+	&cli.BoolFlag{Name: "allow-mass-delete", Usage: "Delete even when the other side is empty."},
 	&cli.StringFlag{Name: "state-file", Usage: "Two ways, where to keep the sync's state (default: in the user's configuration directory)."},
 	&cli.StringFlag{Name: "hash-file", Usage: "Where to keep the checksums of the local files between runs (default: in the user's configuration directory), such as ~/.notes-hashes beside ~/notes."},
 }
@@ -48,7 +49,7 @@ With --watch the sync keeps running and makes each change as it happens: local c
 
 With --two-way, between a directory and a bucket folder, changes on either side are made on the other: knot file sync --two-way --watch ./notes b1:notes. A file changed on both sides since they last matched is kept both ways, the local version renamed to name.conflict-<host>-<time>. Deletions pass to the other side only with --delete; without it a file deleted on one side is put back from the other. The state the two sides last agreed on is kept between runs, in the user's configuration directory or --state-file.
 
-Continual and two-way syncs leave out version control folders (.git, .hg, .svn) and editor and system scratch files unless --no-default-excludes is given; --exclude adds more. A pass that would delete more than half of a side's files (and more than 10), or everything because the other side is empty, is refused, unless --allow-mass-delete is given; while watching, the deletions are held back and the rest goes ahead.
+Continual and two-way syncs leave out version control folders (.git, .hg, .svn) and editor and system scratch files unless --no-default-excludes is given; --exclude adds more. A sync that starts with one side empty, as when a disk is not mounted, refuses to delete the other side's files unless --allow-mass-delete is given; with --watch it holds those deletions back until the files return, and does the same when the directory is unmounted or replaced as it runs. Deletions made while it watches are passed on, however many.
 
 On a file system that ignores case, two bucket files whose names differ only in case cannot both be held: the second is skipped with a warning.
 
@@ -172,8 +173,19 @@ func runSyncRequest(ctx context.Context, client *apiclient.ApiClient, srcArg, ds
 }
 
 // runEngine runs a sync between a directory and a bucket folder: one pass,
-// or, watching, a pass and then one for each change.
+// or, watching, a pass and then one for each change, from the start again
+// when the directory is unmounted or replaced.
 func runEngine(ctx context.Context, client *apiclient.ApiClient, opt syncOptions, follow eventFollower) error {
+	for {
+		err := runEngineOnce(ctx, client, opt, follow)
+		if !opt.watching || !errors.Is(err, errRootChanged) {
+			return err
+		}
+		opt.replaced = true
+	}
+}
+
+func runEngineOnce(ctx context.Context, client *apiclient.ApiClient, opt syncOptions, follow eventFollower) error {
 	s := newSyncer(client, opt)
 	if err := s.prepare(ctx); err != nil {
 		return err
@@ -309,18 +321,10 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		return err
 	}
 	var guardErr error
-	if req.del && !req.allowMassDelete {
-		n := 0
-		for rel := range dst {
-			if _, ok := src[rel]; !ok && !isDirId(rel) {
-				n++
-			}
-		}
-		if msg := refuseDeletes(n, dstFiles, srcFiles, remoteName(dstBucket, dstPrefix)); msg != "" {
-			guardErr = &massDeleteError{msg}
-			if !req.dryRun {
-				return guardErr
-			}
+	if req.del && !req.allowMassDelete && srcFiles == 0 && dstFiles > 1 {
+		guardErr = refuseDeletes(remoteName(srcBucket, srcPrefix)+" is empty", dstFiles, remoteName(dstBucket, dstPrefix))
+		if !req.dryRun {
+			return guardErr
 		}
 	}
 

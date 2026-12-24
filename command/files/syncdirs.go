@@ -435,7 +435,10 @@ func (s *syncer) deleteMarker(ctx context.Context, a action) error {
 		s.count(func(c *passCounts) { c.deleted++ })
 		return nil
 	}
-	var err error
+	err := s.checkRoot()
+	if err != nil {
+		return err
+	}
 	if a.r.etag != "" {
 		err = s.client.DeleteFileObjectIfMatch(ctx, s.opt.bucket, a.r.key, a.r.etag)
 	} else {
