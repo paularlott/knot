@@ -104,9 +104,7 @@ func runCopy(ctx context.Context, client *apiclient.ApiClient, args []string, re
 		var folder bool
 		if l.remote {
 			files, folder, err = remoteSources(ctx, client, l, recursive, false)
-			if apiclient.AsHTTPError(err) != nil {
-				err = fmt.Errorf("%s: %w", l, err)
-			}
+			err = namedError(l.String(), err)
 		} else {
 			files, folder, err = localSources(l.raw, recursive)
 		}
@@ -244,6 +242,26 @@ func destinationIsFolder(dst location, needFolder bool) (bool, error) {
 	return false, nil
 }
 
+// namedError puts path before an error that is the server's answer: those
+// the client makes say what they are about themselves.
+func namedError(path string, err error) error {
+	if apiclient.AsHTTPError(err) == nil {
+		return err
+	}
+	return fmt.Errorf("%s: %w", path, err)
+}
+
+// copyError names the end of a copy between buckets that failed, the source
+// having just been listed: a refusal is then the destination's, and any other
+// failure may be either's.
+func copyError(from, to string, err error) error {
+	name := to
+	if !rest.IsStatus(err, http.StatusForbidden) {
+		name = from + " -> " + to
+	}
+	return fmt.Errorf("%s: %w", name, cmdutil.CleanErr(err))
+}
+
 // uploadError names what an upload of local to bucket/key failed on: the
 // bucket path when the server refused it, else the local file.
 func uploadError(local, bucket, key string, err error) error {
@@ -348,13 +366,7 @@ func uploadLink(ctx context.Context, client *apiclient.ApiClient, local, bucket,
 func serverCopy(ctx context.Context, client *apiclient.ApiClient, s source, bucket, key string) error {
 	info, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{SourceBucket: s.bucket, SourceKey: s.key, DestBucket: bucket, DestKey: key})
 	if err != nil {
-		// The source has just been listed, so a refusal is the destination's;
-		// any other failure may be either's.
-		name := remoteName(bucket, key)
-		if !rest.IsStatus(err, http.StatusForbidden) {
-			name = s.String() + " -> " + name
-		}
-		return fmt.Errorf("%s: %w", name, cmdutil.CleanErr(err))
+		return copyError(s.String(), remoteName(bucket, key), err)
 	}
 	fmt.Printf("%s -> %s (%s)\n", s, remoteName(bucket, key), formatBytes(info.Size))
 	return nil
