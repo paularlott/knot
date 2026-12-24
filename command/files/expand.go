@@ -105,7 +105,11 @@ func remoteSources(ctx context.Context, client *apiclient.ApiClient, loc locatio
 	// recursing; without it the file is the only thing that can be meant.
 	if info.folder && (recursive || info.file == nil) {
 		if !recursive {
-			return nil, true, fmt.Errorf("%s is a folder, use -r to copy it", loc)
+			verb := "copy"
+			if ownMarker {
+				verb = "delete"
+			}
+			return nil, true, fmt.Errorf("%s is a folder, use -r to %s it", loc, verb)
 		}
 		prefix := dirPrefix(key)
 		objects, err := listFiles(ctx, client, bucket, prefix)

@@ -605,24 +605,7 @@ func TestRemoveSources(t *testing.T) {
 		putRemote(t, client, "sync-test", "app/", "") // the folder's own marker
 	}
 	rm := func(recursive bool, args ...string) error {
-		var files []source
-		for _, a := range args {
-			loc, err := requireRemote(a)
-			if err != nil {
-				return err
-			}
-			list, _, err := remoteSources(ctx, client, loc, recursive, true)
-			if err != nil {
-				return err
-			}
-			files = append(files, list...)
-		}
-		for _, f := range files {
-			if err := client.DeleteFileObject(ctx, f.bucket, f.key); err != nil {
-				return err
-			}
-		}
-		return nil
+		return runRemove(ctx, client, args, recursive)
 	}
 
 	fill()
@@ -630,7 +613,7 @@ func TestRemoveSources(t *testing.T) {
 	if err := rm(false, "sync-test:top.txt"); err != nil {
 		t.Fatal(err)
 	}
-	if err := rm(false, "sync-test:app"); err == nil || !strings.Contains(err.Error(), "use -r") {
+	if err := rm(false, "sync-test:app"); err == nil || !strings.Contains(err.Error(), "use -r to delete it") {
 		t.Errorf("rm of a folder without -r: %v", err)
 	}
 	if err := rm(false, "sync-test:"); err == nil || !strings.Contains(err.Error(), "use -r") {

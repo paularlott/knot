@@ -7,7 +7,6 @@ import (
 
 	"github.com/paularlott/cli"
 	"github.com/paularlott/knot/apiclient"
-	"github.com/paularlott/knot/command/cmdutil"
 	"github.com/paularlott/knot/internal/util"
 )
 
@@ -224,7 +223,7 @@ var rmCmd = &cli.Command{
 	Name:        "rm",
 	Aliases:     []string{"delete"},
 	Usage:       "Delete files",
-	Description: `Delete bucket files: knot file rm bucket:path/file.txt. A path may hold wildcards, quoted: 'bucket:logs/*.tmp'. -r deletes a folder and everything below it; bucket: with -r empties the bucket (it stays: see knot file bucket delete), but for its snapshots (see knot file snapshot delete).`,
+	Description: `Delete bucket files: knot file rm bucket:path/file.txt. A path may hold wildcards, quoted: 'bucket:logs/*.tmp'. -r deletes a folder and everything below it; bucket: with -r empties the bucket (it stays: see knot file bucket delete), but for its snapshots. bucket:.snapshots with -r deletes those, and bucket:.snapshots/path those of a folder and the folders below it; only the bucket's owner and file storage managers may.`,
 	Flags: []cli.Flag{
 		&cli.BoolFlag{Name: "recursive", Aliases: []string{"r"}, Usage: "Delete folders, with everything below them."},
 	},
@@ -235,36 +234,7 @@ var rmCmd = &cli.Command{
 		if err != nil {
 			return err
 		}
-		recursive := cmd.GetBool("recursive")
-
-		// Find everything first, so a path that matches nothing deletes nothing.
-		var files []source
-		for _, arg := range cmd.GetArgs() {
-			loc, err := requireRemote(arg)
-			if err != nil {
-				return err
-			}
-			list, _, err := remoteSources(ctx, client, loc, recursive, true)
-			if err != nil {
-				return err
-			}
-			files = append(files, list...)
-		}
-
-		count := 0
-		for _, f := range files {
-			if err := client.DeleteFileObject(ctx, f.bucket, f.key); err != nil {
-				return fmt.Errorf("%s: %w", f, cmdutil.CleanErr(err))
-			}
-			fmt.Printf("deleted %s\n", f)
-			if !strings.HasSuffix(f.key, "/") {
-				count++
-			}
-		}
-		if len(files) > 1 {
-			fmt.Printf("%d files deleted\n", count)
-		}
-		return nil
+		return runRemove(ctx, client, cmd.GetArgs(), cmd.GetBool("recursive"))
 	},
 }
 

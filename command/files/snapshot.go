@@ -110,7 +110,7 @@ var snapshotDeleteCmd = &cli.Command{
 	Name:        "delete",
 	Aliases:     []string{"rm"},
 	Usage:       "Delete a snapshot",
-	Description: "Delete a snapshot: knot file snapshot delete bucket:id. Only the bucket's owner and file storage managers may.",
+	Description: "Delete a snapshot: knot file snapshot delete bucket:id. Only the bucket's owner and file storage managers may. To delete all of a bucket's or folder's: knot file rm -r bucket:.snapshots or bucket:.snapshots/path.",
 	Arguments: []cli.Argument{
 		&cli.StringArg{Name: "snapshot", Usage: "bucket:id, as knot file snapshot list gives it", Required: true},
 	},
