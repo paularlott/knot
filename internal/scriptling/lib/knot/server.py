@@ -90,8 +90,9 @@ def search(query):
 
     Matching is a case-insensitive substring match on each entity's name;
     each group holds at most 5 hits. Admin entities appear only with the
-    matching manage permission; personal ones (scripts, skills, commands,
-    MCP servers, tokens) are your own plus global ones.
+    matching manage permission; scripts, skills and commands are your own
+    plus the global ones you may see; MCP servers and tokens are only your
+    own.
 
     Args:
         query: Text to look for

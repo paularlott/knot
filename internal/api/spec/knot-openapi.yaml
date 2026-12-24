@@ -730,7 +730,7 @@ paths:
         Create a new user. A caller who isn't an admin can only give roles whose
         permissions they hold themselves.
 
-        Only admin users can create users.
+        Needs the Manage Users permission.
       operationId: createUser
       requestBody:
         required: true
@@ -1110,13 +1110,13 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID or username of the first user.
+          description: The ID of the first user.
           schema:
             type: string
         - name: linked_user_id
           in: path
           required: true
-          description: The ID or username of the user the first user will be able to become.
+          description: The ID of the user the first user will be able to become.
           schema:
             type: string
       responses:
@@ -1150,13 +1150,13 @@ paths:
         - name: user_id
           in: path
           required: true
-          description: The ID or username of the first user.
+          description: The ID of the first user.
           schema:
             type: string
         - name: linked_user_id
           in: path
           required: true
-          description: The ID or username of the user to detach.
+          description: The ID of the user to detach.
           schema:
             type: string
       responses:
@@ -1380,7 +1380,7 @@ paths:
       description: |
         Keyword search across the entity types the current user may see. Matching is a case-insensitive substring match on each entity's primary name (or namespace for MCP servers, or username for users).
 
-        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own (all in-zone for space admins); admin entities (templates, variables, volumes, users, groups, roles) appear only with the relevant manage permission; scripts, skills, slash commands, stacks and event sinks are the caller's own plus the global ones they may see; MCP servers and tokens are the caller's own; leaf nodes get the reduced sidebar set (no users/groups/roles).
+        Results are grouped by type, each group capped at a small number of matches; empty groups are omitted. Scoping mirrors sidebar visibility: spaces are the caller's own and those shared with them; admin entities (templates, variables, volumes, users, groups, roles) appear only with the relevant manage permission; scripts, skills, slash commands, stacks and event sinks are the caller's own plus the global ones they may see; MCP servers and tokens are the caller's own; leaf nodes get the reduced sidebar set (no users/groups/roles).
       operationId: search
       parameters:
         - name: q
@@ -5235,7 +5235,7 @@ paths:
   /api/spaces/stacks/{stack_name}/stop:
     post:
       summary: Stop a Stack
-      description: Stop all spaces in a stack. Spaces are stopped in reverse dependency order.
+      description: Stop all spaces in a stack, all at the same time.
       operationId: stopStack
       tags:
         - Spaces

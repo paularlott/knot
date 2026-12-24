@@ -1,4 +1,4 @@
-description = "Stop all spaces in a stack in reverse dependency order."
+description = "Stop all spaces in a stack, all at the same time."
 keywords = ["stop", "stack", "shutdown", "application", "dependencies"]
 requires_approval = true
 discoverable = true

@@ -20,7 +20,7 @@ export const eventBodyCompletions = [
     value: "${{ .event.ts }}",
     meta: "event",
     score: 1000,
-    docHTML: docs("Event Timestamp", "HLC timestamp"),
+    docHTML: docs("Event Timestamp", "Event time, an RFC 3339 UTC string"),
   },
   {
     caption: "${{ json .event.data }}",
