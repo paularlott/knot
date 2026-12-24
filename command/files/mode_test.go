@@ -272,13 +272,13 @@ func TestSyncBucketsMode(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := syncBuckets(ctx, client, "sync-test", "bb/", "sync-copy", "bb/", false, false); err != nil {
+	if err := syncBuckets(ctx, client, "sync-test", "bb/", "sync-copy", "bb/", syncRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	expectObjectMode(t, store, "sync-copy", "bb/run.sh", 0755)
 
 	chmodRemote(t, client, "sync-test", "bb/run.sh", 0700)
-	if err := syncBuckets(ctx, client, "sync-test", "bb/", "sync-copy", "bb/", false, false); err != nil {
+	if err := syncBuckets(ctx, client, "sync-test", "bb/", "sync-copy", "bb/", syncRequest{}); err != nil {
 		t.Fatal(err)
 	}
 	expectObjectMode(t, store, "sync-copy", "bb/run.sh", 0700)

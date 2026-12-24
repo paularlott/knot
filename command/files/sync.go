@@ -40,7 +40,7 @@ Upload: knot file sync ./site b1:site
 
 Download: knot file sync b1:site ./site
 
-Between buckets, on the server: knot file sync b1:site b2:backup
+Between buckets, on the server: knot file sync b1:site b2:backup (a snapshot's manifest is left out)
 
 Files are compared by size and SHA-256 checksum, so unchanged files are never transferred; modification times are kept. With --delete, files at the destination that are not in the source are removed. A file renamed or copied within a bucket is not sent again: its content is copied, or reused if the bucket held it until moments ago.
 
@@ -135,7 +135,7 @@ func runSyncRequest(ctx context.Context, client *apiclient.ApiClient, srcArg, ds
 		if req.watch || req.twoWay {
 			return fmt.Errorf("--watch and --two-way sync a local directory and a bucket folder, not two bucket folders")
 		}
-		return syncBuckets(ctx, client, src.bucket, dirPrefix(src.key), dst.bucket, dirPrefix(dst.key), req.del, req.dryRun)
+		return syncBuckets(ctx, client, src.bucket, dirPrefix(src.key), dst.bucket, dirPrefix(dst.key), req)
 	case !src.remote && !dst.remote:
 		return fmt.Errorf("%s and %s are both local: one side must be a bucket path, written bucket:folder", src, dst)
 	}
@@ -252,16 +252,27 @@ func (c syncCounts) report(l logger.Logger, dryRun bool) {
 	l.Info(msg, "copied", c.copied, "unchanged", c.unchanged, "deleted", c.deleted)
 }
 
-func remoteIndex(ctx context.Context, client *apiclient.ApiClient, bucket, prefix string) (map[string]apiclient.FileObjectInfo, error) {
+// remoteIndex is the files and folder markers below prefix, by path, and how
+// many are files, without those left out: the excluded, the folder's own
+// marker and a snapshot's manifest, which is of that folder only.
+func remoteIndex(ctx context.Context, client *apiclient.ApiClient, bucket, prefix string, excluded func(rel string, isDir bool) bool) (map[string]apiclient.FileObjectInfo, int, error) {
 	objects, _, err := listAll(ctx, client, bucket, prefix, "")
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	index := make(map[string]apiclient.FileObjectInfo, len(objects))
+	files := 0
 	for _, o := range objects {
-		index[strings.TrimPrefix(o.Key, prefix)] = o
+		rel := strings.TrimPrefix(o.Key, prefix)
+		if rel == "" || rel == snapshotManifest || excluded(strings.TrimSuffix(rel, "/"), isDirId(rel)) {
+			continue
+		}
+		index[rel] = o
+		if !isDirId(rel) {
+			files++
+		}
 	}
-	return index, nil
+	return index, files, nil
 }
 
 // sameMode reports whether two files keep the same mode, or both none.
@@ -273,7 +284,7 @@ func sameMode(a, b map[string]string) bool {
 
 // syncBuckets makes one bucket folder match another on the server, copying
 // only the files whose content differs, so no data is transferred.
-func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, srcPrefix, dstBucket, dstPrefix string, del, dryRun bool) error {
+func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, srcPrefix, dstBucket, dstPrefix string, req syncRequest) error {
 	// The two may name one bucket in short and full form, so compare the
 	// full names, and refuse a sync of a folder into itself or its own contents.
 	sb, err := client.GetFileBucket(ctx, srcBucket)
@@ -288,21 +299,34 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		return fmt.Errorf("%s and %s overlap", remoteName(srcBucket, srcPrefix), remoteName(dstBucket, dstPrefix))
 	}
 
-	src, err := remoteIndex(ctx, client, srcBucket, srcPrefix)
+	excluded := excludes.Compile(req.excludes)
+	src, srcFiles, err := remoteIndex(ctx, client, srcBucket, srcPrefix, excluded)
 	if err != nil {
 		return err
 	}
-	dst, err := remoteIndex(ctx, client, dstBucket, dstPrefix)
+	dst, dstFiles, err := remoteIndex(ctx, client, dstBucket, dstPrefix, excluded)
 	if err != nil {
 		return err
+	}
+	var guardErr error
+	if req.del && !req.allowMassDelete {
+		n := 0
+		for rel := range dst {
+			if _, ok := src[rel]; !ok && !isDirId(rel) {
+				n++
+			}
+		}
+		if msg := refuseDeletes(n, dstFiles, srcFiles, remoteName(dstBucket, dstPrefix)); msg != "" {
+			guardErr = &massDeleteError{msg}
+			if !req.dryRun {
+				return guardErr
+			}
+		}
 	}
 
 	l := log.WithGroup("sync")
 	var counts syncCounts
 	for rel, o := range src {
-		if rel == "" {
-			continue // the folder's own marker
-		}
 		// A server copy brings the content and its mode, so a file whose
 		// mode alone differs is copied too.
 		if d, ok := dst[rel]; ok && d.SHA256 == o.SHA256 && d.Size == o.Size && sameMode(d.Meta, o.Meta) {
@@ -311,7 +335,7 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		}
 		counts.copied++
 		from, to := remoteName(srcBucket, o.Key), remoteName(dstBucket, dstPrefix+rel)
-		if dryRun {
+		if req.dryRun {
 			l.Info("would copy", "file", from, "to", to)
 			continue
 		}
@@ -322,13 +346,13 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		l.Info("copied", "file", from, "to", to, "size", formatBytes(info.Size))
 	}
 
-	if del {
+	if req.del && guardErr == nil {
 		for rel := range dst {
-			if _, ok := src[rel]; ok || rel == "" {
+			if _, ok := src[rel]; ok {
 				continue
 			}
 			counts.deleted++
-			if dryRun {
+			if req.dryRun {
 				l.Info("would delete", "file", remoteName(dstBucket, dstPrefix+rel))
 				continue
 			}
@@ -339,6 +363,6 @@ func syncBuckets(ctx context.Context, client *apiclient.ApiClient, srcBucket, sr
 		}
 	}
 
-	counts.report(l, dryRun)
-	return nil
+	counts.report(l, req.dryRun)
+	return guardErr
 }

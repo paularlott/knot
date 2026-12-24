@@ -2,12 +2,14 @@ package command_files
 
 import (
 	"context"
+	"fmt"
 	"github.com/paularlott/knot/internal/middleware"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -274,4 +276,67 @@ func putModeless(t *testing.T, store *filestore.Store, key, content string) {
 	if _, err := store.PutObject(p, "tester--sync-test", key, strings.NewReader(content), filestore.PutOptions{Size: int64(len(content))}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// newSyncBuckets makes a second bucket and files in both, as bucket:path.
+func newSyncBuckets(t *testing.T, files ...string) *apiclient.ApiClient {
+	t.Helper()
+	client, store := newFilesServer(t)
+	p, _ := filestore.PrincipalFor(adminUser)
+	if _, err := store.CreateBucket(p, "tester--sync-copy"); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		bucket, key, _ := strings.Cut(f, ":")
+		putRemote(t, client, bucket, key, "in "+bucket)
+	}
+	return client
+}
+
+// Between buckets, what is excluded is neither copied nor deleted, nor is
+// a snapshot's manifest.
+func TestSyncBucketsExcludes(t *testing.T) {
+	client := newSyncBuckets(t,
+		"sync-test:s/a.txt", "sync-test:s/a.log", "sync-test:s/node_modules/", "sync-test:s/node_modules/x.js", "sync-test:s/"+snapshotManifest,
+		"sync-copy:d/old.txt", "sync-copy:d/old.log", "sync-copy:d/sub/node_modules/", "sync-copy:d/sub/node_modules/y.js", "sync-copy:d/"+snapshotManifest)
+	req := syncRequest{del: true, excludes: []string{"*.log", "node_modules/"}}
+	if err := runSyncRequest(context.Background(), client, "sync-test:s", "sync-copy:d", req); err != nil {
+		t.Fatal(err)
+	}
+	expectKeysWithPrefixIn(t, client, "sync-copy", "d/", "d/"+snapshotManifest, "d/a.txt", "d/old.log", "d/sub/node_modules/", "d/sub/node_modules/y.js")
+	if c, _ := remoteContent(t, client, "sync-copy", "d/"+snapshotManifest); c != "in sync-copy" {
+		t.Error("the manifest was copied over the destination's")
+	}
+}
+
+// Between buckets, deleting most of the destination, or all of it as the
+// source is empty, is refused before anything changes.
+func TestSyncBucketsMassDelete(t *testing.T) {
+	files := []string{"sync-test:s/new.txt", "sync-test:s/f00", "sync-test:empty/x.log", "sync-copy:few/a", "sync-copy:few/b"}
+	for i := range 20 {
+		files = append(files, fmt.Sprintf("sync-copy:d/f%02d", i))
+	}
+	client := newSyncBuckets(t, files...)
+	before := bucketKeys(t, client, "sync-copy")
+	for _, dry := range []bool{false, true} {
+		err := runSyncRequest(context.Background(), client, "sync-test:s", "sync-copy:d", syncRequest{del: true, dryRun: dry})
+		if err == nil || !strings.Contains(err.Error(), "refusing to delete 19 of the 20 files in sync-copy:d/") {
+			t.Errorf("not refused: %v", err)
+		}
+		// Only an excluded file: as good as empty.
+		err = runSyncRequest(context.Background(), client, "sync-test:empty", "sync-copy:few", syncRequest{del: true, dryRun: dry, excludes: []string{"*.log"}})
+		if err == nil || !strings.Contains(err.Error(), "refusing to delete 2 of the 2") {
+			t.Errorf("not refused with an empty source: %v", err)
+		}
+	}
+	if after := bucketKeys(t, client, "sync-copy"); !slices.Equal(before, after) {
+		t.Errorf("a refused sync changed the destination: %v", after)
+	}
+	if c, _ := remoteContent(t, client, "sync-copy", "d/f00"); c != "in sync-copy" {
+		t.Error("a refused sync copied a file")
+	}
+	if err := runSyncRequest(context.Background(), client, "sync-test:s", "sync-copy:d", syncRequest{del: true, allowMassDelete: true}); err != nil {
+		t.Fatal(err)
+	}
+	expectKeysWithPrefixIn(t, client, "sync-copy", "d/", "d/f00", "d/new.txt")
 }
