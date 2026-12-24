@@ -6,8 +6,10 @@ import { resolveOpener } from '../confirm.js';
 
 const SNAPSHOT_ROOT = '.snapshots/';
 const SNAPSHOT_NAME = /^(\d{4}-\d{2}-\d{2}T\d{2})(\d{2})(\d{2})Z-[usr][0-9a-f]{6}$/;
+const SNAPSHOT_MANIFEST = '.knot-snapshot.json'; // in each snapshot: it has the metadata knot-snapshot once whole
 const PAGE = 25;
 const MAX_PAGE = 1000; // the most the server lists at once
+const COPIES = 4; // files restored at a time
 
 // inSnapshots reports whether a key or folder is in the read-only folder
 // snapshots are kept in, or is that folder.
@@ -33,8 +35,14 @@ function snapshotAt(prefix) {
 
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 
+const counts = (files, folders) => [files && plural(files, 'file'), folders && plural(folders, 'folder')].filter(Boolean).join(' and ');
+
 const emptyList = (path = '') => ({
   path, list: [], total: 0, next: '', loading: false, loaded: false, error: '', schedules: [], schedulesError: '',
+});
+const emptyCopy = (fields = {}) => ({
+  show: false, phase: 'look', bucket: null, snapshot: null, isFolder: false, to: '', replaced: 0, missingFiles: 0, missingFolders: 0,
+  modes: 0, same: 0, total: 0, restored: 0, kept: 0, failed: [], stop: false, error: '', ...fields,
 });
 const emptyScheduleForm = (fields = {}) => ({
   show: false, edit: false, whole: true, path: '', every: 'daily', keep: 7, error: '', saving: false, ...fields,
@@ -57,6 +65,23 @@ export function filesSnapshots(request) {
     }
   }
 
+  // listAll lists every file and folder marker below a prefix, or with only
+  // just the first. stopped is asked between pages.
+  async function listAll(b, prefix, { only = false, stopped = () => false } = {}) {
+    const files = [];
+    for (let after = ''; !stopped();) {
+      const q = new URLSearchParams({ prefix, limit: only ? '1' : String(MAX_PAGE) });
+      if (after) q.set('after', after);
+      const r = await call(`/api/files/list/${encodeURIComponent(b.name)}?${q}`);
+      if (!r.ok) return r;
+      for (const o of r.data.objects || []) files.push(o);
+      after = r.data.is_truncated && !only ? r.data.next : '';
+      if (!after) break;
+    }
+    return { ok: true, files };
+  }
+
+  let copies = []; // what a restore of a file or folder is to copy
   const snapshotsUrl = (b) => `/api/files/snapshots/${encodeURIComponent(b.name)}`;
   const schedulesUrl = (b) => `/api/files/snapshot-schedules/${encodeURIComponent(b.name)}`;
 
@@ -67,6 +92,9 @@ export function filesSnapshots(request) {
     snapTake: { show: false, busy: false, bucket: null, path: '', result: null, error: '' },
     // phase is confirm, busy, done or failed
     snapRestore: { show: false, phase: 'confirm', bucket: null, snapshot: null, result: null, error: '', stopped: false, before: null },
+    // Restoring a file or folder; phase is look, confirm, busy, done or failed
+    snapCopy: emptyCopy(),
+    snapWhole: '', // the id of the snapshot being browsed, if it can be restored from
     scheduleForm: emptyScheduleForm(),
     scheduleRemoving: false,
     snapOpener: null,
@@ -251,6 +279,7 @@ export function filesSnapshots(request) {
 
     confirmRestore(b, snapshot) {
       const m = this.snapRestore;
+      if (this.stillCopying()) return;
       if (!m.show) this.keepOpener();
       m.show = true;
       if (m.phase === 'busy') return; // the dialog says one is still running
@@ -307,6 +336,180 @@ export function filesSnapshots(request) {
     closeRestore() {
       if (!this.snapRestore.show) return;
       this.snapRestore.show = false;
+      this.returnFocus();
+    },
+
+    // ---- restoring a file or folder ----
+
+    // checkWhole finds out whether files can be restored from the snapshot
+    // being browsed: by those who can write, and not while it is incomplete.
+    async checkWhole() {
+      const at = this.canSnapshot(this.bucket) && snapshotAt(this.prefix);
+      if (!at) {
+        this.snapWhole = '';
+        return;
+      }
+      const key = `${SNAPSHOT_ROOT}${at.id}/${SNAPSHOT_MANIFEST}`;
+      const r = await listAll(this.bucket, key, { only: true });
+      if (snapshotAt(this.prefix)?.id !== at.id) return;
+      const manifest = r.ok && r.files.find((f) => f.key === key);
+      this.snapWhole = manifest && manifest.meta?.['knot-snapshot'] ? at.id : '';
+    },
+
+    canRestore(key) {
+      const folder = `${SNAPSHOT_ROOT}${this.snapWhole}/`;
+      return !!this.snapWhole && key.startsWith(folder) && key !== folder + SNAPSHOT_MANIFEST;
+    },
+
+    // confirmCopy looks up what restoring a file, or a folder with everything
+    // in it, would change, and asks. Only what differs is copied, and only
+    // over what was looked up.
+    async confirmCopy(from) {
+      if (this.stillCopying()) return;
+      if (this.snapRestore.phase === 'busy') { // it carries on when closed
+        this.keepOpener();
+        this.snapRestore.show = true;
+        return;
+      }
+      this.keepOpener();
+      const snapshot = snapshotAt(from);
+      const isFolder = from.endsWith('/');
+      const to = (snapshot.path && snapshot.path + '/') + from.slice(SNAPSHOT_ROOT.length + snapshot.id.length + 1);
+      this.snapCopy = emptyCopy({ show: true, bucket: this.bucket, snapshot, isFolder, to });
+      const m = this.snapCopy;
+      this.focusSoon('snap-copy-cancel');
+      const opts = { only: !isFolder, stopped: () => !m.show };
+      const [source, there] = await Promise.all([listAll(m.bucket, from, opts), listAll(m.bucket, to, opts)]);
+      if (!m.show) return;
+      const failed = [source, there].find((r) => !r.ok);
+      if (failed) {
+        m.error = failed.error;
+        m.phase = 'failed';
+        return;
+      }
+      const now = new Map(there.files.map((f) => [f.key, f]));
+      copies = [];
+      for (const f of source.files) {
+        if (!isFolder && f.key !== from) continue;
+        const key = to + f.key.slice(from.length);
+        const cur = now.get(key);
+        if (cur && cur.sha256 === f.sha256 && cur.meta?.mode === f.meta?.mode) {
+          m.same++;
+          continue;
+        }
+        const marker = key.endsWith('/');
+        if (!cur) m[marker ? 'missingFolders' : 'missingFiles']++;
+        else if (marker) m.modes++;
+        else m.replaced++;
+        copies.push({ from: f.key, to: key, etag: cur?.etag });
+      }
+      m.total = copies.length;
+      if (!m.total && !m.same) {
+        m.error = 'It is no longer in the snapshot.';
+        m.phase = 'failed';
+        return;
+      }
+      m.phase = 'confirm';
+    },
+
+    // stillCopying shows a restore that was closed and has yet to stop, so
+    // that another isn't started beside it.
+    stillCopying() {
+      if (this.snapCopy.phase !== 'busy') return false;
+      this.keepOpener();
+      this.snapCopy.show = true;
+      return true;
+    },
+
+    async restoreCopy() {
+      const m = this.snapCopy;
+      if (m.phase !== 'confirm') return;
+      m.phase = 'busy';
+      const list = copies;
+      let next = 0;
+      const copy = async () => {
+        while (!m.stop && next < list.length) {
+          const c = list[next++];
+          const r = await call('/api/files/copy', 'POST', {
+            source_bucket: m.bucket.name, source_key: c.from, dest_bucket: m.bucket.name, dest_key: c.to,
+            ...(c.etag ? { if_match: c.etag } : { if_none_match: true }),
+          });
+          if (r.ok) m.restored++;
+          else if (r.status === 412) m.kept++;
+          else this.copyFailed(this.snapError(r, m.bucket), c.to);
+        }
+      };
+      await Promise.all(Array.from({ length: COPIES }, copy));
+      m.phase = 'done';
+      if (m.show) this.focusSoon('snap-copy-title');
+      else this.alert(this.copyDone(), this.copyAll() ? 'success' : 'error');
+    },
+
+    // Files that failed are gathered by why.
+    copyFailed(error, key) {
+      const failed = this.snapCopy.failed;
+      let why = failed.find((f) => f.error === error);
+      if (!why) {
+        failed.push({ error, count: 0, keys: [] });
+        why = failed[failed.length - 1];
+      }
+      why.count++;
+      if (why.keys.length < 5) why.keys.push(key);
+    },
+
+    copyAll() {
+      return this.snapCopy.restored === this.snapCopy.total;
+    },
+
+    copyTitle() {
+      const m = this.snapCopy;
+      if (m.phase === 'busy') return 'Restoring';
+      if (m.phase === 'confirm' && !m.total) return 'Nothing to restore';
+      const what = m.isFolder ? 'folder' : 'file';
+      if (m.phase === 'done') return this.copyAll() ? `Restored ${what}` : (m.restored ? 'Restored in part' : 'Not restored');
+      return `Restore ${what}`;
+    },
+
+    // What is there now, and what becomes of it.
+    copyChanges() {
+      const m = this.snapCopy;
+      const lost = 'replaced and not kept';
+      if (!m.isFolder) return [m.replaced ? `The file there now is different. It is ${lost}.` : 'There is no file there now.'];
+      const changes = [];
+      if (m.replaced) changes.push(m.replaced === 1 ? `1 file there now is different. It is ${lost}.` : `${m.replaced} files there now are different. They are ${lost}.`);
+      const missing = m.missingFiles + m.missingFolders;
+      if (missing) changes.push(`${counts(m.missingFiles, m.missingFolders)} no longer there ${missing === 1 ? 'is' : 'are'} put back.`);
+      if (m.modes) changes.push(`${plural(m.modes, 'folder')} ${m.modes === 1 ? 'gets' : 'get'} back the permissions ${m.modes === 1 ? 'it' : 'they'} had.`);
+      changes.push('Files added since the snapshot stay.');
+      return changes;
+    },
+
+    // The folder whose row has Take snapshot, to keep what is there now.
+    copyKeep() {
+      const { to, isFolder } = this.snapCopy;
+      return isFolder ? to.slice(0, -1) : to.slice(0, Math.max(0, to.lastIndexOf('/')));
+    },
+
+    copyDone() {
+      const m = this.snapCopy;
+      const to = m.to.replace(/\/$/, '');
+      const kept = 'left alone, because someone changed';
+      if (!m.isFolder) return m.restored ? `${to} restored.` : (m.kept ? `${to} was ${kept} it meanwhile.` : `${to} was not restored.`);
+      const failed = m.failed.reduce((n, f) => n + f.count, 0);
+      return [
+        this.copyAll() ? `${to} restored: ${counts(m.replaced + m.missingFiles, m.modes + m.missingFolders)} put back.` : `${m.restored} of ${m.total} files and folders put back in ${to}.`,
+        m.kept && `${m.kept} ${kept} ${m.kept === 1 ? 'it' : 'them'} meanwhile.`,
+        failed && `${failed} failed.`,
+        m.stop && !this.copyAll() && 'The rest were not restored, because you stopped it.',
+      ].filter(Boolean).join(' ');
+    },
+
+    // Closing stops a restore: what has been copied stays.
+    closeCopy() {
+      const m = this.snapCopy;
+      if (!m.show) return;
+      m.show = false;
+      m.stop = true;
       this.returnFocus();
     },
 

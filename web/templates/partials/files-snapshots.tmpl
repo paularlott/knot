@@ -222,6 +222,49 @@
   </div>
 </div>
 
+<!-- Restoring a file or folder from a snapshot -->
+<div x-cloak x-show="snapCopy.show" x-transition.opacity.duration.200ms x-trap.inert.noscroll="snapCopy.show" @keydown.esc.window="closeCopy()" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="snap-copy-title" aria-describedby="snapCopyDesc">
+  <div x-show="snapCopy.show" class="ui-modal-panel">
+    <div class="ui-modal-header">
+      <div :class="{ confirm: 'ui-modal-icon', failed: 'ui-modal-icon-danger' }[snapCopy.phase] || 'ui-modal-icon-info'">{{ template "icon-restore" "size-5" }}</div>
+      <h2 id="snap-copy-title" tabindex="-1" class="ui-modal-title focus:outline-none" x-text="copyTitle()"></h2>
+      <button type="button" @click="closeCopy()" aria-label="Close" class="ui-modal-close">{{ template "icon-close" }}</button>
+    </div>
+    <div class="ui-modal-body space-y-3" id="snapCopyDesc">
+      <p x-show="snapCopy.phase === 'look'" role="status">Looking at what is there now &hellip;</p>
+      <p x-show="snapCopy.phase === 'confirm' && !snapCopy.total"><strong class="wrap-anywhere" x-text="snapCopy.to.replace(/\/$/, '')"></strong> is already the same as in this snapshot.</p>
+      <div x-show="snapCopy.phase === 'confirm' && snapCopy.total" class="space-y-3">
+        <p>Put <strong class="wrap-anywhere" x-text="snapCopy.to.replace(/\/$/, '')"></strong><span x-show="snapCopy.isFolder">, with everything in it,</span> back to how it was on <strong x-text="snapTime(snapCopy.snapshot?.taken_at, 'medium')"></strong>?</p>
+        <ul class="list-disc space-y-1 pl-5">
+          <template x-for="c in copyChanges()" :key="c"><li x-text="c"></li></template>
+          <li>Spaces that sync it get the change too.</li>
+        </ul>
+        <p x-show="snapCopy.replaced">To keep what is there now, cancel and use Take snapshot on the row of <strong class="wrap-anywhere" x-text="copyKeep() || 'the bucket'"></strong> first.</p>
+      </div>
+      <div x-show="snapCopy.phase === 'busy'" class="space-y-2">
+        <p>Restoring <strong class="wrap-anywhere" x-text="snapCopy.to.replace(/\/$/, '')"></strong> &hellip; Closing this stops it: what has been restored stays.</p>
+        <progress class="w-full h-1.5" :max="snapCopy.total" :value="snapCopy.restored + snapCopy.kept" aria-label="Files and folders restored"></progress>
+        <p x-text="snapCopy.restored + ' of ' + snapCopy.total"></p>
+      </div>
+      <div x-show="snapCopy.phase === 'done'" class="space-y-3">
+        <p role="status" class="break-words" x-text="snapCopy.phase === 'done' ? copyDone() : ''"></p>
+        <template x-for="f in snapCopy.failed" :key="f.error">
+          <div class="break-words">
+            <p class="error-message" x-text="f.error"></p>
+            <ul class="list-disc pl-5"><template x-for="k in f.keys" :key="k"><li class="wrap-anywhere" x-text="k"></li></template></ul>
+            <p x-show="f.count > f.keys.length" x-text="'and ' + (f.count - f.keys.length) + ' more'"></p>
+          </div>
+        </template>
+      </div>
+      <p x-show="snapCopy.phase === 'failed'" class="error-message break-words" role="alert" x-text="snapCopy.error && snapCopy.error + ' Nothing was changed.'"></p>
+    </div>
+    <div class="ui-modal-footer">
+      <button type="button" id="snap-copy-cancel" @click="closeCopy()" class="ui-button-secondary" x-text="snapCopy.phase === 'busy' ? 'Stop' : (snapCopy.phase === 'look' || (snapCopy.phase === 'confirm' && snapCopy.total) ? 'Cancel' : 'Close')"></button>
+      <button x-show="snapCopy.phase === 'confirm' && snapCopy.total" type="button" @click="restoreCopy()" class="ui-button-danger">Restore</button>
+    </div>
+  </div>
+</div>
+
 <!-- Adding or changing a schedule -->
 <div x-cloak x-show="scheduleForm.show" x-transition.opacity.duration.200ms x-trap.inert.noscroll="scheduleForm.show" @keydown.esc.window="closeSchedule()" class="ui-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="scheduleTitle">
   <form x-show="scheduleForm.show" class="ui-modal-panel" @submit.prevent="saveSchedule()" novalidate>
