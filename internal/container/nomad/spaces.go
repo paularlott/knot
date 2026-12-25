@@ -194,7 +194,7 @@ func (client *NomadClient) CreateSpaceVolumes(user *model.User, template *model.
 		volume.Id = volume.RealName(key)
 		if volume.Type == container.ManagedPathType {
 			client.logger.Debug("deleting path", "path", key)
-			if err := container.DeleteManagedPath(volume.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(volume.Id, nil, inside...); err != nil {
 				client.logger.WithError(err).Error("deleting managed path", "path", key)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -317,7 +317,7 @@ func (client *NomadClient) DeleteSpaceVolumes(space *model.Space) error {
 		volume.Id = volume.RealName(key)
 		if volume.Type == container.ManagedPathType {
 			client.logger.Debug("deleting path", "path", key)
-			if err := container.DeleteManagedPath(volume.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(volume.Id, nil, inside...); err != nil {
 				client.logger.WithError(err).Error("deleting managed path", "path", key)
 				if firstErr == nil {
 					firstErr = err
@@ -485,7 +485,7 @@ func (client *NomadClient) CleanupSpaceArtifacts(space *model.Space) error {
 			continue
 		}
 		client.logger.Debug("cleaning migrated space path", "space_id", space.Id, "path", key)
-		if err := container.DeleteManagedPath(volume.Id); err != nil {
+		if err := container.DeleteManagedPath(volume.Id, nil); err != nil {
 			return err
 		}
 	}

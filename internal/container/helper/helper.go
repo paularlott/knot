@@ -2,6 +2,7 @@ package helper
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 	"sync"
 	"time"
@@ -109,7 +110,14 @@ func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *mod
 	if err != nil {
 		return err
 	}
-	return containerClient.CleanupSpaceArtifacts(own)
+	had := maps.Clone(own.VolumeData)
+	err = containerClient.CleanupSpaceArtifacts(own)
+	for key := range had { // when tried again, what is done with isn't
+		if _, left := own.VolumeData[key]; !left {
+			delete(space.VolumeData, key)
+		}
+	}
+	return err
 }
 
 func (h *Helper) ListRunningSpaceRuntimeRefs(template *model.Template, spaces []*model.Space) (map[string]bool, error) {

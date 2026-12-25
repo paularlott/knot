@@ -85,7 +85,7 @@ func (db *MySQLDriver) GetTemplateVars() ([]*model.TemplateVar, error) {
 func (db *MySQLDriver) GetTemplateVarByName(name string) (*model.TemplateVar, error) {
 	var templateVars []*model.TemplateVar
 
-	err := db.read("templatevars", &templateVars, nil, "name = ?", name)
+	err := db.read("templatevars", &templateVars, nil, "name = ? AND is_deleted = 0", name)
 	if err != nil {
 		return nil, err
 	}

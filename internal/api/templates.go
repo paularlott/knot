@@ -494,6 +494,10 @@ func HandleDeleteTemplate(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if template.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Template not found"})
+		return
+	}
 	templateName := template.Name
 	templateId = template.Id // Use the resolved ID for subsequent operations
 

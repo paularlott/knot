@@ -21,7 +21,7 @@ func TestDeleteManagedPathKeeps(t *testing.T) {
 	if err := os.Symlink(kept, kept); err != nil {
 		t.Skip(err)
 	}
-	if err := DeleteManagedPath(dir, kept); err != nil {
+	if err := DeleteManagedPath(dir, nil, kept); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(kept); err != nil {
@@ -37,7 +37,7 @@ func TestDeleteManagedPathKeeps(t *testing.T) {
 	if err := os.WriteFile(kept, nil, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := DeleteManagedPath(dir, filepath.Join(dir, "gone"), filepath.Join(kept, "in a file")); err != nil {
+	if err := DeleteManagedPath(dir, nil, filepath.Join(dir, "gone"), filepath.Join(kept, "in a file")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(dir); !os.IsNotExist(err) {

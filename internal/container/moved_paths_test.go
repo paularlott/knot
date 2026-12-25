@@ -83,7 +83,7 @@ func TestDeleteMovedPath(t *testing.T) {
 				test.mounts[i] = filepath.Join(root, test.mounts[i])
 			}
 			fileSystems(t, test.mounts...)
-			if err := DeleteMovedPath(filepath.Join(root, test.path)); err != nil {
+			if err := DeleteMovedPath(filepath.Join(root, test.path), nil); err != nil {
 				t.Fatal(err)
 			}
 			for _, path := range test.stays {
@@ -105,25 +105,25 @@ func TestDeleteMovedPathUnknown(t *testing.T) {
 	root := tree(t, "p/file")
 	fileSystems(t)
 	MountPoints = func() ([]string, error) { return nil, errors.New("no list") }
-	if err := DeleteMovedPath(filepath.Join(root, "p")); err != nil {
+	if err := DeleteMovedPath(filepath.Join(root, "p"), nil); err != nil {
 		t.Error(err)
 	}
 	fileSystems(t)
 	LocalDisk = func(string) (bool, error) { return true, errors.New("no answer") }
-	if err := DeleteMovedPath(filepath.Join(root, "p")); err != nil {
+	if err := DeleteMovedPath(filepath.Join(root, "p"), nil); err != nil {
 		t.Error(err)
 	}
 	asked, never := make(chan struct{}, 1), make(chan struct{})
 	defer close(never)
 	LocalDisk = func(string) (bool, error) { asked <- struct{}{}; <-never; return true, nil }
-	if err := DeleteMovedPath(filepath.Join(root, "p")); err != nil {
+	if err := DeleteMovedPath(filepath.Join(root, "p"), nil); err != nil {
 		t.Error(err)
 	}
 	<-asked
 	if _, err := os.Stat(filepath.Join(root, "p", "file")); err != nil {
 		t.Error(err)
 	}
-	if err := DeleteMovedPath("/"); err == nil {
+	if err := DeleteMovedPath("/", nil); err == nil {
 		t.Error("the root was not refused")
 	}
 }

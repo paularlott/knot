@@ -499,11 +499,7 @@ func (c *KVMClient) destroyDomain(ctx context.Context, domain string) error {
 	// Remove the space's disk overlay, seed ISO and cloud-init files. The
 	// domain name is sanitized on create so it cannot traverse paths.
 	spaceDir := filepath.Join(imagesDir(), sanitizeDomainName(domain))
-	if err := os.RemoveAll(spaceDir); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	return nil
+	return container.DeletePermitted(spaceDir, nil, nil, func() error { return os.RemoveAll(spaceDir) })
 }
 
 func (c *KVMClient) CreateSpaceVolumes(user *model.User, template *model.Template, space *model.Space, variables map[string]interface{}) error {
@@ -539,7 +535,7 @@ func (c *KVMClient) CleanupSpaceArtifacts(space *model.Space) error {
 	if err := c.undefineDomain(ctx, space.ContainerId); err != nil {
 		return err
 	}
-	return container.DeleteMovedPath(filepath.Join(imagesDir(), sanitizeDomainName(space.ContainerId)))
+	return container.DeleteMovedPath(filepath.Join(imagesDir(), sanitizeDomainName(space.ContainerId)), nil)
 }
 
 func (c *KVMClient) ListRunningSpaceRuntimeRefs() (map[string]bool, error) {

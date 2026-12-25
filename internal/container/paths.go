@@ -51,8 +51,9 @@ func CreateManagedPath(path string) (string, error) {
 }
 
 // DeleteManagedPath deletes the folder path, except for those inside it that
-// keep lists and the folders they are in.
-func DeleteManagedPath(path string, keep ...string) error {
+// keep lists and the folders they are in. What knot has no right to delete goes
+// with emptyAsRoot, if that isn't nil; see DeletePermitted.
+func DeleteManagedPath(path string, emptyAsRoot EmptyAsRoot, keep ...string) error {
 	resolved, err := ResolveManagedPath(path)
 	if err != nil {
 		return err
@@ -65,7 +66,7 @@ func DeleteManagedPath(path string, keep ...string) error {
 		_, err := os.Stat(kept)
 		return isMissing(err) || !PathInside(resolved, kept)
 	})
-	return removeAllExcept(resolved, keep)
+	return DeletePermitted(resolved, emptyAsRoot, keep, func() error { return removeAllExcept(resolved, keep) })
 }
 
 func removeAllExcept(dir string, keep []string) error {
@@ -80,6 +81,11 @@ func removeAllExcept(dir string, keep []string) error {
 	for _, entry := range entries {
 		path := filepath.Join(dir, entry.Name())
 		if slices.ContainsFunc(keep, func(kept string) bool { return SamePath(path, kept) }) {
+			continue
+		}
+		// A space's user can make a link in place of a folder leading to one to
+		// keep. What it leads to isn't the space's.
+		if entry.Type()&fs.ModeSymlink != 0 && slices.ContainsFunc(keep, func(kept string) bool { return PathInside(path, kept) }) {
 			continue
 		}
 		if err := removeAllExcept(path, keep); err != nil && firstErr == nil {

@@ -113,8 +113,8 @@ func HandleUpdateGroup(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*model.User)
 
 	group, err := db.GetGroup(groupId)
-	if err != nil {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || group.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Group not found"})
 		return
 	}
 
@@ -233,8 +233,8 @@ func HandleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 	group, err := db.GetGroup(groupId)
-	if err != nil {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || group.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Group not found"})
 		return
 	}
 

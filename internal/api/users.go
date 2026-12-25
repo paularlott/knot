@@ -223,7 +223,7 @@ func HandleGetUser(w http.ResponseWriter, r *http.Request) {
 		user, err = db.GetUserByUsername(userId)
 	}
 
-	if err != nil {
+	if err != nil || user.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "user not found"})
 		return
 	}
@@ -732,8 +732,8 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	} else {
 		user, err = db.GetUserByUsername(userId)
 	}
-	if err != nil {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || user.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "user not found"})
 		return
 	}
 	userId = user.Id // Use the resolved ID for subsequent operations
@@ -919,7 +919,7 @@ func HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	} else {
 		toDelete, err = db.GetUserByUsername(userId)
 	}
-	if err != nil {
+	if err != nil || toDelete.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("user %s not found", userId)})
 		return
 	}
