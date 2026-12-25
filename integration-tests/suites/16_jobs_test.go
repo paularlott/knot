@@ -87,8 +87,15 @@ func TestSpaceJobs(t *testing.T) {
 		return err == nil && space != nil && space.HasJobs && space.JobsEnabled
 	})
 
-	// The agent lists the pushed jobs with the runner enabled.
-	jobs, code, err := c.ListJobs(ctx, id)
+	// The agent lists the pushed jobs with the runner enabled. The server
+	// doesn't wait for the agent to take them, so they may arrive after a list.
+	var jobs *apiclient.JobsListResponse
+	waitForCond(60, func() bool {
+		ctx, cancel := testCtx(15)
+		defer cancel()
+		jobs, code, err = c.ListJobs(ctx, id)
+		return err == nil && len(jobs.Jobs) == 2
+	})
 	if err != nil {
 		t.Fatalf("list jobs: %v (status %d)", err, code)
 	}
@@ -307,6 +314,7 @@ func TestSpaceJobsEditPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	spaceId := harness.CreateSpace(t, noEdit.Client, uniqueName("it-jobs-perm"), templateId, noEdit.Id)
+	harness.DeleteSpaceAsync(t, adminUser.Client, spaceId)
 	harness.WaitForSpaceReady(t, s, noEdit.Client, spaceId)
 
 	ctx, cancel := testCtx(60)

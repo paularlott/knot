@@ -52,6 +52,7 @@ func TestAdminBackupRestore(t *testing.T) {
 	// A space inherits the template's jobs at creation; give it one more of
 	// its own so both copy and per-space definitions are covered.
 	spaceId := harness.CreateSpace(t, admin.Client, uniqueName("it-bak"), templateId, admin.Id)
+	harness.DeleteSpaceAsync(t, admin.Client, spaceId)
 	harness.WaitForSpaceReady(t, s, admin.Client, spaceId)
 	ctx, cancel := testCtx(60)
 	defer cancel()

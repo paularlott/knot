@@ -399,7 +399,9 @@ func (s *Server) LogTail(n int) string {
 	return strings.Join(lines, "\n")
 }
 
-// Stop terminates the server and removes its data dir unless Keep is set.
+// Stop terminates the server and removes its data dir unless Keep is set. It
+// first waits for the background teardown of the server's spaces, as their
+// volumes stay behind when the server goes before it has removed them.
 // Servers must be stopped in reverse boot order; tests register cleanup via
 // t.Cleanup or TestMain.
 func (s *Server) Stop() {
@@ -410,6 +412,8 @@ func (s *Server) Stop() {
 	}
 	s.stopped = true
 	s.mu.Unlock()
+
+	waitGroupTimeout(serverReapers(s.BaseURL), spaceReapTimeout)
 
 	if s.cmd != nil && s.cmd.Process != nil {
 		s.cmd.Process.Signal(syscall.SIGTERM)

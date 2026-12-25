@@ -503,12 +503,12 @@ func upgradeKVMDir(t *testing.T) string {
 // that cleans up when the upgraded server doesn't start.
 func removeUpgradeLeftovers(t *testing.T, spaces map[string]string, kvmDir string) {
 	if kvmDir == "" {
-		command := cfg.Runtime
+		command, remove := cfg.Runtime, []string{"rm", "-f", "-v"}
 		if command == "apple" {
-			command = "container"
+			command, remove = "container", []string{"rm", "-f"}
 		}
 		for id, name := range spaces {
-			exec.Command(command, "rm", "-f", name).Run()
+			exec.Command(command, append(remove, name)...).Run()
 			for _, volume := range runtimeVolumes(t, id) {
 				t.Errorf("volume %s was left behind", volume)
 				exec.Command(command, "volume", "rm", volume).Run()

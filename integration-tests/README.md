@@ -77,7 +77,8 @@ image, then boots one shared **default server** with an admin and two users
 the second user and cross-user checks run from the unprivileged side).
 A single **workhorse space** boots lazily and is reused by all read-only
 tests — that is what keeps the run fast. Spaces are torn down by background
-reapers while later tests run. Feature areas that need their own boot-time
+reapers while later tests run; a test's own server waits for its reapers
+before it stops, so that no volumes stay behind. Feature areas that need their own boot-time
 configuration (chat, TOTP) or their own servers (cluster, leaf) boot them
 inside their tests.
 

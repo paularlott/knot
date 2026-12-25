@@ -181,16 +181,15 @@ func reportHeader() string {
 		cfg.Runtime, cfg.ImageRef(), cfg.Registry())
 }
 
-// cleanup deletes every space via the API (which tears down containers),
-// stops the server and prunes any leftover test containers.
+// cleanup deletes every space via the API (which tears down containers and
+// volumes), stops the server, which waits for that, and prunes any leftover
+// test containers.
 func cleanup() {
-	if admin != nil && server != nil {
+	if admin != nil && server != nil && !cfg.Keep {
 		ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 		if spaces, _, err := admin.Client.GetSpaces(ctx, "", true); err == nil {
 			for _, s := range spaces.Spaces {
-				dctx, dcancel := context.WithTimeout(context.Background(), 30*time.Second)
-				admin.Client.DeleteSpace(dctx, s.Id)
-				dcancel()
+				harness.ReapSpace(admin.Client, s.Id)
 			}
 		}
 		cancel()

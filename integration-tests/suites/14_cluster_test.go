@@ -158,7 +158,9 @@ func TestClusterGossip(t *testing.T) {
 	// reaches its agent, which refuses the space's processes, and lifting
 	// it through B lets them back in.
 	space := harness.CreateSpace(t, adminA.Client, "it-cluster-nocli", tmplId, adminA.Id)
-	harness.DeleteSpaceAsync(t, adminA.Client, space)
+	// Synchronous: knot may have placed the space on B, which stops first and
+	// knows nothing of a delete sent through A.
+	t.Cleanup(func() { harness.DeleteSpaceAndWaitGone(t, adminA.Client, space) })
 	harness.WaitForSpaceReady(t, nodeA, adminA.Client, space)
 	setField := func() string {
 		out, _ := harness.TryRunCommand(adminA.Client, space, 60, "sh", "-c", "/usr/local/bin/knot agent set-field note y 2>&1; echo EXIT=$?")
