@@ -82,6 +82,11 @@ before it stops, so that no volumes stay behind. Feature areas that need their o
 configuration (chat, TOTP) or their own servers (cluster, leaf) boot them
 inside their tests.
 
+Every container the tests make has `KNOT_INTEGRATION_TEST=1` in its
+environment. A run starts and ends by removing the containers that have it, so
+those of an interrupted run go, and those of another run on the same host too;
+no other container is touched. `KNOT_TEST_KEEP=1` skips this.
+
 ## What each test proves
 
 Files are numbered in journey order: server → auth → users → spaces →

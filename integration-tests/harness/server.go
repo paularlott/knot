@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -520,80 +521,63 @@ func truncate(s string, n int) string {
 	return s[:n] + "…"
 }
 
-// PruneTestContainers force-removes any containers left behind by the run
-// (safety net when server-side deletion failed), with their anonymous
-// volumes. Space containers belong to the runtime under test, so docker,
-// podman and apple containers are all pruned — a docker-only prune would
-// leak the others into the next run.
-func PruneTestContainers(namePrefix string) {
+// ContainerMarker is an environment variable that every container the tests
+// make is given: spaces by TemplateJobYAML, and helpers by their docker run.
+// PruneTestContainers removes the containers that have it, and no others.
+const ContainerMarker = "KNOT_INTEGRATION_TEST=1"
+
+// PruneTestContainers force-removes the containers with ContainerMarker, with
+// their anonymous volumes: those an interrupted run left behind, and any that
+// server-side deletion missed. Space containers belong to the runtime under
+// test, so docker, podman and apple containers are all pruned.
+func PruneTestContainers() {
 	for _, cli := range []string{"docker", "podman"} {
-		out, err := exec.Command(cli, "ps", "-a", "--filter", "name="+namePrefix,
-			"--format", "{{.ID}}").Output()
-		if err == nil {
-			for _, id := range strings.Fields(string(out)) {
-				exec.Command(cli, "rm", "-f", "-v", id).Run()
-			}
+		out, err := exec.Command(cli, "ps", "-a", "-q").Output()
+		ids := strings.Fields(string(out))
+		if err != nil || len(ids) == 0 {
+			continue
+		}
+		// It fails when a container has gone since, but still gives the rest.
+		out, _ = exec.Command(cli, append([]string{"container", "inspect"}, ids...)...).Output()
+		for _, id := range markedContainers(out) {
+			exec.Command(cli, "rm", "-f", "-v", id).Run()
 		}
 	}
 
-	pruneAppleTestContainers(namePrefix)
+	out, _ := exec.Command("container", "list", "-a", "--format", "json").Output()
+	for _, id := range markedContainers(out) {
+		exec.Command("container", "rm", "-f", id).Run()
+	}
 }
 
-// pruneAppleTestContainers removes apple containers whose name contains the
-// prefix. The apple CLI has no name filter, so list everything (JSON) and
-// match on configuration.id, which is the container name.
-func pruneAppleTestContainers(namePrefix string) {
-	out, err := exec.Command("container", "list", "-a", "--format", "json").Output()
-	if err != nil {
-		return
-	}
-
+// markedContainers returns the ids of the containers with ContainerMarker in
+// the JSON of docker or podman's inspect, or of apple's container list.
+func markedContainers(out []byte) []string {
 	var containers []struct {
+		ID     string `json:"Id" msgpack:"Id"`
+		Config struct {
+			Env []string `json:"Env" msgpack:"Env"`
+		} `json:"Config" msgpack:"Config"`
+		// Apple's.
 		Configuration struct {
-			ID string `json:"id" msgpack:"id"`
+			ID          string `json:"id" msgpack:"id"`
+			InitProcess struct {
+				Environment []string `json:"environment" msgpack:"environment"`
+			} `json:"initProcess" msgpack:"initProcess"`
 		} `json:"configuration" msgpack:"configuration"`
 	}
 	if err := json.Unmarshal(out, &containers); err != nil {
-		return
+		return nil
 	}
+	var ids []string
 	for _, c := range containers {
-		if strings.Contains(c.Configuration.ID, namePrefix) {
-			exec.Command("container", "rm", "-f", c.Configuration.ID).Run()
+		if c.ID != "" && slices.Contains(c.Config.Env, ContainerMarker) {
+			ids = append(ids, c.ID)
+		} else if c.Configuration.ID != "" && slices.Contains(c.Configuration.InitProcess.Environment, ContainerMarker) {
+			ids = append(ids, c.Configuration.ID)
 		}
 	}
-}
-
-// PruneTestContainersByImage removes leftover containers running a given
-// image, regardless of name.
-func PruneTestContainersByImage(imageRef string) {
-	if imageRef == "" {
-		return
-	}
-	out, err := exec.Command("docker", "ps", "-a", "--filter", "ancestor="+imageRef,
-		"--format", "{{.ID}}").Output()
-	if err != nil {
-		return
-	}
-	for _, id := range strings.Fields(string(out)) {
-		exec.Command("docker", "rm", "-f", "-v", id).Run()
-	}
-}
-
-// RunHelperContainer starts a detached helper container (e.g. vault dev,
-// victoria-logs) from the given image through the cache. Ports are published
-// on 127.0.0.1 as hostPort:containerPort. It returns the container id; the
-// container is removed with RemoveContainer.
-func RunHelperContainer(cfg *Config, name string, hostPort int, image string, args ...string) (string, error) {
-	full := cfg.CacheImageRef(image)
-	cmdArgs := []string{"run", "-d", "--name", name,
-		"-p", fmt.Sprintf("127.0.0.1:%d:%d", hostPort, hostPort)}
-	cmdArgs = append(cmdArgs, full)
-	cmdArgs = append(cmdArgs, args...)
-	out, err := exec.Command("docker", cmdArgs...).CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("docker run %s: %w\n%s", full, err, out)
-	}
-	return strings.TrimSpace(string(out)), nil
+	return ids
 }
 
 // RemoveContainer force-removes a helper container and its anonymous volumes.
