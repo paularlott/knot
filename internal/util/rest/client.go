@@ -144,6 +144,11 @@ func NewClient(baseURL string, token string, insecureSkipVerify bool) (*HTTPClie
 		MaxIdleConnsPerHost: 32,
 		IdleConnTimeout:     30 * time.Second,
 		ForceAttemptHTTP2:   true,
+		// A server that goes without closing its connections, as when its IP
+		// moves to another machine, is noticed by a ping it doesn't answer.
+		// Otherwise requests keep using the dead connection until the system
+		// gives up on it, about 16 minutes on Linux.
+		HTTP2: &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second},
 	}
 
 	// Configure HTTP/2 support on the transport
