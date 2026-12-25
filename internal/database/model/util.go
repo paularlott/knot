@@ -214,7 +214,12 @@ func FilterVars(variables []*TemplateVar) map[string]interface{} {
 		// Test if variable already in the list
 		existing, ok := filteredVars[variable.Name]
 		if ok {
-			if existing.Local || (len(existing.Zones) == 0 && !zoneMatch && !variable.Local) || (len(existing.Zones) != 0 && !variable.Local) {
+			// Of local ones the last changed, so that all servers of a zone take the same
+			if existing.Local && variable.Local {
+				if existing.UpdatedAt.After(variable.UpdatedAt) || (existing.UpdatedAt == variable.UpdatedAt && existing.Id > variable.Id) {
+					continue
+				}
+			} else if existing.Local || (len(existing.Zones) == 0 && !zoneMatch && !variable.Local) || (len(existing.Zones) != 0 && !variable.Local) {
 				continue
 			}
 		}
