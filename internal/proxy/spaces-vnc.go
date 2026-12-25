@@ -3,6 +3,7 @@ package proxy
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,7 +12,6 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/kvm"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -94,8 +94,12 @@ func HandleSpacesVNCProxy(w http.ResponseWriter, r *http.Request) {
 	// here stays reachable, and the checks below fail readably when it is
 	// not.
 	if forward, nodeId := service.ShouldForwardToNode(space.NodeId); forward {
-		if endpoint, err := service.NodeAPIEndpoint(nodeId); err == nil {
+		var refused *service.NodeForwardError
+		if endpoint, err := service.ForwardEndpoint(r, nodeId); err == nil {
 			proxyVNCToNode(conn, user, nodeId, spaceId, endpoint)
+			return
+		} else if errors.As(err, &refused) {
+			fail("no-vnc-display: %s", refused.Message)
 			return
 		} else {
 			log.Warn("vnc: space's node is not in the cluster, trying the local libvirt", "space_id", space.Id, "space_node", nodeId, "reason", err)
@@ -198,14 +202,16 @@ func bridgeWebsocketToTCP(conn *websocket.Conn, tcp net.Conn) {
 // node, which runs this same handler against its local display. Frames flow
 // untouched in both directions; cluster credentials authenticate the
 // inter-server connection.
-func proxyVNCToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId, endpoint string) {
-	url := strings.Replace(endpoint, "http://", "ws://", 1)
+func proxyVNCToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId string, endpoint service.NodeEndpoint) {
+	url := strings.Replace(endpoint.URL, "http://", "ws://", 1)
 	url = strings.Replace(url, "https://", "wss://", 1)
 	url += "/proxy/spaces/" + spaceId + "/vnc"
 
-	cfg := config.GetServerConfig()
 	header := http.Header{}
-	header.Set("X-Cluster-Key", cfg.Cluster.Key)
+	endpoint.SetHeaders(header)
+	if endpoint.Host != "" {
+		header.Set("Host", endpoint.Host)
+	}
 	header.Set("X-Cluster-User-Id", user.Id)
 
 	dialer := &websocket.Dialer{
@@ -213,9 +219,10 @@ func proxyVNCToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId, end
 		HandshakeTimeout:  10 * time.Second,
 		EnableCompression: false,
 	}
-	node, _, err := dialer.Dial(url, header)
+	node, resp, err := dialer.Dial(url, header)
 	if err != nil {
 		log.WithError(err).Error("vnc: failed to dial the owning node", "node", nodeId, "url", url)
+		err = endpoint.DialError(resp, err)
 		writeVNCError(conn, "no-vnc-display: failed to reach the VM's node (%s): %v", nodeId, err)
 		return
 	}

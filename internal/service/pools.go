@@ -1399,6 +1399,10 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 
 	for _, sp := range members {
 		if !sp.IsDeployed {
+			// One on a server that is down waits for it
+			if elsewhere, nodeId := ShouldForwardToNode(sp.NodeId); elsewhere && NodeOffline(nodeId) {
+				continue
+			}
 			_ = s.startPoolSpace(pool, sp)
 			return
 		}

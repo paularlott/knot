@@ -522,6 +522,10 @@ func (h *Helper) CleanupOnBoot() {
 		if space.IsDeleted || space.Zone != cfg.Zone {
 			continue
 		}
+		// What is on another server is that one's to clean up
+		if space.NodeId != "" && space.NodeId != localNodeId {
+			continue
+		}
 
 		template, ok := templateCache[space.TemplateId]
 		if !ok {
@@ -544,10 +548,6 @@ func (h *Helper) CleanupOnBoot() {
 		}
 
 		if template.IsNodeRuntime() {
-			if space.NodeId != "" && space.NodeId != localNodeId {
-				continue
-			}
-
 			resolved := template.Platform
 			if resolved == model.PlatformContainer {
 				resolved = runtime.DetectLocalContainerRuntime()

@@ -611,6 +611,9 @@ func (c *DockerClient) DeleteSpaceJob(space *model.Space, onStopped func()) erro
 
 		succeeded := false
 		defer func() {
+			if succeeded {
+				return // saved already, and a restart may be starting it by now
+			}
 			space.IsPending = false
 			space.UpdatedAt = hlc.Now()
 			if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
@@ -619,9 +622,7 @@ func (c *DockerClient) DeleteSpaceJob(space *model.Space, onStopped func()) erro
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
 			}
-			if !succeeded {
-				sse.PublishSpaceChanged(space.Id, space.UserId)
-			}
+			sse.PublishSpaceChanged(space.Id, space.UserId)
 		}()
 
 		select {

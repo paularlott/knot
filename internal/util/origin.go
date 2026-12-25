@@ -64,6 +64,15 @@ func hostPort(host, scheme string) string {
 	return host
 }
 
+// SameServerURL reports whether two server URLs have the same scheme, host and
+// port.
+func SameServerURL(a, b string) bool {
+	x, errX := url.Parse(a)
+	y, errY := url.Parse(b)
+	return errX == nil && errY == nil && x.Host != "" && x.Scheme == y.Scheme &&
+		hostPort(x.Host, x.Scheme) == hostPort(y.Host, y.Scheme)
+}
+
 // CheckWSOrigin reports whether a websocket may be opened: from one of knot's
 // own pages or from no page, or with a credential no page can make a browser
 // send, which are a bearer token and the cluster key of another node.

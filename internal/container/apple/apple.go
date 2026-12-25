@@ -352,6 +352,9 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 
 		succeeded := false
 		defer func() {
+			if succeeded {
+				return // saved already, and a restart may be starting it by now
+			}
 			space.IsPending = false
 			space.UpdatedAt = hlc.Now()
 			if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
@@ -362,9 +365,7 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 			}
 			// Only publish SSE event if we didn't succeed (error/timeout paths)
 			// Success path publishes its own event with IsDeployed=false
-			if !succeeded {
-				sse.PublishSpaceChanged(space.Id, space.UserId)
-			}
+			sse.PublishSpaceChanged(space.Id, space.UserId)
 		}()
 
 		// Check if context has been cancelled before stopping the container

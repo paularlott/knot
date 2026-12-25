@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 )
 
 // A request another server forwards for a space or volume just made there
@@ -88,4 +90,92 @@ func TestApiAuthAwaitsForwardedRecord(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The mark of a request another server forwarded is dropped unless the
+// cluster key comes with it, before any handler sees it.
+func TestApiAuthStripsForwardedHeader(t *testing.T) {
+	prevCfg := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{
+		BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()},
+		Cluster:  config.ClusterConfig{Key: "cluster-key"},
+	})
+	t.Cleanup(func() { config.SetServerConfig(prevCfg) })
+	setNodeId(t, "here")
+
+	for key, want := range map[string]string{"cluster-key": "here", "wrong": "", "": ""} {
+		req := httptest.NewRequest("POST", "/api/spaces/x/start", nil)
+		req.Header.Set(service.ForwardedHeader, "here")
+		req.Header.Set("X-Cluster-Key", key)
+		req = req.WithContext(context.WithValue(req.Context(), "user", &model.User{Id: "u"}))
+		got, reached := "", false
+		ApiAuth(func(w http.ResponseWriter, r *http.Request) {
+			got, reached = r.Header.Get(service.ForwardedHeader), true
+		})(httptest.NewRecorder(), req)
+		if !reached || got != want {
+			t.Errorf("key %q: the handler got %q, want %q", key, got, want)
+		}
+	}
+}
+
+// A space that has just moved here may still be recorded elsewhere when
+// another server, which knows, forwards a request for it.
+func TestApiAuthAwaitsMovedSpace(t *testing.T) {
+	prevCfg := config.GetServerConfig()
+	config.SetServerConfig(&config.ServerConfig{
+		BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()},
+		Cluster:  config.ClusterConfig{Key: "cluster-key"},
+	})
+	t.Cleanup(func() { config.SetServerConfig(prevCfg) })
+
+	db := database.GetInstance()
+	setNodeId(t, "here")
+	user := &model.User{Id: "moved-user", Username: "moved", Email: "moved@example.com", Active: true}
+	if err := db.SaveUser(user, nil); err != nil {
+		t.Fatal(err)
+	}
+	save := func(nodeId string) error {
+		return db.SaveSpace(&model.Space{Id: "moved-1", UserId: user.Id, Name: "moved", NodeId: nodeId}, nil)
+	}
+	if err := save("there"); err != nil {
+		t.Fatal(err)
+	}
+
+	nodeId := ""
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/spaces/{space_id}/start", ApiAuth(func(w http.ResponseWriter, r *http.Request) {
+		if space, err := db.GetSpace("moved-1"); err == nil {
+			nodeId = space.NodeId
+		}
+	}))
+	req := httptest.NewRequest("POST", "/api/spaces/moved-1/start", nil)
+	req.Header.Set("X-Cluster-Key", "cluster-key")
+	req.Header.Set("X-Cluster-User-Id", user.Id)
+	req.Header.Set(service.ForwardedHeader, "here")
+	saved := make(chan error, 1)
+	go func() {
+		time.Sleep(200 * time.Millisecond)
+		saved <- save("here")
+	}()
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	if err := <-saved; err != nil {
+		t.Fatal(err)
+	}
+	if nodeId != "here" {
+		t.Errorf("the handler ran with the space on %q", nodeId)
+	}
+}
+
+func setNodeId(t *testing.T, id string) {
+	t.Helper()
+	db := database.GetInstance()
+	prev, _ := db.GetCfgValue("node_id")
+	if err := db.SaveCfgValue(&model.CfgValue{Name: "node_id", Value: id}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if prev != nil {
+			db.SaveCfgValue(prev)
+		}
+	})
 }

@@ -1,13 +1,13 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/paularlott/gossip"
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
@@ -27,16 +27,6 @@ import (
 
 	"github.com/paularlott/knot/internal/log"
 )
-
-func assignedNodeOffline(nodeId string) bool {
-	transport := service.GetTransport()
-	if transport == nil {
-		return true
-	}
-
-	node := transport.GetNodeByIDString(nodeId)
-	return node == nil || node.GetObservedState() != gossip.NodeAlive
-}
 
 func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*model.User)
@@ -289,6 +279,12 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
+			// A live node keeps what the space has there if it isn't told
+			var refused *service.NodeForwardError
+			if !service.NodeOffline(nodeId) || (errors.As(err, &refused) && refused.Status == http.StatusConflict) {
+				service.WriteForwardError(w, r, err)
+				return
+			}
 			// If forwarding fails, allow delete to proceed (node might be dead)
 			log.WithError(err).Warn("failed to forward delete request, proceeding locally")
 		} else {
@@ -551,7 +547,7 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
+			service.WriteForwardError(w, r, err)
 		}
 		return
 	}
@@ -706,7 +702,7 @@ func HandleSpaceStop(w http.ResponseWriter, r *http.Request) {
 
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
-		if assignedNodeOffline(nodeId) {
+		if service.NodeOffline(nodeId) {
 			if err := spaceutil.MarkSpaceStopped(space); err != nil {
 				log.WithError(err).Error("HandleSpaceStop: failed to mark offline-hosted space as stopped")
 				rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
@@ -716,17 +712,10 @@ func HandleSpaceStop(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
-			log.WithError(err).Warn("failed to forward stop request, marking remote-hosted space as stopped")
-			if err := spaceutil.MarkSpaceStopped(space); err != nil {
-				log.WithError(err).Error("HandleSpaceStop: failed to mark remote-hosted space as stopped after forward failure")
-				rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
-				return
-			}
-			w.WriteHeader(http.StatusOK)
-			return
-		} else {
-			return
+			// The node is alive, so the space may well be running
+			service.WriteForwardError(w, r, err)
 		}
+		return
 	}
 
 	// If the space is not running or changing state then fail
@@ -791,7 +780,7 @@ func HandleSpaceRestart(w http.ResponseWriter, r *http.Request) {
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
+			service.WriteForwardError(w, r, err)
 		}
 		return
 	}

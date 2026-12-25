@@ -261,17 +261,15 @@ func restartAgentLostSpace(space *model.Space, template *model.Template, runtime
 	return service.GetContainerService().StartSpace(space, template, user)
 }
 
-// Periodically check to see if the space has a schedule which requires it be stopped
-func checkSchedules() {
+// Periodically check to see if the space has a schedule which requires it be stopped,
+// at each tick. Only the server a space is on acts on it.
+func checkSchedules(ticks <-chan time.Time) {
 	logger := log.WithGroup("agent")
 	logger.Info("starting schedule checker")
 
 	cfg := config.GetServerConfig()
 	go func() {
-		ticker := time.NewTicker(AGENT_SCHEDULE_INTERVAL)
-		defer ticker.Stop()
-
-		for range ticker.C {
+		for range ticks {
 			logger.Debug("checking schedules")
 
 			db := database.GetInstance()
@@ -281,6 +279,9 @@ func checkSchedules() {
 			for _, session := range sessions {
 				space, err := db.GetSpace(session.Id)
 				if err != nil {
+					continue
+				}
+				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
 					continue
 				}
 
@@ -342,6 +343,9 @@ func checkSchedules() {
 			}
 
 			for _, space := range spaces {
+				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+					continue
+				}
 				if !space.IsDeleted && !space.IsDeployed && !space.IsPending {
 					template, err := db.GetTemplate(space.TemplateId)
 					if err != nil {
@@ -458,7 +462,7 @@ func ListenAndServe(listen string, tlsConfig *tls.Config) {
 	})
 
 	// Start the session garbage collector & schedule checker
-	checkSchedules()
+	checkSchedules(time.NewTicker(AGENT_SCHEDULE_INTERVAL).C)
 	checkStaleSessions()
 
 	logger.Info("listening for agents on", "listen", listen)

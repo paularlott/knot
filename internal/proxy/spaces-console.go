@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,6 @@ import (
 	"github.com/creack/pty"
 	"github.com/gorilla/websocket"
 
-	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/kvm"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -115,8 +115,12 @@ func HandleSpacesConsoleProxy(w http.ResponseWriter, r *http.Request) {
 	// libvirt — a VM that is actually here stays console-able, and the state
 	// checks below produce a readable error when it is not.
 	if forward, nodeId := service.ShouldForwardToNode(space.NodeId); forward {
-		if endpoint, err := service.NodeAPIEndpoint(nodeId); err == nil {
+		var refused *service.NodeForwardError
+		if endpoint, err := service.ForwardEndpoint(r, nodeId); err == nil {
 			proxyConsoleToNode(conn, user, nodeId, spaceId, endpoint)
+			return
+		} else if errors.As(err, &refused) {
+			fail("%s", refused.Message)
 			return
 		} else {
 			log.Warn("console: space's node is not in the cluster, trying the local libvirt", "space_id", space.Id, "space_node", nodeId, "reason", err)
@@ -220,14 +224,16 @@ func HandleSpacesConsoleProxy(w http.ResponseWriter, r *http.Request) {
 // flow untouched in both directions, so the node's [console error] lines and
 // the serial console itself reach the browser verbatim. Cluster credentials
 // authenticate the inter-server connection (ApiAuth accepts X-Cluster-Key).
-func proxyConsoleToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId, endpoint string) {
-	url := strings.Replace(endpoint, "http://", "ws://", 1)
+func proxyConsoleToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId string, endpoint service.NodeEndpoint) {
+	url := strings.Replace(endpoint.URL, "http://", "ws://", 1)
 	url = strings.Replace(url, "https://", "wss://", 1)
 	url += "/proxy/spaces/" + spaceId + "/console"
 
-	cfg := config.GetServerConfig()
 	header := http.Header{}
-	header.Set("X-Cluster-Key", cfg.Cluster.Key)
+	endpoint.SetHeaders(header)
+	if endpoint.Host != "" {
+		header.Set("Host", endpoint.Host)
+	}
 	header.Set("X-Cluster-User-Id", user.Id)
 
 	dialer := &websocket.Dialer{
@@ -235,9 +241,10 @@ func proxyConsoleToNode(conn *websocket.Conn, user *model.User, nodeId, spaceId,
 		HandshakeTimeout:  10 * time.Second,
 		EnableCompression: false,
 	}
-	node, _, err := dialer.Dial(url, header)
+	node, resp, err := dialer.Dial(url, header)
 	if err != nil {
 		log.WithError(err).Error("console: failed to dial the owning node", "node", nodeId, "url", url)
+		err = endpoint.DialError(resp, err)
 		writeConsoleError(conn, "failed to reach the VM's node (%s): %v", nodeId, err)
 		return
 	}

@@ -136,9 +136,11 @@ type UIConfig struct {
 }
 
 type ClusterConfig struct {
-	Key            string
-	AdvertiseAddr  string
-	BindAddr       string
+	Key           string
+	AdvertiseAddr string
+	BindAddr      string
+	// DirectURL is where servers that share this one's URL can call it.
+	DirectURL      string
 	Peers          []string
 	AllowLeafNodes bool
 	Compression    bool

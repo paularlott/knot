@@ -98,11 +98,17 @@ func handleAgentConnection(conn net.Conn) {
 
 	// Check the version of the agent
 	if !compareVersionMajorMinor(registerMsg.Version, build.Version) {
-		logger.Info("version mismatch, restarting space", "agent_version", registerMsg.Version, "expected_version", build.Version)
-
 		// Ask the agent to freeze while we reboot it
 		response.Freeze = true
 		msg.WriteMessage(conn, &response)
+
+		// A space on another server is restarted by that one, as its agent
+		// registers there too; the agent tries here again after a while
+		if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+			logger.Info("version mismatch, leaving the space to its server", "agent_version", registerMsg.Version, "expected_version", build.Version)
+			return
+		}
+		logger.Info("version mismatch, restarting space", "agent_version", registerMsg.Version, "expected_version", build.Version)
 
 		// Restart the space
 		time.Sleep(2 * time.Second)

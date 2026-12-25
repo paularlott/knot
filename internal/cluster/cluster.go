@@ -272,6 +272,13 @@ func NewCluster(
 		metadata.SetString("zone", cfg.Zone)
 		metadata.SetString("hostname", cfg.Hostname)
 		metadata.SetString("api_endpoint", cfg.URL)
+		if directURL, err := service.DirectURL(cfg); err == nil {
+			metadata.SetString("direct_url", directURL)
+		} else if cfg.Cluster.DirectURL != "" {
+			cluster.logger.Fatal("invalid server.cluster.direct_url", "error", err)
+		} else {
+			cluster.logger.Info("no address for servers sharing this one's URL to call it at; if any do, set server.cluster.direct_url", "reason", err)
+		}
 		metadata.SetString("agent_endpoint", cfg.AgentEndpoint)
 		metadata.SetString("tunnel_server", cfg.TunnelServer)
 		if runtimes := runtime.DetectAllAvailableRuntimesWithKVM(); len(runtimes) > 0 {
