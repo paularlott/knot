@@ -1423,6 +1423,10 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 		if sp.IsDeployed {
 			continue
 		}
+		// One on a server that is down waits for it
+		if elsewhere, nodeId := ShouldForwardToNode(sp.NodeId); elsewhere && NodeOffline(nodeId) {
+			continue
+		}
 		if template != nil {
 			if version == "" {
 				version = memberRefusalVersion(pool, TemplateVarsVersion())

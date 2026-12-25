@@ -11,6 +11,7 @@ import (
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/command/cmdutil"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/util"
 )
 
 // restErrPrefix matches the REST client's "unexpected status code: N: " wrapper
@@ -21,6 +22,8 @@ var restErrPrefix = regexp.MustCompile(`^unexpected status code: \d+: `)
 // fans the request out to every server in the cluster: it asks the connected
 // server for its peers (GET /api/cluster-info, which carries each node's
 // api_endpoint) and POSTs the refresh endpoint to each one with the same token.
+// Servers that share a URL can't be told apart by it, so whichever answers
+// there passes the request to each of the others by node ID.
 // Use --local-only to refresh just the connected server.
 //
 // Each server fetches the manifest itself from its configured update URL — no
@@ -74,7 +77,9 @@ Each server keeps the fetched copy only if it is newer than its active catalog. 
 		localOnly := cmd.GetBool("local-only")
 
 		// Always refresh the connected server first.
-		refreshOne(ctx, labelFor(client), client)
+		connected := refreshOne(labelFor(client), func() (*apiclient.BaseImageRefreshResponse, int, error) {
+			return client.RefreshBaseImages(ctx)
+		})
 
 		if localOnly {
 			return nil
@@ -100,36 +105,77 @@ Each server keeps the fetched copy only if it is newer than its active catalog. 
 			return nil
 		}
 
-		seen := normalizeURL(client.GetBaseURL())
-		for _, p := range *peers {
-			ep := p.Metadata["api_endpoint"]
-			if ep == "" || normalizeURL(ep) == seen {
-				continue
+		for _, t := range refreshTargets(*peers, client.GetBaseURL(), connected) {
+			peer := client
+			if !t.viaConnected {
+				peer, err = apiclient.NewClient(t.peer.Metadata["api_endpoint"], token, skipVerify)
+				if err != nil {
+					fmt.Printf("  %s: skipped (%v)\n", nodeLabel(t.peer), err)
+					continue
+				}
 			}
-			seen += " " + normalizeURL(ep)
-			peer, err := apiclient.NewClient(ep, token, skipVerify)
-			if err != nil {
-				fmt.Printf("  %s: skipped (%v)\n", nodeLabel(p), err)
-				continue
-			}
-			refreshOne(ctx, nodeLabel(p), peer)
+			refreshOne(nodeLabel(t.peer), func() (*apiclient.BaseImageRefreshResponse, int, error) {
+				if t.shared {
+					return peer.RefreshBaseImagesOnNode(ctx, t.peer.Id)
+				}
+				return peer.RefreshBaseImages(ctx)
+			})
 		}
 		return nil
 	},
 }
 
-// refreshOne calls refresh on a single server and prints a one-line result.
-func refreshOne(ctx context.Context, label string, client *apiclient.ApiClient) {
-	resp, _, err := client.RefreshBaseImages(ctx)
+// refreshTarget is a server still to refresh, and how to reach it.
+type refreshTarget struct {
+	peer         apiclient.ClusterNodeInfo
+	shared       bool // its URL is other servers' too, so it is named by ID
+	viaConnected bool // through the connected server, which has the same URL
+}
+
+// refreshTargets returns the peers left to refresh after the connected server,
+// at baseURL, whose node ID is connected, or "" when its refresh failed.
+func refreshTargets(peers []apiclient.ClusterNodeInfo, baseURL, connected string) []refreshTarget {
+	connectedURL := baseURL
+	for _, p := range peers {
+		if p.Id == connected {
+			connectedURL = p.Metadata["api_endpoint"]
+		}
+	}
+
+	var targets []refreshTarget
+	for _, p := range peers {
+		ep := p.Metadata["api_endpoint"]
+		if ep == "" || p.Id == connected {
+			continue
+		}
+		t := refreshTarget{peer: p, viaConnected: util.SameServerURL(ep, connectedURL)}
+		for _, other := range peers {
+			if other.Id != p.Id && util.SameServerURL(ep, other.Metadata["api_endpoint"]) {
+				t.shared = true
+			}
+		}
+		if !t.shared && util.SameServerURL(ep, baseURL) {
+			continue // the connected server, whose refresh failed
+		}
+		targets = append(targets, t)
+	}
+	return targets
+}
+
+// refreshOne refreshes a single server, prints a one-line result and returns
+// the node ID of the server that answered, or "" when it failed.
+func refreshOne(label string, refresh func() (*apiclient.BaseImageRefreshResponse, int, error)) string {
+	resp, _, err := refresh()
 	if err != nil {
 		fmt.Printf("  %s: failed: %s\n", label, cleanRestError(err))
-		return
+		return ""
 	}
 	if resp.Updated {
 		fmt.Printf("  %s: updated to version %s\n", label, resp.ActiveVersion)
 	} else {
 		fmt.Printf("  %s: already current (version %s)\n", label, resp.ActiveVersion)
 	}
+	return resp.NodeId
 }
 
 // cleanRestError strips the REST client's "unexpected status code: N: " wrapper
@@ -156,8 +202,4 @@ func nodeLabel(p apiclient.ClusterNodeInfo) string {
 		return h
 	}
 	return p.Address
-}
-
-func normalizeURL(u string) string {
-	return strings.TrimRight(u, "/")
 }

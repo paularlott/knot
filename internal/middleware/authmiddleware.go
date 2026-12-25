@@ -105,16 +105,24 @@ const forwardedRecordWait = 10 * time.Second
 // awaitForwardedRecord waits for the space, with its template, or the volume
 // that a request forwarded by another server is for. That server has it, but
 // one just made there may still be on its way here by gossip. When it doesn't
-// come the handler answers as it would have.
+// come the handler answers as it would have. The same goes for word that the
+// space or volume has moved here.
 func awaitForwardedRecord(r *http.Request, user *model.User) {
 	db := database.GetInstance()
+	here := func(nodeId string) bool {
+		if !service.IsForwarded(r) {
+			return true
+		}
+		elsewhere, _ := service.ShouldForwardToNode(nodeId)
+		return !elsewhere
+	}
 	arrived := func() bool {
 		if id := r.PathValue("volume_id"); id != "" {
-			if _, err := db.GetVolume(id); err == nil {
-				return true
+			volume, err := db.GetVolume(id)
+			if err != nil {
+				volume, err = db.GetVolumeByName(id)
 			}
-			_, err := db.GetVolumeByName(id)
-			return err == nil
+			return err == nil && here(volume.NodeId)
 		}
 		if id := r.PathValue("space_id"); id != "" {
 			space, err := db.GetSpace(id)
@@ -127,7 +135,7 @@ func awaitForwardedRecord(r *http.Request, user *model.User) {
 			if space.TemplateId != "" {
 				_, err = db.GetTemplate(space.TemplateId)
 			}
-			return err == nil
+			return err == nil && here(space.NodeId)
 		}
 		return true
 	}
@@ -145,6 +153,13 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		logger := log.WithGroup("auth")
 		ctx := r.Context()
+
+		// Only another server may say it forwarded a request
+		if !service.IsForwarded(r) {
+			r.Header.Del(service.ForwardedHeader)
+		} else if service.RelayForwarded(w, r) {
+			return
+		}
 
 		// Check if user already in context (from MuxClient)
 		if userVal := ctx.Value("user"); userVal != nil {

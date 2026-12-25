@@ -429,6 +429,9 @@ func (c *KVMClient) DeleteSpaceJob(space *model.Space, onStopped func()) error {
 
 		succeeded := false
 		defer func() {
+			if succeeded {
+				return // saved already, and a restart may be starting it by now
+			}
 			space.IsPending = false
 			space.UpdatedAt = hlc.Now()
 			if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
@@ -437,9 +440,7 @@ func (c *KVMClient) DeleteSpaceJob(space *model.Space, onStopped func()) error {
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
 			}
-			if !succeeded {
-				sse.PublishSpaceChanged(space.Id, space.UserId)
-			}
+			sse.PublishSpaceChanged(space.Id, space.UserId)
 		}()
 
 		// Stopping a KVM space shuts the VM down but keeps it — the

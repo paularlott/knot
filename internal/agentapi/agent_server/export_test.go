@@ -30,3 +30,5 @@ func AddSession(t *testing.T, session *Session) {
 		sessionMutex.Unlock()
 	})
 }
+
+var CheckSchedules = checkSchedules

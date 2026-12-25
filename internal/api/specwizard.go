@@ -4,10 +4,12 @@ import (
 	"net/http"
 
 	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/kvm"
 	"github.com/paularlott/knot/internal/container/nomad"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/specwizard"
 	"github.com/paularlott/knot/internal/util/rest"
 )
@@ -33,8 +35,16 @@ func HandleGetBaseImages(w http.ResponseWriter, r *http.Request) {
 // --base-images-update-enabled and --base-images-update-url are set (there is
 // no default URL). With a manifest file configured, the file is the baseline
 // and the fetched copy overlays it only when its manifest_version is newer.
-// Exposed via the `knot admin refresh-base-images` CLI command.
+// Exposed via the `knot admin refresh-base-images` CLI command. With ?node= it
+// is passed to that server, for one that shares this one's URL.
 func HandleRefreshBaseImages(w http.ResponseWriter, r *http.Request) {
+	if forward, nodeId := service.ShouldForwardToNode(r.URL.Query().Get("node")); forward {
+		if err := service.ForwardToNode(w, r, nodeId); err != nil {
+			service.WriteForwardError(w, r, err)
+		}
+		return
+	}
+
 	cfg := config.GetServerConfig()
 	url, ok := specwizard.FetchDecision(cfg)
 	if !ok {
@@ -54,6 +64,7 @@ func HandleRefreshBaseImages(w http.ResponseWriter, r *http.Request) {
 		Updated:       stored,
 		ActiveVersion: specwizard.ActiveManifestVersion(),
 		UpdateURL:     url,
+		NodeId:        api_utils.LocalNodeId(),
 	})
 }
 

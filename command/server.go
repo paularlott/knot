@@ -441,6 +441,13 @@ var ServerCmd = &cli.Command{
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_BIND_ADDR"},
 			DefaultValue: "",
 		},
+		&cli.StringFlag{
+			Name:         "cluster-direct-url",
+			Usage:        "The URL servers that share this one's server.url can call it at directly (defaults to the host of cluster-advertise-addr and the port of listen).",
+			ConfigPath:   []string{"server.cluster.direct_url"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_DIRECT_URL"},
+			DefaultValue: "",
+		},
 		&cli.StringSliceFlag{
 			Name:       "cluster-peer",
 			Usage:      "The addresses of the other servers in the cluster, can be given multiple times.",
@@ -1441,6 +1448,8 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 			if sameAddress && tunnelDomainMatch != nil && tunnelDomainMatch.MatchString(requestHost) {
 				// Route tunnel domain traffic to tunnel handlers
 				tunnelRoutes.ServeHTTP(w, r)
+			} else if isClusterGossip(r, cfg.Cluster.AdvertiseAddr) {
+				appRoutes.ServeHTTP(w, r)
 			} else if requestHost == hostname || (tunnelServerUrl != nil && requestHost == tunnelServerUrl.Hostname()) {
 				appRoutes.ServeHTTP(w, r)
 			} else if (wildcardMatch != nil && wildcardMatch.MatchString(requestHost)) || cfg.IsUserDomainHost(requestHost) {
@@ -1548,6 +1557,7 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		cfg.Cluster.TCPOnly,
 	)
 	service.SetTransport(cluster)
+	service.SetContainerService(cluster.ContainerService(service.GetContainerService(), routes))
 
 	// Create a cancellable context for the server to enable fast shutdown of SSE connections
 	serverCtx, serverCancel := context.WithCancel(context.Background())
@@ -1970,6 +1980,7 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 			Key:            cmd.GetString("cluster-key"),
 			AdvertiseAddr:  cmd.GetString("cluster-advertise-addr"),
 			BindAddr:       cmd.GetString("cluster-bind-addr"),
+			DirectURL:      cmd.GetString("cluster-direct-url"),
 			Peers:          cmd.GetStringSlice("cluster-peer"),
 			AllowLeafNodes: cmd.GetBool("allow-leaf-nodes"),
 			MinClusterSize: cmd.GetInt("min-cluster-size"),
@@ -2218,6 +2229,7 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 	// which defaults from it.
 	serverCfg.URL = util.ResolveHostIP(serverCfg.URL)
 	serverCfg.TunnelServer = util.ResolveHostIP(serverCfg.TunnelServer)
+	serverCfg.Cluster.DirectURL = util.ResolveHostIP(serverCfg.Cluster.DirectURL)
 
 	// Record which config file the server started from; the in-server
 	// setup wizard writes updates back to it.
@@ -2235,6 +2247,17 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 	}
 
 	return serverCfg
+}
+
+// isClusterGossip reports whether a request is HTTP gossip sent to the host
+// this server advertises for it, which isn't server.url's when servers share
+// that.
+func isClusterGossip(r *http.Request, advertiseAddr string) bool {
+	if r.URL.Path != "/cluster" || (!strings.HasPrefix(advertiseAddr, "http://") && !strings.HasPrefix(advertiseAddr, "https://")) {
+		return false
+	}
+	u, err := url.Parse(advertiseAddr)
+	return err == nil && strings.EqualFold((&url.URL{Host: r.Host}).Hostname(), u.Hostname())
 }
 
 // chatTemperature returns the configured chat temperature, or nil when it isn't

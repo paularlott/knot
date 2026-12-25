@@ -331,6 +331,10 @@ func (auu *ApiUtilsUsers) UpdateUserSpaces(user *model.User) {
 		for _, space := range spaces {
 			// Skip over spaces shared with the user but not owned by them
 			if space.UserId == user.Id && space.IsDeployed && (space.Zone == "" || space.Zone == cfg.Zone) {
+				// Its own server hears of the user too, and stops it
+				if elsewhere, nodeId := service.ShouldForwardToNode(space.NodeId); elsewhere && !service.NodeOffline(nodeId) {
+					continue
+				}
 				service.GetContainerService().StopSpace(space)
 			}
 		}

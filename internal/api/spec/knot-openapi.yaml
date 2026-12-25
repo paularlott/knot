@@ -6507,6 +6507,7 @@ paths:
         endpoint — each server fetches independently, so to refresh a whole
         cluster an operator calls this endpoint on each node (the
         `knot admin refresh-base-images` CLI does this automatically).
+        Servers that share a URL are each named with `node`.
         Requires the `manage-templates` permission.
 
         Returns `409` when this server won't fetch: either
@@ -6517,6 +6518,12 @@ paths:
       operationId: refreshBaseImages
       tags:
         - Templates
+      parameters:
+        - name: node
+          in: query
+          description: Node ID of the server to refresh, which this one passes the request to. This server when not given.
+          schema:
+            type: string
       responses:
         "200":
           description: Refresh result. `updated` is true when the fetched manifest replaced the active catalog.
@@ -6529,7 +6536,7 @@ paths:
         "403":
           $ref: "#/components/responses/forbidden"
         "409":
-          description: Auto-update is not configured (no update URL, or an external manifest file is in use).
+          description: Auto-update is not configured (no update URL, or an external manifest file is in use), or a request passed on by another server reached the wrong one.
           content:
             application/json:
               schema:
@@ -12552,6 +12559,9 @@ components:
         fetched_version:
           type: string
           description: The `manifest_version` of the fetched manifest (same as `active_version` when `updated` is true).
+        node_id:
+          type: string
+          description: The node ID of the server that refreshed.
 
     BaseImageEntry:
       type: object

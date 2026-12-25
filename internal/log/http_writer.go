@@ -63,6 +63,10 @@ func newHTTPWriter(rawURL, format, stream string, headers map[string]string, use
 		}
 	}
 
+	// Gives up an HTTP/2 connection that has died (see rest.NewClient).
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
+
 	w := &httpWriter{
 		url:      rawURL,
 		format:   format,
@@ -71,7 +75,7 @@ func newHTTPWriter(rawURL, format, stream string, headers map[string]string, use
 		username: username,
 		password: password,
 		token:    token,
-		client:   &http.Client{Timeout: 10 * time.Second},
+		client:   &http.Client{Timeout: 10 * time.Second, Transport: transport},
 		stopCh:   make(chan struct{}),
 		flushCh:  make(chan struct{}, 1),
 		stderr:   os.Stderr,

@@ -1,6 +1,9 @@
 package apiclient
 
-import "context"
+import (
+	"context"
+	"net/url"
+)
 
 // This file defines the unified JSON schema used by the template spec wizard.
 // The wizard operates on UnifiedSpec regardless of the underlying platform
@@ -96,6 +99,7 @@ type BaseImageRefreshResponse struct {
 	ActiveVersion  string `json:"active_version" msgpack:"active_version"`
 	UpdateURL      string `json:"update_url,omitempty" msgpack:"update_url,omitempty"`
 	FetchedVersion string `json:"fetched_version,omitempty" msgpack:"fetched_version,omitempty"`
+	NodeId         string `json:"node_id,omitempty" msgpack:"node_id,omitempty"` // the server that refreshed
 }
 
 // RefreshBaseImages forces the server to fetch the base image manifest from
@@ -104,6 +108,14 @@ type BaseImageRefreshResponse struct {
 func (c *ApiClient) RefreshBaseImages(ctx context.Context) (*BaseImageRefreshResponse, int, error) {
 	response := &BaseImageRefreshResponse{}
 	code, err := c.httpClient.Post(ctx, "/api/base-images/refresh", nil, response, 200)
+	return response, code, err
+}
+
+// RefreshBaseImagesOnNode is RefreshBaseImages for the cluster's server with
+// the given node ID, which the connected server passes it to.
+func (c *ApiClient) RefreshBaseImagesOnNode(ctx context.Context, nodeId string) (*BaseImageRefreshResponse, int, error) {
+	response := &BaseImageRefreshResponse{}
+	code, err := c.httpClient.Post(ctx, "/api/base-images/refresh?node="+url.QueryEscape(nodeId), nil, response, 200)
 	return response, code, err
 }
 

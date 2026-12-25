@@ -120,7 +120,9 @@ func hostAllowed(ctx context.Context, host string) bool {
 }
 
 // DefaultTransport is a guarded transport with http.DefaultTransport's
-// settings.
+// settings, and gives up an HTTP/2 connection that has died (see rest.NewClient).
 func DefaultTransport() *http.Transport {
-	return Guard(http.DefaultTransport.(*http.Transport).Clone(), net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
+	return Guard(t, net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second})
 }

@@ -400,6 +400,9 @@ func HandleVolumeStart(w http.ResponseWriter, r *http.Request) {
 
 	// For local container platforms, resolve the node to run on
 	if volume.Platform != model.PlatformNomad {
+		if volume.NodeId == "" && service.IsForwarded(r) {
+			volume.NodeId = api_utils.LocalNodeId() // chosen by the server that forwarded it
+		}
 		if volume.NodeId == "" {
 			fakeTemplate := &model.Template{Platform: volume.Platform}
 			nodeId, err := service.SelectNodeForSpace(fakeTemplate, "")
@@ -411,7 +414,7 @@ func HandleVolumeStart(w http.ResponseWriter, r *http.Request) {
 		}
 		if shouldForward, nodeId := service.ShouldForwardToNode(volume.NodeId); shouldForward {
 			if err := service.ForwardToNode(w, r, nodeId); err != nil {
-				rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
+				service.WriteForwardError(w, r, err)
 			}
 			return
 		}
@@ -496,7 +499,7 @@ func HandleVolumeStop(w http.ResponseWriter, r *http.Request) {
 	if volume.NodeId != "" {
 		if shouldForward, nodeId := service.ShouldForwardToNode(volume.NodeId); shouldForward {
 			if err := service.ForwardToNode(w, r, nodeId); err != nil {
-				rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to forward request"})
+				service.WriteForwardError(w, r, err)
 			}
 			return
 		}
