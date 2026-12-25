@@ -53,7 +53,7 @@ With --two-way, between a directory and a bucket folder, changes on either side 
 
 Continual and two-way syncs leave out version control folders (.git, .hg, .svn) and editor and system scratch files unless --no-default-excludes is given; --exclude adds more. A sync that starts with one side empty, as when a disk is not mounted, refuses to delete the other side's files unless --allow-mass-delete is given; with --watch it holds those deletions back until the files return, and does the same when the directory is unmounted or replaced as it runs. Deletions made while it watches are passed on, however many.
 
-On a file system that ignores case, two bucket files whose names differ only in case cannot both be held: the second is skipped with a warning.
+On a file system that ignores case, two bucket files whose names differ only in case cannot both be held: the second is skipped with a warning. The same goes for names that look the same but store their accents differently, on a file system that takes them for one, as macOS does.
 
 The checksums of the local files are kept between runs, so unchanged files are not read again, in knot's sync folder in the user's configuration directory (~/.config/knot/sync on Linux, ~/Library/Application Support/knot/sync on macOS, %AppData%\knot\sync on Windows), or where --hash-file says. Checksums and states there unused for 90 days are removed; any of them can be deleted by hand when no sync is running. Files of 256 MiB or more are sent in parts, and an upload stopped part way carries on from the parts already sent when run again.`,
 	Arguments: []cli.Argument{

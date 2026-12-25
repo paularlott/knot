@@ -122,8 +122,9 @@ func runCopy(ctx context.Context, client *apiclient.ApiClient, args []string, re
 	}
 	type target struct {
 		src source
-		key string // remote destination
-		dir string // local destination
+		key string      // remote destination
+		dir string      // local destination
+		was os.FileInfo // what was there before the copy, in a local folder
 	}
 	targets := make([]target, 0, len(plan))
 	seen := make(map[string]string)
@@ -142,6 +143,10 @@ func runCopy(ctx context.Context, client *apiclient.ApiClient, args []string, re
 				return err
 			}
 			id = t.dir
+			if info, err := os.Lstat(t.dir); err == nil {
+				t.was = info
+				os.SameFile(info, info) // Windows reads its identity when first compared
+			}
 		default:
 			t.dir = dst.raw
 			id = t.dir
@@ -171,6 +176,11 @@ func runCopy(ctx context.Context, client *apiclient.ApiClient, args []string, re
 		if !dst.remote && isFolder {
 			if link := linkOnPath(dst.raw, s.rel); link != "" {
 				return fmt.Errorf("refusing to write %s through %s, a symbolic link", s.rel, link)
+			}
+			// A file this copy made, under a name the disk takes for the same.
+			if info, err := os.Lstat(t.dir); err == nil && !s.marker && (t.was == nil || !os.SameFile(t.was, info)) {
+				fmt.Fprintf(os.Stderr, "%s: skipped: this file system takes the name for that of a file just copied to %s, and cannot hold both (names can differ only in case, or in how their accents are stored)\n", s, filepath.Dir(t.dir))
+				continue
 			}
 		}
 		switch {

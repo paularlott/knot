@@ -346,6 +346,7 @@ func (s *syncer) flushLocal(ctx context.Context, w dirwatch.Watcher, fsEvents <-
 // identities to look at, or full for all of them.
 func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, remote bool) ([]string, bool, error) {
 	full := rescan
+	clear(s.named)
 	seen := make(map[string]bool)
 	if remote {
 		ids, reset, err := s.pullChanges(ctx)
@@ -393,7 +394,7 @@ func (s *syncer) gather(ctx context.Context, dirty map[string]string, rescan, re
 				delete(s.dirs, id)
 			}
 		} else if l := s.statLocal(rel); l != nil {
-			s.local[s.identity(l.rel)] = l
+			s.addLocal(s.local, l)
 		} else {
 			delete(s.local, id)
 		}
@@ -439,6 +440,15 @@ func (s *syncer) relFor(id string) string {
 func (s *syncer) onFsEvent(w dirwatch.Watcher, ev dirwatch.Event, dirty map[string]string) bool {
 	if ev.All {
 		return true
+	}
+	// The directory can have been given in another spelling than the disk's,
+	// which the watcher uses.
+	if !strings.HasPrefix(ev.Path, s.opt.dir) {
+		sep := string(filepath.Separator)
+		n := strings.Count(s.opt.dir, sep) + 1
+		if parts := strings.SplitN(ev.Path, sep, n+1); len(parts) > n && s.identity(strings.Join(parts[:n], sep)) == s.identity(s.opt.dir) {
+			ev.Path = filepath.Join(s.opt.dir, parts[n])
+		}
 	}
 	rel, err := filepath.Rel(s.opt.dir, ev.Path)
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
