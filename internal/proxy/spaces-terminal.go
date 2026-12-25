@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -52,8 +51,11 @@ func HandleSpacesTerminalProxy(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	// Get the agent session, fail if no session or terminal is not enabled
-	agentSession := agent_server.GetSession(space.Id)
-	if agentSession == nil || (shell == "vscode-terminal" && !agentSession.HasCodeServer) || (shell != "vscode-terminal" && !agentSession.HasTerminal) {
+	agentSession := spaceSession(w, r, space)
+	if agentSession == nil {
+		return
+	}
+	if (shell == "vscode-terminal" && !agentSession.HasCodeServer) || (shell != "vscode-terminal" && !agentSession.HasTerminal) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

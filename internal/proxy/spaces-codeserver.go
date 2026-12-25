@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 
-	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
@@ -46,8 +45,11 @@ func handleCodeServerProxy(w http.ResponseWriter, r *http.Request, host webHost)
 	defer release()
 
 	// Get the space session
-	agentSession := agent_server.GetSession(space.Id)
-	if agentSession == nil || !agentSession.HasCodeServer {
+	agentSession := spaceSession(w, r, space)
+	if agentSession == nil {
+		return
+	}
+	if !agentSession.HasCodeServer {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

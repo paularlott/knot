@@ -6,7 +6,6 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/agentapi/msg"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
@@ -57,10 +56,9 @@ func HandleSpacesPortProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	agentSession := agent_server.GetSession(target.Space.Id)
+	agentSession := spaceSession(w, r, target.Space)
 	if agentSession == nil {
 		log.Debug("Space session not found", "space", target.Ref)
-		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
@@ -114,9 +112,8 @@ func HandleSpacesWebPortProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	agentSession := agent_server.GetSession(space.Id)
+	agentSession := spaceSession(w, r, space)
 	if agentSession == nil {
-		w.WriteHeader(http.StatusNotFound)
 		return
 	}
 
@@ -204,8 +201,11 @@ func handleVNCProxy(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	defer release()
 
-	agentSession := agent_server.GetSession(space.Id)
-	if agentSession == nil || agentSession.VNCHttpPort == 0 {
+	agentSession := spaceSession(w, r, space)
+	if agentSession == nil {
+		return
+	}
+	if agentSession.VNCHttpPort == 0 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}

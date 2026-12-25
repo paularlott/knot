@@ -54,7 +54,7 @@ func resolveSpaceForFileOps(w http.ResponseWriter, r *http.Request) *agent_serve
 		return nil
 	}
 
-	session := agent_server.GetSession(space.Id)
+	session, _ := agent_server.WaitForSession(r.Context(), space)
 	if session == nil {
 		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Agent session not found for space"})
 		return nil

@@ -151,6 +151,7 @@ func (f *connFixture) connectAgent(t *testing.T, space *model.Space) {
 	session := agent_server.NewSession(space.Id, "")
 	session.MuxSession, session.UserId = server, space.UserId
 	session.SSHPort, session.VNCHttpPort, session.HasCodeServer, session.HasTerminal = 22, 5900, true, true
+	session.HttpPorts = map[string]string{"8080": "web"}
 	agent_server.AddSession(t, session)
 
 	go func() {
@@ -168,6 +169,11 @@ func (f *connFixture) connectAgent(t *testing.T, space *model.Space) {
 				switch cmd {
 				case byte(msg.CmdCodeServer), byte(msg.CmdProxyVNC):
 					http.Serve(&oneConn{conn: stream, done: make(chan struct{})}, http.HandlerFunc(holdHTTP))
+				case byte(msg.CmdProxyHTTP):
+					var port msg.HttpPort
+					if msg.ReadMessage(stream, &port) == nil {
+						http.Serve(&oneConn{conn: stream, done: make(chan struct{})}, http.HandlerFunc(holdHTTP))
+					}
 				case byte(msg.CmdUpdateAuthorizedKeys):
 				default:
 					io.Copy(io.Discard, stream)

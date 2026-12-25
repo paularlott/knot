@@ -78,6 +78,7 @@ type PoolSessionState struct {
 	HTTPRPS           float64
 	TCPRPS            float64
 	ActiveMethodCalls int64
+	Reported          bool // the agent has reported its state, its health with it
 }
 
 var (
@@ -1809,7 +1810,7 @@ func (s *PoolService) PickMemberForRouting(poolName, userId string) *model.Space
 	if err != nil {
 		return nil
 	}
-	var candidates []*model.Space
+	var candidates, returning []*model.Space
 	for _, sp := range spaces {
 		if sp.IsDeleted || sp.IsDeleting {
 			continue
@@ -1824,9 +1825,17 @@ func (s *PoolService) PickMemberForRouting(poolName, userId string) *model.Space
 			continue // exclusively leased (or draining after the lease ended)
 		}
 		if h := health.Get(sp.Id); h != nil && !h.Healthy {
+			// Running members count as unhealthy from this server's start
+			// until their agents are back
+			if session := getPoolSession(sp.Id); AgentMayReturn(sp) && (session == nil || !session.Reported) {
+				returning = append(returning, sp)
+			}
 			continue
 		}
 		candidates = append(candidates, sp)
+	}
+	if len(candidates) == 0 {
+		candidates = returning
 	}
 	if len(candidates) == 0 {
 		return nil

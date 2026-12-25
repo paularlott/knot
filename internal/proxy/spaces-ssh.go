@@ -3,7 +3,6 @@ package proxy
 import (
 	"net/http"
 
-	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/spaceconn"
@@ -40,8 +39,11 @@ func HandleSpacesSSHProxy(w http.ResponseWriter, r *http.Request) {
 	defer release()
 
 	// Get the space session
-	agentSession := agent_server.GetSession(space.Id)
-	if agentSession == nil || agentSession.SSHPort == 0 {
+	agentSession := spaceSession(w, r, space)
+	if agentSession == nil {
+		return
+	}
+	if agentSession.SSHPort == 0 {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
