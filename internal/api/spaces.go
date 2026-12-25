@@ -1140,7 +1140,7 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 					cleanupSpace.VolumeData[volumeName] = volume
 				}
 				space.ContainerId = ""
-				space.VolumeData = space.VolumeData.Moved(previousNodeId, service.SpaceServerLost(cleanupSpace))
+				space.VolumeData = make(model.VolumeDataMap)
 			}
 		}
 	}

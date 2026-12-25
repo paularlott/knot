@@ -404,15 +404,6 @@ func spaceDomain(space *model.Space, domain string) (string, error) {
 			return domain + "-" + space.Id, nil
 		}
 	}
-	kept, err := container.KeptSpaces()
-	if err != nil {
-		return "", fmt.Errorf("failed to check the machines kept here: %w", err)
-	}
-	for _, other := range kept {
-		if other.Id != space.Id && other.ContainerId == domain {
-			return domain + "-" + space.Id, nil
-		}
-	}
 	return domain, nil
 }
 
@@ -525,20 +516,26 @@ func (c *KVMClient) shutdownDomain(ctx context.Context, domain string) error {
 	return err
 }
 
+// undefineDomain shuts a domain down (forcefully if needed) and undefines it.
+func (c *KVMClient) undefineDomain(ctx context.Context, domain string) error {
+	if err := c.shutdownDomain(ctx, domain); err != nil {
+		return err
+	}
+	if _, err := c.runVirsh(ctx, "undefine", domain); err != nil && !virshErrorIsNotFound(err) {
+		return err
+	}
+	return nil
+}
+
 // destroyDomain performs the full teardown: shut down (forcefully if
 // needed), undefine, and remove the space's disk, seed ISO and cloud-init
-// files. Called when a space is deleted or its artifacts are cleaned up
-// after a node migration.
+// files. Called when a space is deleted.
 func (c *KVMClient) destroyDomain(ctx context.Context, domain string) error {
 	if domain == "" {
 		return nil
 	}
 
-	if err := c.shutdownDomain(ctx, domain); err != nil {
-		return err
-	}
-
-	if _, err := c.runVirsh(ctx, "undefine", domain); err != nil && !virshErrorIsNotFound(err) {
+	if err := c.undefineDomain(ctx, domain); err != nil {
 		return err
 	}
 
@@ -643,11 +640,20 @@ func (c *KVMClient) DeleteSpaceVolumes(space *model.Space) error {
 	return nil
 }
 
+// CleanupSpaceArtifacts removes the VM of a space that has moved, and its disk if
+// that is on this server's own: the VM may now run elsewhere from a shared one.
 func (c *KVMClient) CleanupSpaceArtifacts(space *model.Space) error {
+	if space.ContainerId == "" {
+		return nil
+	}
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	return c.destroyDomain(ctx, space.ContainerId)
+	if err := c.undefineDomain(ctx, space.ContainerId); err != nil {
+		return err
+	}
+	return container.DeleteMovedPath(filepath.Join(imagesDir(), sanitizeDomainName(space.ContainerId)))
 }
 
 func (c *KVMClient) ListRunningSpaceRuntimeRefs() (map[string]bool, error) {

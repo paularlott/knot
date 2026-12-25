@@ -956,13 +956,21 @@ func (c *DockerClient) CleanupSpaceArtifacts(space *model.Space) error {
 	for volName, data := range space.VolumeData {
 		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("cleaning migrated space path", "space_id", space.Id, "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteMovedPath(data.Id); err != nil {
 				return err
 			}
 			continue
 		}
 
 		c.Logger.Debug("cleaning migrated space volume", "space_id", space.Id, "volume", volName)
+		driver, err := c.volumeDriver(ctx, data.RealName(volName))
+		if err != nil {
+			return err
+		}
+		if driver != "" && driver != "local" {
+			c.Logger.Info("volume of a moved space left, its driver may share it", "space_id", space.Id, "volume", data.RealName(volName), "driver", driver)
+			continue
+		}
 		if err := c.volumeRemove(ctx, data.RealName(volName)); err != nil {
 			return err
 		}

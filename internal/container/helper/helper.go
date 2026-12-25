@@ -3,6 +3,7 @@ package helper
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/paularlott/gossip/hlc"
@@ -81,8 +82,30 @@ func (h *Helper) createClientFor(template *model.Template) (container.ContainerM
 	return h.createClient(platform)
 }
 
+// spaceMuxes has a mutex for each space, held while it is marked as starting
+// and while what it left here when it moved is removed.
+var spaceMuxes sync.Map
+
+func lockSpace(id string) (unlock func()) {
+	mux, _ := spaceMuxes.LoadOrStore(id, &sync.Mutex{})
+	mux.(*sync.Mutex).Lock()
+	return mux.(*sync.Mutex).Unlock
+}
+
+// CleanupMigratedSpaceArtifacts removes what space, as it was here, left on this
+// server when it moved. A start here waits for it to end. If the space is back,
+// and has something here again, nothing is removed.
 func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *model.Template) error {
 	if template == nil || !template.IsNodeRuntime() {
+		return nil
+	}
+
+	defer lockSpace(space.Id)()
+	now, err := database.GetInstance().GetSpace(space.Id)
+	if err != nil {
+		return err
+	}
+	if !now.IsDeleted && now.NodeId == space.NodeId && (now.IsPending || now.IsDeployed || now.ContainerId != "" || len(now.VolumeData) > 0) {
 		return nil
 	}
 
@@ -186,9 +209,12 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 
 	// Mark the space as pending and save it. Its restrictions stay: they
 	// hold across restarts until lifted from outside the space.
+	unlock := lockSpace(space.Id)
 	space.IsPending = true
 	space.UpdatedAt = hlc.Now()
-	if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+	err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+	unlock()
+	if err != nil {
 		log.WithError(err).Error("StartSpace")
 		return err
 	}
@@ -232,11 +258,6 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 
 	// Create volumes
 	startlog.Info(space.Id, "Preparing volumes")
-	if err = useKept(containerClient, space, template, user, vars); err != nil {
-		log.WithError(err).Error("StartSpace")
-		startlog.Error(space.Id, "Couldn't take up what this server kept of the space: %v", err)
-		return err
-	}
 	err = containerClient.CreateSpaceVolumes(user, template, space, vars)
 	if err != nil {
 		log.WithError(err).Error("StartSpace")
@@ -553,7 +574,6 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 
 		// Delete the agent state if present
 		agent_server.RemoveSession(space.Id)
-		h.SettleKept(space.Id)
 
 		logger.Info("deleted space", "space_id", space.Id)
 	}()
@@ -579,15 +599,6 @@ func (h *Helper) CleanupOnBoot() {
 	if err != nil {
 		logger.WithError(err).Fatal("failed to get spaces")
 		return
-	}
-
-	// What was left of spaces that moved while this server was down
-	if kept, err := container.KeptSpaces(); err != nil {
-		logger.WithError(err).Error("failed to get what is kept of spaces that moved")
-	} else {
-		for _, space := range kept {
-			h.SettleKept(space.Id)
-		}
 	}
 
 	templateCache := make(map[string]*model.Template)

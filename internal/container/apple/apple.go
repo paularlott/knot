@@ -823,7 +823,7 @@ func (c *AppleClient) CleanupSpaceArtifacts(space *model.Space) error {
 	for volName, data := range space.VolumeData {
 		if data.Type == container.ManagedPathType {
 			c.logger.Debug("cleaning migrated space path", "space_id", space.Id, "path", volName)
-			if err := container.DeleteManagedPath(data.Id); err != nil {
+			if err := container.DeleteMovedPath(data.Id); err != nil {
 				return err
 			}
 			continue

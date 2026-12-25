@@ -46,6 +46,24 @@ func (c *DockerClient) volumeRemove(ctx context.Context, name string) error {
 	return nil
 }
 
+// volumeDriver returns the driver of a volume, or "" if there is no such volume.
+func (c *DockerClient) volumeDriver(ctx context.Context, name string) (string, error) {
+	var resp struct {
+		Driver string `json:"Driver" msgpack:"Driver"`
+	}
+	code, err := c.httpClient.GetJSON(ctx, "/v1.41/volumes/"+url.PathEscape(name), &resp)
+	if err != nil {
+		if code == http.StatusNotFound {
+			return "", nil
+		}
+		return "", fmt.Errorf("volume inspect failed (HTTP %d): %w", code, err)
+	}
+	if resp.Driver == "" {
+		return "", fmt.Errorf("the runtime gave no driver for volume %s", name)
+	}
+	return resp.Driver, nil
+}
+
 func (c *DockerClient) CreateVolume(vol *model.Volume, variables map[string]interface{}) error {
 	c.Logger.Debug("creating volume")
 

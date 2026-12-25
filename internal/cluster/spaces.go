@@ -11,7 +11,6 @@ import (
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
-	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/container/helper"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -214,11 +213,10 @@ func (c *Cluster) runSpaceCleanupQueue() {
 			continue
 		}
 
-		retried := !task.began.IsZero()
-		if !retried {
+		if task.began.IsZero() {
 			task.began = time.Now()
 		}
-		if err := cleanupMovedSpace(task.space, retried); err != nil {
+		if err := cleanupMovedSpace(task.space); err != nil {
 			if time.Since(task.began) < spaceCleanupGiveUp {
 				c.logger.Warn("Failed to clean migrated space artifacts, trying again", "error", err, "name", task.space.Name)
 				time.AfterFunc(spaceCleanupRetry, func() { c.spaceCleanupQ <- task })
@@ -234,15 +232,8 @@ func (c *Cluster) runSpaceCleanupQueue() {
 }
 
 // cleanupMovedSpace removes what a space that has moved left on this server.
-func cleanupMovedSpace(space *model.Space, retried bool) error {
-	db := database.GetInstance()
-	if retried {
-		// Moved back meanwhile, it may be using its volumes again
-		if now, err := db.GetSpace(space.Id); err == nil && !now.IsDeleted && now.NodeId == space.NodeId {
-			return nil
-		}
-	}
-	template, err := db.GetTemplate(space.TemplateId)
+func cleanupMovedSpace(space *model.Space) error {
+	template, err := database.GetInstance().GetTemplate(space.TemplateId)
 	if err != nil {
 		return err
 	}
@@ -277,25 +268,20 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	// Merge the spaces
 	var agentUpdates []spaceAgentUpdate
 	var cleanups, orphans, stopped []*model.Space
-	var settle []string
 	for _, space := range spaces {
 		if localSpace, ok := localSpacesMap[space.Id]; ok {
 			// If the remote space is newer than the local space then use its data
 			if space.UpdatedAt.After(localSpace.UpdatedAt) {
-				// Moved off this server, or off it and back, as it was taken for
-				// lost: what is here is kept, and noted before the record of it
-				// goes. If that fails the next sync tries again.
 				wasHere := localSpace.NodeId != "" && localSpace.NodeId == localNodeId
-				kept := wasHere && !space.IsDeleted && space.VolumeData.KeptOn(localNodeId)
-				if kept && !localSpace.VolumeData.KeptOn(localNodeId) {
-					if err := container.KeepSpace(localSpace); err != nil {
-						c.logger.Error("Failed to note what is kept of a moved space", "error", err, "name", space.Name)
-						continue
+				if wasHere && space.NodeId == localNodeId && !space.IsDeleted && space.ContainerId == "" {
+					// Moved off this server and back before it heard of the
+					// first: what the space has here is still there
+					space.ContainerId = localSpace.ContainerId
+					if len(space.VolumeData) == 0 {
+						space.VolumeData = localSpace.VolumeData
 					}
-					settle = append(settle, space.Id)
 				}
-
-				shouldQueueCleanup := wasHere && !kept && space.NodeId != localNodeId
+				shouldQueueCleanup := wasHere && space.NodeId != localNodeId
 				var cleanupSpace *model.Space
 				if shouldQueueCleanup {
 					cleanupSpace = &model.Space{
@@ -340,9 +326,6 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 				// space on no one node is removed by the server that deletes
 				// it, unless that was along with its owner, in another zone;
 				// DeleteUser does it if the owner's deletion arrives after.
-				if space.IsDeleted && !localSpace.IsDeleted {
-					settle = append(settle, space.Id)
-				}
 				if space.IsDeleted && !localSpace.IsDeleted && space.UserId == localSpace.UserId && service.SpaceHostedHere(space) {
 					remove := space.NodeId != ""
 					if !remove {
@@ -358,7 +341,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 				// Stopped by a server that couldn't reach this one, where it
 				// runs on, or has been started again after a restart.
-				if !kept && localSpace.IsDeployed && !space.IsDeployed && !space.IsDeleted && space.NodeId != "" && service.SpaceHostedHere(space) {
+				if localSpace.IsDeployed && !space.IsDeployed && !space.IsDeleted && space.NodeId != "" && service.SpaceHostedHere(space) {
 					stopped = append(stopped, space)
 				}
 
@@ -400,9 +383,6 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 	unlock()
 
-	for _, id := range settle {
-		helper.NewContainerHelper().SettleKept(id)
-	}
 	for _, space := range orphans {
 		service.GetContainerService().DeleteSpace(space)
 	}

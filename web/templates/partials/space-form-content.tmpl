@@ -155,10 +155,10 @@
               <option :value="node.node_id" :selected="node.node_id === formData.selected_node_id" x-text="formatNodeLabel(node)"></option>
             </template>
           </select>
-          <div class="description" x-show="!assignedNodeUnavailable() && !offlineNode">The node where this space will run. Auto-select chooses the node with the least load.</div>
+          <div class="description" x-show="!assignedNodeUnavailable() && !offlineNode">The node where this space will run. Auto-select chooses the node with the least load.<span x-show="isEdit && formData.has_ever_started && canAutoSelectNode()"> Moving the space deletes its volumes on the old node; files on network storage are left.</span></div>
           <template x-if="offlineNode">
             <div class="mt-2 rounded p-2 text-sm bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" role="note">
-              This space's node is offline. If it will be back, leave the space on it. On another node the space starts without what was on its volumes or disk: that is kept on the offline node until the space is deleted, and is there again if the space is moved back.
+              This space's node is offline. If it will be back, leave the space on it. On another node the space starts without what was on its volumes or disk, which are deleted if the offline node comes back. Files on network storage are left.
             </div>
           </template>
           <div class="description" x-show="assignedNodeUnavailable() && !offlineNode" x-cloak>The assigned node is no longer available. Choose a live node or use Auto-select to reassign this space.</div>

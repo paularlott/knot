@@ -21,6 +21,7 @@ import (
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/integration-tests/harness"
+	"github.com/paularlott/knot/internal/container"
 )
 
 // lostZone is a zone of servers, each with its own database and file storage.
@@ -312,15 +313,15 @@ func TestClusterLostServer(t *testing.T) {
 // TestClusterLostServerReturns moves two spaces from a server that is down, which
 // is refused while their containers run, and starts them on the other; then the
 // first is back, with its host and so the spaces' containers. Each space ends up
-// running once, where it was moved to, and the first server keeps their volumes:
-// until the one is deleted, and for the other to use when it is moved back.
+// running once, where it was moved to, and the first server removes the volumes it
+// had of them: the one that is then moved back starts there anew.
 func TestClusterLostServerReturns(t *testing.T) {
 	harness.Feature(t, "cluster-gossip")
 	if cfg.Runtime != "docker" {
 		t.Skip("needs docker")
 	}
-	const deleted, back = "returned", "goesback"
-	names := []string{deleted, back}
+	const stays, back = "returned", "goesback"
+	names := []string{stays, back}
 	docker := func(args ...string) (string, error) {
 		out, err := exec.Command("docker", args...).CombinedOutput()
 		if err != nil {
@@ -329,7 +330,7 @@ func TestClusterLostServerReturns(t *testing.T) {
 		return strings.TrimSpace(string(out)), err
 	}
 	// Both servers use one Docker, so each has its own names for the volumes.
-	prefix := uniqueName("it-kept")
+	prefix := uniqueName("it-lost")
 	volume := func(name, server string) string { return prefix + "-" + name + "-" + server }
 	exists := func(name, server string) bool {
 		_, err := docker("volume", "inspect", volume(name, server))
@@ -474,8 +475,11 @@ func TestClusterLostServerReturns(t *testing.T) {
 				t.Error("the moved space doesn't answer")
 			}
 		}
-		if !exists(name, "a") || !exists(name, "b") {
-			t.Fatalf("volumes of %s: on the server it is on %v, kept on the returned one %v; want both", name, exists(name, "a"), exists(name, "b"))
+		if !exists(name, "a") {
+			t.Fatalf("the volume of %s is gone from the server it is on", name)
+		}
+		if exists(name, "b") {
+			t.Errorf("the returned server keeps its volume of %s", name)
 		}
 		if got := read(a, name); got != "after" {
 			t.Errorf("%s has %q in its volume, want what was written there", name, got)
@@ -485,13 +489,11 @@ func TestClusterLostServerReturns(t *testing.T) {
 	for _, name := range names {
 		harness.StopSpaceAndWait(t, a.Client, spaces[name])
 	}
-	harness.DeleteSpaceAndWaitGone(t, a.Client, spaces[deleted])
-	if !waitForCond(60, func() bool { return !exists(deleted, "a") && !exists(deleted, "b") }) {
-		t.Errorf("volumes of the deleted space: %v on the server it was on, %v on the returned one", exists(deleted, "a"), exists(deleted, "b"))
+	harness.DeleteSpaceAndWaitGone(t, a.Client, spaces[stays])
+	if exists(stays, "a") {
+		t.Error("the volume of the deleted space is left")
 	}
 
-	// Moved back, the other has what it had there, and nothing of it is left on
-	// the server it now leaves as any space does.
 	if err := z.move(a, spaces[back], back, template, idB); err != nil {
 		t.Fatal(err)
 	}
@@ -499,15 +501,107 @@ func TestClusterLostServerReturns(t *testing.T) {
 		t.Fatalf("start the space moved back: %v (status %d)", err, code)
 	}
 	harness.WaitForSpaceReady(t, A, a.Client, spaces[back])
-	if !waitForCond(60, func() bool { return read(a, back) == "before" }) {
-		t.Errorf("moved back, the space has %q in its volume, want what it had there", read(a, back))
+	if got := read(a, back); got != "none" {
+		t.Errorf("moved back, the space has %q in its volume, want it empty", got)
 	}
 	if !waitForCond(60, func() bool { return !exists(back, "a") }) {
 		t.Error("the volume on the server the space was moved from is left")
 	}
 	harness.StopSpaceAndWait(t, a.Client, spaces[back])
 	harness.DeleteSpaceAndWaitGone(t, a.Client, spaces[back])
-	if !waitForCond(60, func() bool { return !exists(back, "b") }) {
+	if exists(back, "b") {
 		t.Error("the volume of the space that was moved back is left")
+	}
+}
+
+// TestClusterMove moves a stopped space between two servers that are up. The old
+// one removes its volume and its folder on a local disk with what is in them, and
+// of its NFS volume just the link: the files are there on the new server.
+func TestClusterMove(t *testing.T) {
+	harness.Feature(t, "cluster-gossip")
+	if cfg.Runtime != "docker" {
+		t.Skip("needs docker")
+	}
+	const name = "movesover"
+	// Both servers use one Docker and one disk, so each has its own names.
+	prefix := uniqueName("it-move")
+	volume := func(kind, server string) string { return prefix + "-" + kind + "-" + server }
+	exists := func(volume string) bool { return exec.Command("docker", "volume", "inspect", volume).Run() == nil }
+	t.Cleanup(func() { // after the servers have stopped
+		harness.RemoveContainer("admin-" + name)
+		exec.Command("docker", "volume", "rm", "-f", volume("home", "a"), volume("home", "b"), volume("nfs", "a"), volume("nfs", "b")).Run()
+	})
+	z := newLostZone(t)
+	bindA, bindB := freePorts(t, 2)
+	A := z.boot("movea", bindA, bindB)
+	a, err := harness.ProvisionAdmin(A, "admin", "AdminPassw0rd!")
+	if err != nil {
+		t.Fatal(err)
+	}
+	B := z.boot("moveb", bindB, bindA)
+	b := z.login(B)
+	idA, idB := z.nodeId(a, bindA), z.nodeId(a, bindB)
+	for server, u := range map[string]*harness.User{"a": a, "b": b} {
+		if _, code, err := u.Client.CreateTemplateVar(z.ctx, &apiclient.TemplateVarValue{Name: "itserver", Value: server, Local: true}); err != nil {
+			t.Fatalf("variable of %s: %v (status %d)", server, err, code)
+		}
+	}
+	const bucket = "nfsdocs"
+	if _, err := a.Client.CreateFileBucket(z.ctx, bucket); err != nil {
+		t.Fatal(err)
+	}
+	port := startNFS(t, A, a, "--uid", "1000", "--gid", "1000")
+	folder := func(server string) string { return filepath.Join(z.store, "folder-"+server) }
+	const server = "${{ .var.itserver }}"
+	template, err := harness.CreateTemplate(A, a.Client, uniqueName("it_move"), harness.TemplateOptions{
+		Volumes: fmt.Sprintf(`volumes:
+  %s:
+  %s:
+    driver: local
+    driver_opts:
+      type: nfs
+      o: addr=host.docker.internal,port=%d,vers=4.0
+      device: ":/%s"
+paths:
+  - %s
+`, volume("home", server), volume("nfs", server), port, bucket, folder(server)),
+		Mounts:    []string{volume("home", server) + ":/home", volume("nfs", server) + ":/nfs", folder(server) + ":/folder"},
+		AllowMove: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	space := z.space(A, a, name, template, idB)
+	t.Cleanup(func() { harness.DeleteSpaceAndWait(t, a.Client, space) }) // so the mount goes before the NFS server
+	harness.RunCommand(t, a.Client, space, 30, "sh", "-c", "echo home > ~/file && echo nfs > /nfs/file && sync")
+	if err := os.WriteFile(filepath.Join(folder("b"), "file"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	local, err := container.LocalDisk(folder("b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	harness.StopSpaceAndWait(t, a.Client, space)
+	if err := z.move(a, space, name, template, idA); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := a.Client.StartSpace(z.ctx, space); err != nil {
+		t.Fatalf("start the moved space: %v (status %d)", err, code)
+	}
+	harness.WaitForSpaceReady(t, A, a.Client, space)
+	if !waitForCond(60, func() bool { return !exists(volume("home", "b")) && !exists(volume("nfs", "b")) }) {
+		t.Errorf("volumes left on the old server: its own %v, NFS %v", exists(volume("home", "b")), exists(volume("nfs", "b")))
+	}
+	if gone := waitForCond(20, func() bool { _, err := os.Stat(folder("b")); return os.IsNotExist(err) }); gone != local {
+		t.Errorf("the old server's folder, on a local disk %v, was removed: %v", local, gone)
+	}
+	for _, kind := range []string{"home", "nfs"} {
+		if !exists(volume(kind, "a")) {
+			t.Errorf("no %s volume on the new server", kind)
+		}
+	}
+	if out := harness.RunCommand(t, a.Client, space, 30, "sh", "-c", "cat /nfs/file; ls -A /folder; [ ! -e ~/file ] || echo home"); strings.TrimSpace(out) != "nfs" {
+		t.Errorf("on the new server the space has %q, want its file on NFS alone", out)
 	}
 }
