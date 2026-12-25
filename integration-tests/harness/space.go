@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -13,7 +14,14 @@ import (
 	"github.com/paularlott/knot/apiclient"
 )
 
-var reaperWG sync.WaitGroup
+// spaceReapTimeout bounds a background teardown, and how long Stop waits for
+// its server's.
+const spaceReapTimeout = 3 * time.Minute
+
+var (
+	reaperWG        sync.WaitGroup // every background teardown
+	reapersByServer sync.Map       // base URL -> *sync.WaitGroup, for Stop
+)
 
 func execDocker(args ...string) (string, error) {
 	out, err := exec.Command("docker", args...).CombinedOutput()
@@ -146,45 +154,89 @@ func TryRunCommand(client *apiclient.ApiClient, spaceId string, timeout int, com
 // DeleteSpaceAsync schedules stop+delete to run in the background when the
 // test finishes. Space teardown is dominated by the server's async
 // container stop (tens of seconds); running it concurrently instead of
-// blocking the test keeps per-test overhead at ~0s. TestMain waits for all
-// reapers (WaitForSpaceReapers) before the final sweep.
+// blocking the test keeps per-test overhead at ~0s on the shared server,
+// where TestMain waits for all reapers (WaitForSpaceReapers) before the final
+// sweep. A test's own server waits for its reapers in Stop.
 func DeleteSpaceAsync(t *testing.T, client *apiclient.ApiClient, spaceId string) {
 	t.Helper()
-	t.Cleanup(func() {
-		reaperWG.Add(1)
-		go func() {
-			defer reaperWG.Done()
-			stopAndDelete(context.Background(), client, spaceId)
-		}()
-	})
+	t.Cleanup(func() { ReapSpace(client, spaceId) })
+}
+
+// ReapSpace stops and deletes the space in the background. The client's
+// server waits for it in Stop.
+func ReapSpace(client *apiclient.ApiClient, spaceId string) {
+	wg := serverReapers(client.GetBaseURL())
+	reaperWG.Add(1)
+	wg.Add(1)
+	go func() {
+		defer reaperWG.Done()
+		defer wg.Done()
+		if err := stopAndDelete(client, spaceId); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: %v\n", err)
+		}
+	}()
+}
+
+// serverReapers returns the group counting a server's background teardowns.
+func serverReapers(baseURL string) *sync.WaitGroup {
+	wg, _ := reapersByServer.LoadOrStore(baseURL, &sync.WaitGroup{})
+	return wg.(*sync.WaitGroup)
 }
 
 // WaitForSpaceReapers blocks until all background teardowns finish (or the
 // timeout elapses).
 func WaitForSpaceReapers(timeout time.Duration) {
+	waitGroupTimeout(&reaperWG, timeout)
+}
+
+func waitGroupTimeout(wg *sync.WaitGroup, timeout time.Duration) {
 	done := make(chan struct{})
-	go func() { reaperWG.Wait(); close(done) }()
+	go func() { wg.Wait(); close(done) }()
 	select {
 	case <-done:
 	case <-time.After(timeout):
 	}
 }
 
-func stopAndDelete(ctx context.Context, client *apiclient.ApiClient, spaceId string) {
+// stopAndDelete stops and deletes the space and waits until it can no longer
+// be found: knot removes its volumes after accepting the delete, and the
+// space goes only once they are removed. It gives up after
+// spaceReapTimeout, or within seconds when the server is not running.
+func stopAndDelete(client *apiclient.ApiClient, spaceId string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), spaceReapTimeout)
+	defer cancel()
+
 	client.StopSpace(ctx, spaceId)
-	deadline := time.Now().Add(150 * time.Second)
-	for time.Now().Before(deadline) {
-		c, cancel := context.WithTimeout(ctx, 15*time.Second)
-		space, _, err := client.GetSpace(c, spaceId)
-		cancel()
-		if err != nil || space == nil || (!space.IsDeployed && !space.IsPending) {
-			break
+	var silentSince time.Time // when the server stopped answering
+	for ctx.Err() == nil {
+		c, ccancel := context.WithTimeout(ctx, 15*time.Second)
+		space, code, err := client.GetSpace(c, spaceId)
+		ccancel()
+
+		if code != 0 {
+			silentSince = time.Time{}
+		} else if silentSince.IsZero() {
+			silentSince = time.Now()
+		} else if time.Since(silentSince) > 5*time.Second {
+			return fmt.Errorf("space %s not deleted, its server is not answering: %w", spaceId, err)
+		}
+
+		switch {
+		case code == http.StatusNotFound:
+			return nil
+		case code == http.StatusUnauthorized || code == http.StatusForbidden:
+			return fmt.Errorf("space %s not deleted: %w", spaceId, err)
+		case err != nil || space == nil || space.IsPending || space.IsDeleting:
+			// Wait for it to finish what it is doing.
+		case space.IsDeployed:
+			client.StopSpace(ctx, spaceId)
+		default:
+			// Reached again when knot could not remove the volumes.
+			client.DeleteSpace(ctx, spaceId)
 		}
 		time.Sleep(1 * time.Second)
 	}
-	dctx, dcancel := context.WithTimeout(ctx, 30*time.Second)
-	client.DeleteSpace(dctx, spaceId)
-	dcancel()
+	return fmt.Errorf("space %s still there after %s of deleting it", spaceId, spaceReapTimeout)
 }
 
 // DeleteSpaceAndWait stops the space (the API refuses to delete a deployed
@@ -192,6 +244,8 @@ func stopAndDelete(ctx context.Context, client *apiclient.ApiClient, spaceId str
 // already on the deletion path (is_deleting — e.g. removed by a stack delete)
 // is left alone: deletion is async server-side and the record stays
 // retrievable for a while, so is_deleting is the "done touching it" signal.
+// The rest of the deletion is left to a reaper, which the server's Stop waits
+// for.
 func DeleteSpaceAndWait(t *testing.T, client *apiclient.ApiClient, spaceId string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -200,6 +254,7 @@ func DeleteSpaceAndWait(t *testing.T, client *apiclient.ApiClient, spaceId strin
 	if err != nil {
 		return // already gone
 	}
+	defer ReapSpace(client, spaceId)
 	if space != nil && space.IsDeleting {
 		waitForSpaceDeleting(t, client, spaceId)
 		return
@@ -215,25 +270,15 @@ func DeleteSpaceAndWait(t *testing.T, client *apiclient.ApiClient, spaceId strin
 	waitForSpaceDeleting(t, client, spaceId)
 }
 
-// DeleteSpaceAndWaitGone is DeleteSpaceAndWait for a test that then reuses
-// the space's name: knot frees the name only when the deletion ends, its
-// volumes removed, so it waits until the space can no longer be found.
+// DeleteSpaceAndWaitGone stops and deletes the space for a test that then
+// reuses its name: knot frees the name only when the deletion ends, its
+// volumes removed, so it waits until the space can no longer be found. Nothing
+// is left running in the background, so the client may also reach the server
+// through a proxy that the test closes, which Stop knows nothing of.
 func DeleteSpaceAndWaitGone(t *testing.T, client *apiclient.ApiClient, spaceId string) {
 	t.Helper()
-	DeleteSpaceAndWait(t, client, spaceId)
-
-	deadline := time.Now().Add(120 * time.Second)
-	for {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		_, code, err := client.GetSpace(ctx, spaceId)
-		cancel()
-		if code == http.StatusNotFound {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("space %s not gone 120s after its delete (status %d, error %v)", spaceId, code, err)
-		}
-		time.Sleep(500 * time.Millisecond)
+	if err := stopAndDelete(client, spaceId); err != nil {
+		t.Fatal(err)
 	}
 }
 
