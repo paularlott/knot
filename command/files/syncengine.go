@@ -110,7 +110,9 @@ type syncer struct {
 	// own are the sync's own files inside the directory (see ownFiles).
 	own      []string
 	fullName string // the bucket's full name
-	fold     bool   // the local file system ignores case
+	// What the local file system ignores in names (see identity): case, case
+	// with ß and ss alike, and how accents are stored.
+	fold, foldFull, norm bool
 
 	log      logger.Logger
 	mu       sync.Mutex
@@ -124,12 +126,16 @@ type syncer struct {
 	recent   map[string]recentContent
 	cursor   string
 	warned   map[string]string
+	twins    map[string]bool // identities of which the bucket has another file or folder, skipped
 	baseDirt bool
 
 	hashFile  *recordFile[hashCacheEntry] // where hashes are kept
 	hashDirt  bool                        // hashes changed since the cache was written
 	hashSaved time.Time                   // when it was
 	hashedNow int                         // files read for their checksum this pass
+
+	placing sync.Mutex      // held to look for a clash and put a file in place, as one step
+	named   map[string]bool // folders here looked at this pass, and whether they have the name expected
 
 	root     os.FileInfo     // the directory as it was when the sync started
 	begun    bool            // the first pass has judged its deletions
@@ -180,6 +186,8 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
+		twins:   make(map[string]bool),
+		named:   make(map[string]bool),
 		heldSide: heldSide{del: actDeleteLocal, back: actUpload, holding: make(map[string]bool),
 			empty: "bucket", kept: "here", copied: "uploaded"},
 		there: heldSide{del: actDeleteRemote, back: actDownload, holding: make(map[string]bool),
@@ -205,12 +213,11 @@ func (s *syncer) rel(local string) string {
 }
 
 // identity is the name two spellings of one file share: the path itself, or,
-// on a file system that ignores case, the path in lower case.
+// on a file system that ignores case, the path in lower case, and on one that
+// ignores how accents are stored, the path with them stored apart from their
+// letters. It is for comparing only: no file is given it as a name.
 func (s *syncer) identity(rel string) string {
-	if s.fold {
-		return strings.ToLower(rel)
-	}
-	return rel
+	return nameIdentity(rel, s.fold, s.foldFull, s.norm)
 }
 
 // internalName reports names the sync itself writes, never synced.
@@ -265,7 +272,7 @@ func (s *syncer) prepare(ctx context.Context) error {
 	if s.root, err = os.Stat(s.opt.dir); err == nil {
 		os.SameFile(s.root, s.root) // Windows reads its identity when first compared
 	}
-	s.fold = caseInsensitive(s.opt.dir)
+	s.probeNames()
 
 	b, err := s.client.GetFileBucket(ctx, s.opt.bucket)
 	if err != nil {
@@ -325,20 +332,22 @@ func ownFiles(dir string, paths ...string) []string {
 // caseInsensitive reports whether dir's file system ignores case, by making
 // a file and looking for it under another spelling.
 func caseInsensitive(dir string) bool {
-	f, err := os.CreateTemp(dir, ".knot-case-")
+	same, _ := takesForOne(dir, "a", "A")
+	return same
+}
+
+// takesForOne reports whether dir's file system takes two names for one, that
+// have a and b where they differ. An error is that it cannot be told.
+func takesForOne(dir, a, b string) (bool, error) {
+	f, err := os.CreateTemp(dir, ".knot-case-*"+a)
 	if err != nil {
-		return false
+		return false, err
 	}
 	name := f.Name()
 	f.Close()
 	defer os.Remove(name)
-	base := filepath.Base(name)
-	other := strings.ToUpper(base)
-	if other == base {
-		return false
-	}
-	_, err = os.Stat(filepath.Join(dir, other))
-	return err == nil
+	_, err = os.Stat(strings.TrimSuffix(name, a) + b)
+	return err == nil, nil
 }
 
 // ---------------------------------------------------------------------------
@@ -381,6 +390,7 @@ func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	sort.Slice(files, func(i, j int) bool { return files[i].key < files[j].key })
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	clear(s.twins)
 	for _, f := range files {
 		if f.rel == "" || strings.HasSuffix(f.rel, "/") {
 			s.addMarker(markers, f)
@@ -443,8 +453,8 @@ func remoteMode(meta map[string]string) os.FileMode {
 }
 
 // addRemote adds a bucket file to remote, unless it is excluded, would land
-// outside the directory, or differs only in case from one already there on a
-// file system that cannot hold both.
+// outside the directory, or has a name the file system takes for that of one
+// already there: it cannot hold both.
 func (s *syncer) addRemote(remote map[string]*remoteFile, f *remoteFile) {
 	if s.excluded(f.rel, false) {
 		return
@@ -455,8 +465,11 @@ func (s *syncer) addRemote(remote map[string]*remoteFile, f *remoteFile) {
 	}
 	id := s.identity(f.rel)
 	if have, ok := remote[id]; ok && have.key != f.key {
-		s.warnOnce("case:"+id, "skipped: the name differs only in case from another, and this file system cannot hold both",
-			"file", remoteName(s.opt.bucket, f.key), "other", remoteName(s.opt.bucket, have.key))
+		s.twins[id] = true
+		if s.prefers(id, f, have) {
+			remote[id], f, have = f, have, f
+		}
+		s.warnSameName("case:"+f.key, remoteName(s.opt.bucket, f.key), remoteName(s.opt.bucket, have.key))
 		return
 	}
 	remote[id] = f
@@ -495,6 +508,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 			return nil, true, nil
 		}
 		s.mu.Lock()
+		room := false
 		for _, c := range page.Changes {
 			if s.opt.prefix == "" && apiclient.InFileSnapshots(c.Key) {
 				continue
@@ -505,6 +519,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 					continue
 				}
 				id := s.identity(f.rel)
+				room = room || c.Deleted && s.twins[id]
 				if c.Deleted {
 					if have, ok := s.markers[id]; ok && have.key == f.key {
 						delete(s.markers, id)
@@ -516,6 +531,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 				continue
 			}
 			id := s.identity(f.rel)
+			room = room || c.Deleted && s.twins[id]
 			// What this sync did itself is known already.
 			if have := s.remote[id]; c.Deleted != (have == nil) || (have != nil && have.etag != f.etag) {
 				s.changedAt = time.Now()
@@ -539,6 +555,14 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 		}
 		s.cursor = page.Cursor
 		s.mu.Unlock()
+		if room {
+			// One skipped for a file now gone can be held: read it all again.
+			s.cursor = ""
+			if err := s.loadRemote(ctx, true); err != nil {
+				return nil, false, err
+			}
+			return nil, true, nil
+		}
 		if !page.More {
 			s.askedAt = asked
 			return ids, false, nil
@@ -590,7 +614,7 @@ func (s *syncer) scanLocal() error {
 			return nil
 		}
 		if l := s.newLocal(rel, info); l != nil {
-			local[s.identity(rel)] = l
+			s.addLocal(local, l)
 		}
 		return nil
 	})
@@ -603,6 +627,31 @@ func (s *syncer) scanLocal() error {
 	s.there.askedAt = asked
 	s.local, s.dirs = local, dirs
 	return nil
+}
+
+// addLocal adds a local file to local. A folder on another file system can
+// hold two files this one would take for one: one of them is skipped, not the
+// one synced before or in the bucket, so neither is sent over the other.
+func (s *syncer) addLocal(local map[string]*localFile, l *localFile) {
+	id := s.identity(l.rel)
+	if have := local[id]; have != nil && have.rel != l.rel {
+		a, aerr := os.Lstat(filepath.Join(s.opt.dir, filepath.FromSlash(have.rel)))
+		b, berr := os.Lstat(filepath.Join(s.opt.dir, filepath.FromSlash(l.rel)))
+		if aerr == nil && berr == nil && !os.SameFile(a, b) {
+			key := ""
+			if b := s.base[id]; b != nil {
+				key = b.Key
+			} else if r := s.remote[id]; r != nil {
+				key = r.key
+			}
+			if key == s.opt.prefix+l.rel {
+				local[id], l, have = l, have, l
+			}
+			s.warnSameName("local:"+l.rel, l.rel, have.rel)
+			return
+		}
+	}
+	local[id] = l
 }
 
 // sameLocal reports whether a local file looks the same as when last seen; what
@@ -624,11 +673,20 @@ func (s *syncer) statLocal(rel string) *localFile {
 	if err != nil {
 		return nil
 	}
-	// On a file system that ignores case, keep the spelling it uses.
-	if s.fold {
-		if real := s.spelling(rel); real != "" {
+	// On a file system that ignores case, or how accents are stored, keep the
+	// spelling it uses. What it has under a name knot takes for another is
+	// another file.
+	real := ""
+	if s.fold || s.norm {
+		if real = s.spelling(rel); real != "" && real != rel {
 			rel = real
+			if s.excluded(rel, false) {
+				return nil
+			}
 		}
+	}
+	if id := s.identity(rel); real == "" && (s.fold || s.norm || s.local[id] == nil && s.remote[id] != nil) && s.clashes(rel) {
+		return nil
 	}
 	for dir := path.Dir(rel); dir != "."; dir = path.Dir(dir) {
 		if s.excluded(dir, true) {
@@ -643,6 +701,7 @@ func (s *syncer) spelling(rel string) string {
 	parts := strings.Split(rel, "/")
 	dir := s.opt.dir
 	for i, part := range parts {
+		id := s.identity(part)
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return ""
@@ -653,7 +712,7 @@ func (s *syncer) spelling(rel string) string {
 				found = part
 				break
 			}
-			if found == "" && strings.EqualFold(e.Name(), part) {
+			if found == "" && s.identity(e.Name()) == id {
 				found = e.Name()
 			}
 		}
@@ -845,8 +904,8 @@ func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
 		}
 		return actConflict
 	case l == nil:
-		// Deleted here.
-		if remoteIsBase {
+		// Deleted here. Another the file system takes for it was not.
+		if remoteIsBase && r.key == b.Key {
 			return s.gone(&s.there, b)
 		}
 		return actDownload // changed there since: the change wins
@@ -1019,6 +1078,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		}
 	}
 	sort.Strings(ids)
+	clear(s.named)
 	s.noteRefill(&s.heldSide)
 	s.noteRefill(&s.there)
 	if !s.begun {
@@ -1078,7 +1138,7 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 	for _, a := range deletes {
 		// Looked at again before each: the file may be back, or missing as
 		// the directory was unmounted.
-		if a.kind == actDeleteRemote && s.statLocal(a.r.rel) != nil {
+		if a.kind == actDeleteRemote && (s.statLocal(a.r.rel) != nil || s.clashes(a.r.rel)) {
 			continue
 		}
 		if err := s.checkRoot(); err != nil {
@@ -1407,6 +1467,9 @@ func (s *syncer) download(ctx context.Context, a action) error {
 	if err != nil {
 		return err
 	}
+	if a.l == nil && s.placeTaken(rel) {
+		return nil
+	}
 	if s.opt.dryRun {
 		s.log.Info("would download", "file", rel, "from", remoteName(s.opt.bucket, r.key))
 		s.count(func(c *passCounts) { c.downloaded++ })
@@ -1416,9 +1479,15 @@ func (s *syncer) download(ctx context.Context, a action) error {
 	if !s.unchangedSince(rel, a.l) {
 		return nil
 	}
+	placing := false
 	n, err := fetchFile(ctx, s.client, s.opt.bucket, r.key, local, func() bool {
-		return s.checkRoot() == nil && s.unchangedSince(rel, a.l)
+		s.placing.Lock()
+		placing = true
+		return s.checkRoot() == nil && (a.l != nil || !s.clashes(rel)) && s.unchangedSince(rel, a.l)
 	})
+	if placing {
+		s.placing.Unlock()
+	}
 	if errors.Is(err, errChangedHere) {
 		s.log.Debug("changed here meanwhile: looking again", "file", rel)
 		return nil
@@ -1542,7 +1611,7 @@ func (s *syncer) conflict(ctx context.Context, a action) error {
 		s.log.Warn("conflict: changed on both sides; the local version would be kept beside it", "file", rel, "local_version", aside)
 		return nil
 	}
-	if !s.unchangedSince(rel, a.l) {
+	if !s.unchangedSince(rel, a.l) || !s.unchangedSince(aside, nil) {
 		return nil
 	}
 	from := filepath.Join(s.opt.dir, filepath.FromSlash(rel))

@@ -5,7 +5,10 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"maps"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
@@ -192,16 +195,48 @@ func (s *syncer) loadBase(bucketName string) error {
 	if !s.opt.dryRun {
 		markUsed(path)
 	}
-	for id, e := range held {
+	// An earlier knot kept an entry each for names this file system takes for
+	// one. The entry of the file here is kept, or none: it is then synced as on
+	// a first run.
+	two := make(map[string]bool)
+	for _, was := range slices.Sorted(maps.Keys(held)) {
+		e := held[was]
+		id := s.identity(strings.TrimPrefix(e.Key, s.opt.prefix))
+		s.baseDirt = s.baseDirt || id != was
+		if have := s.base[id]; have != nil {
+			two[id] = true
+			if s.isHere(have) {
+				continue
+			}
+		}
 		s.base[id] = &e
+	}
+	for id := range two {
+		if !s.isHere(s.base[id]) {
+			delete(s.base, id)
+		}
+	}
+	for id, e := range s.base {
 		for _, h := range []*heldSide{&s.heldSide, &s.there} {
-			if s.holds(h, &e) {
+			if s.holds(h, e) {
 				h.holding[id] = true
 				h.refilled = h.refilled || e.Refilled
 			}
 		}
 	}
 	return nil
+}
+
+// isHere reports whether the local file is the one a state entry is of, as it
+// was then.
+func (s *syncer) isHere(b *baseEntry) bool {
+	rel := strings.TrimPrefix(b.Key, s.opt.prefix)
+	info, err := os.Lstat(filepath.Join(s.opt.dir, filepath.FromSlash(rel)))
+	if err != nil {
+		return false
+	}
+	l := s.newLocal(rel, info)
+	return l != nil && b.matchesLocal(l)
 }
 
 // saveBase writes what changed in the state since it was last written.

@@ -62,7 +62,15 @@ func (s *syncer) addMarker(markers map[string]*remoteFile, f *remoteFile) {
 		s.warnOnce("outside:"+f.rel, "skipped: the name would land outside the directory", "folder", remoteName(s.opt.bucket, f.key))
 		return
 	}
-	markers[s.identity(f.rel)] = f
+	id := s.identity(f.rel)
+	if have, ok := markers[id]; ok && have.key != f.key {
+		// One folder here for both, with the mode of the one kept.
+		s.twins[id] = true
+		if !s.prefers(id, f, have) {
+			return
+		}
+	}
+	markers[id] = f
 }
 
 // statLocalDir looks at one folder afresh, rel ending in /, nil when there is
@@ -76,10 +84,14 @@ func (s *syncer) statLocalDir(rel string) *localDir {
 	if err != nil || !info.IsDir() {
 		return nil
 	}
-	if s.fold {
-		if real := s.spelling(name); real != "" {
+	real := ""
+	if s.fold || s.norm {
+		if real = s.spelling(name); real != "" {
 			name = real
 		}
+	}
+	if id := s.identity(rel); real == "" && (s.fold || s.norm || s.dirs[id] == nil && s.markers[id] != nil) && s.clashes(name) {
+		return nil
 	}
 	return newLocalDir(name+"/", info)
 }
@@ -160,7 +172,7 @@ func (s *syncer) planDirs(ids []string) []action {
 			case m != nil:
 				// Gone from here since both had it, or new in the bucket.
 				a.kind = actDownload
-				if b != nil {
+				if b != nil && b.Key == m.key {
 					a.kind = s.gone(&s.there, b)
 				}
 			case b != nil:
@@ -341,6 +353,9 @@ func (s *syncer) makeDir(a action) error {
 		s.warnOnce("link:"+rel, "skipped: a symbolic link is in the way of the folder", "folder", rel)
 		return nil
 	}
+	if s.placeTaken(rel) {
+		return nil
+	}
 	if err := os.MkdirAll(local, 0755); err != nil {
 		s.warnOnce("mkdir:"+rel, "skipped: the folder cannot be made here", "folder", rel, "error", err.Error())
 		return nil
@@ -438,6 +453,9 @@ func (s *syncer) deleteMarker(ctx context.Context, a action) error {
 	err := s.checkRoot()
 	if err != nil {
 		return err
+	}
+	if s.placeTaken(strings.TrimSuffix(a.r.rel, "/")) {
+		return nil
 	}
 	if a.r.etag != "" {
 		err = s.client.DeleteFileObjectIfMatch(ctx, s.opt.bucket, a.r.key, a.r.etag)
