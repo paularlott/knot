@@ -31,7 +31,7 @@ The `knot.vars` library provides template variable management functions.
 | `delete(var_id)` | Delete a variable; returns `True` |
 
 The flags:
-- `local` - The variable is only available on the knot server where it was created
+- `local` - The variable is shared only with the servers in the zone where it was created
 - `protected` - The value is stored encrypted and never returned when the variable is read
 - `restricted` - The variable is shared only between servers within a cluster, never with a leaf node
 - `zones` - Zones where the variable can be used; a `!` prefix excludes a zone
@@ -69,7 +69,7 @@ vars.update("API_KEY", value="new-value", zones=["zone1", "zone2"])
 `list()` returns:
 - `id` - Variable ID
 - `name` - Variable name
-- `local` - Whether variable is local
+- `local` - Whether the variable is shared only with the servers in its zone
 - `protected` - Whether value is protected (not returned in get)
 - `restricted` - Whether variable is restricted
 - `is_managed` - Whether variable is managed by the system

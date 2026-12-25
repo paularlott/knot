@@ -1,6 +1,7 @@
 package model
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,4 +106,33 @@ func TestResolveVariablesServerDomains(t *testing.T) {
 			t.Fatalf("got %q, want %q", got, want)
 		}
 	})
+}
+
+// Of two local variables with one name the last changed is used, whatever
+// order the database gives them in, and local ones still go before the others.
+func TestFilterVarsNewestLocal(t *testing.T) {
+	config.SetServerConfig(&config.ServerConfig{Zone: "here"})
+	older := &TemplateVar{Id: "b", Name: "v", Value: "older", Local: true, UpdatedAt: 1}
+	newer := &TemplateVar{Id: "a", Name: "v", Value: "newer", Local: true, UpdatedAt: 2}
+	tied := &TemplateVar{Id: "c", Name: "v", Value: "tied", Local: true, UpdatedAt: 2}
+	gone := &TemplateVar{Id: "d", Name: "v", Value: "gone", Local: true, UpdatedAt: 9, IsDeleted: true}
+	zoned := &TemplateVar{Id: "e", Name: "v", Value: "zoned", Zones: []string{"here"}, UpdatedAt: 9}
+	global := &TemplateVar{Id: "f", Name: "v", Value: "global", UpdatedAt: 9}
+	for _, test := range []struct {
+		want string
+		vars []*TemplateVar
+	}{
+		{"newer", []*TemplateVar{older, newer, gone, zoned, global}},
+		{"tied", []*TemplateVar{older, newer, tied, gone, zoned, global}},
+	} {
+		for i := range test.vars { // each in turn first, both ways round
+			vars := append(append([]*TemplateVar{}, test.vars[i:]...), test.vars[:i]...)
+			for range 2 {
+				if got := FilterVars(vars)["v"]; got != test.want {
+					t.Errorf("got %v, want %s", got, test.want)
+				}
+				slices.Reverse(vars)
+			}
+		}
+	}
 }

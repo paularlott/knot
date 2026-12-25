@@ -5,10 +5,57 @@ import (
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/cluster/leafmsg"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/sse"
 )
+
+// inOurZone reports whether a server is known to be in this one's zone.
+func inOurZone(node *gossip.Node) bool {
+	return node != nil && node.Metadata != nil && node.Metadata.Exists("zone") && node.Metadata.GetString("zone") == config.GetServerConfig().Zone
+}
+
+// templateVarsBetween returns the variables as they may pass between this
+// server and another, either way. Local ones pass whole only within a zone:
+// for a server elsewhere each is a withheld copy, deleted and with its id for
+// its name, which removes the variable if it had it from before it was local.
+func templateVarsBetween(node *gossip.Node, templateVars []*model.TemplateVar) []*model.TemplateVar {
+	if inOurZone(node) {
+		return templateVars
+	}
+	view := make([]*model.TemplateVar, len(templateVars))
+	for i, templateVar := range templateVars {
+		if templateVar.Local {
+			withheld := *templateVar
+			withheld.IsDeleted = true
+			withheld.Value = ""
+			withheld.Name = withheld.Id
+			withheld.Zones = []string{}
+			templateVar = &withheld
+		}
+		view[i] = templateVar
+	}
+	return view
+}
+
+// templateVarWithheld reports whether this is the copy of a local variable
+// that other zones are sent. No variable can be named like an id, so one that
+// was really deleted, which keeps its name, is not taken for it.
+func templateVarWithheld(templateVar *model.TemplateVar) bool {
+	return templateVar.Local && templateVar.IsDeleted && templateVar.Name == templateVar.Id
+}
+
+// sendTemplateVars sends variables to each of the servers itself. Local ones
+// go only this way, as what is broadcast is passed on by servers of any zone.
+func (c *Cluster) sendTemplateVars(nodes []*gossip.Node, templateVars []*model.TemplateVar) {
+	for _, node := range nodes {
+		view := templateVarsBetween(node, templateVars)
+		if err := c.gossipCluster.SendTo(node, TemplateVarGossipMsg, &view); err != nil {
+			c.logger.WithError(err).Error("Failed to send template vars")
+		}
+	}
+}
 
 func (c *Cluster) handleTemplateVarFullSync(sender *gossip.Node, packet *gossip.Packet) (interface{}, error) {
 	c.logger.Debug("Received template vars full sync request")
@@ -27,10 +74,10 @@ func (c *Cluster) handleTemplateVarFullSync(sender *gossip.Node, packet *gossip.
 	}
 
 	// Merge the template vars in the background
-	go c.mergeTemplateVars(templateVars)
+	go c.mergeTemplateVars(templateVarsBetween(sender, templateVars))
 
 	// Return the full dataset directly as response
-	return existingTemplateVars, nil
+	return templateVarsBetween(sender, existingTemplateVars), nil
 }
 
 func (c *Cluster) handleTemplateVarGossip(sender *gossip.Node, packet *gossip.Packet) error {
@@ -41,6 +88,7 @@ func (c *Cluster) handleTemplateVarGossip(sender *gossip.Node, packet *gossip.Pa
 		c.logger.WithError(err).Error("Failed to unmarshal template var gossip request")
 		return err
 	}
+	templateVars = templateVarsBetween(sender, templateVars)
 
 	// Merge the template vars in the background
 	go func() {
@@ -58,22 +106,14 @@ func (c *Cluster) handleTemplateVarGossip(sender *gossip.Node, packet *gossip.Pa
 }
 
 func (c *Cluster) GossipTemplateVar(templateVar *model.TemplateVar) {
-	varToGossip := templateVar
-
-	// Only create a copy if we need to modify it
-	if templateVar.Local {
-		copied := *templateVar
-		copied.IsDeleted = true
-		copied.Value = ""
-		copied.Name = copied.Id
-		copied.Zones = []string{}
-		varToGossip = &copied
-	}
-
 	if c.gossipCluster != nil {
 		c.logger.Trace("Gossipping template var")
-		templateVars := []*model.TemplateVar{varToGossip}
-		c.gossipCluster.Send(TemplateVarGossipMsg, &templateVars)
+		templateVars := []*model.TemplateVar{templateVar}
+		if templateVar.Local {
+			c.sendTemplateVars(c.gossipCluster.RoutableNodes(), templateVars)
+		} else {
+			c.gossipCluster.Send(TemplateVarGossipMsg, &templateVars)
+		}
 	}
 
 	if len(c.leafSessions) > 0 {
@@ -92,29 +132,35 @@ func (c *Cluster) DoTemplateVarFullSync(node *gossip.Node) error {
 			return err
 		}
 
-		// Tag local variables for deletion
-		for _, templateVar := range templateVars {
-			if templateVar.Local {
-				templateVar.IsDeleted = true
-				templateVar.Value = ""
-				templateVar.Name = templateVar.Id
-				templateVar.Zones = []string{}
-			}
-		}
-
 		// Exchange the template vars list with the remote node
+		templateVars = templateVarsBetween(node, templateVars)
 		if err := c.gossipCluster.SendToWithResponse(node, TemplateVarFullSyncMsg, &templateVars, &templateVars); err != nil {
 			return err
 		}
 
 		// Merge the template vars with the local template vars
-		if err := c.mergeTemplateVars(templateVars); err != nil {
+		if err := c.mergeTemplateVars(templateVarsBetween(node, templateVars)); err != nil {
 			c.logger.WithError(err).Error("Failed to merge template vars")
 			return err
 		}
 	}
 
 	return nil
+}
+
+// templateVarSupersedes reports whether a received copy of a variable replaces
+// the stored one. A withheld copy says nothing of a local variable this zone
+// has, whichever server passed it on; and what this zone has of one replaces a
+// withheld copy of the same change, as each server kept of the others' local
+// variables when those were not shared.
+func templateVarSupersedes(templateVar, stored *model.TemplateVar) bool {
+	switch withheld := templateVarWithheld(templateVar); {
+	case withheld && stored.Local && !stored.IsDeleted:
+		return false
+	case !withheld && templateVar.Local && templateVarWithheld(stored) && templateVar.UpdatedAt == stored.UpdatedAt:
+		return true
+	}
+	return supersedes(templateVar.UpdatedAt, stored.UpdatedAt, templateVar.IsDeleted, stored.IsDeleted)
 }
 
 // Merges the template vars from a cluster member with the local template vars
@@ -139,7 +185,7 @@ func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 	// Merge the template vars
 	for _, templateVar := range templateVars {
 		if localTemplateVar, ok := localTemplateVarsMap[templateVar.Id]; ok {
-			if supersedes(templateVar.UpdatedAt, localTemplateVar.UpdatedAt, templateVar.IsDeleted, localTemplateVar.IsDeleted) {
+			if templateVarSupersedes(templateVar, localTemplateVar) {
 				if err := db.SaveTemplateVar(templateVar); err != nil {
 					c.logger.Error("Failed to update template var", "error", err, "name", templateVar.Name)
 				}
@@ -190,16 +236,20 @@ func (c *Cluster) gossipTemplateVars() {
 			c.logger.Trace("Gossipping template vars", "batch_size", batchSize, "total", len(templateVars))
 
 			// Get the 1st number of template vars up to the batch size & broadcast
-			clusterVars := templateVars[:batchSize]
-			for _, templateVar := range clusterVars {
+			var clusterVars, localVars []*model.TemplateVar
+			for _, templateVar := range templateVars[:batchSize] {
 				if templateVar.Local {
-					templateVar.IsDeleted = true
-					templateVar.Value = ""
-					templateVar.Name = templateVar.Id
-					templateVar.Zones = []string{}
+					localVars = append(localVars, templateVar)
+				} else {
+					clusterVars = append(clusterVars, templateVar)
 				}
 			}
-			c.gossipCluster.Send(TemplateVarGossipMsg, &clusterVars)
+			if len(clusterVars) > 0 {
+				c.gossipCluster.Send(TemplateVarGossipMsg, &clusterVars)
+			}
+			if len(localVars) > 0 {
+				c.sendTemplateVars(c.gossipCluster.GetCandidates(), localVars)
+			}
 		}
 	}
 

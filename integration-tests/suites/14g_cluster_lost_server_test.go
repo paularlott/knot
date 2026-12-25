@@ -37,15 +37,15 @@ func newLostZone(t *testing.T) *lostZone {
 	return &lostZone{t: t, ctx: ctx, store: t.TempDir()}
 }
 
-func (z *lostZone) boot(name string, bind, peer int) *harness.Server {
+func (z *lostZone) boot(name string, bind, peer int, args ...string) *harness.Server {
 	z.t.Helper()
-	s, err := harness.StartServer(cfg, bins, name,
+	s, err := harness.StartServer(cfg, bins, name, append([]string{
 		"--cluster-key", "0123456789abcdef0123456789abcdef",
 		"--cluster-bind-addr", fmt.Sprintf("127.0.0.1:%d", bind),
 		"--cluster-advertise-addr", fmt.Sprintf("127.0.0.1:%d", bind),
 		"--cluster-peer", fmt.Sprintf("127.0.0.1:%d", peer),
 		"--files-path", filepath.Join(z.store, name),
-	)
+	}, args...)...)
 	if err != nil {
 		z.t.Fatalf("boot %s: %v", name, err)
 	}
@@ -329,7 +329,8 @@ func TestClusterLostServerReturns(t *testing.T) {
 		}
 		return strings.TrimSpace(string(out)), err
 	}
-	// Both servers use one Docker, so each has its own names for the volumes.
+	// Both servers use one Docker, so each has its own names for the volumes:
+	// a template can tell servers of a zone apart by a setting of theirs.
 	prefix := uniqueName("it-lost")
 	volume := func(name, server string) string { return prefix + "-" + name + "-" + server }
 	exists := func(name, server string) bool {
@@ -345,20 +346,15 @@ func TestClusterLostServerReturns(t *testing.T) {
 	})
 	z := newLostZone(t)
 	bindA, bindB := freePorts(t, 2)
-	A := z.boot("returna", bindA, bindB)
+	A := z.boot("returna", bindA, bindB, "--nomad-dc", "a")
 	a, err := harness.ProvisionAdmin(A, "admin", "AdminPassw0rd!")
 	if err != nil {
 		t.Fatal(err)
 	}
-	B := z.boot("returnb", bindB, bindA)
+	B := z.boot("returnb", bindB, bindA, "--nomad-dc", "b")
 	b := z.login(B)
 	idA, idB := z.nodeId(a, bindA), z.nodeId(a, bindB)
-	for server, u := range map[string]*harness.User{"a": a, "b": b} {
-		if _, code, err := u.Client.CreateTemplateVar(z.ctx, &apiclient.TemplateVarValue{Name: "itserver", Value: server, Local: true}); err != nil {
-			t.Fatalf("variable of %s: %v (status %d)", server, err, code)
-		}
-	}
-	source := prefix + "-${{ .space.name }}-${{ .var.itserver }}"
+	source := prefix + "-${{ .space.name }}-${{ .nomad.dc }}"
 	template, err := harness.CreateTemplate(A, a.Client, uniqueName("it_return"), harness.TemplateOptions{
 		Volumes: "volumes:\n  " + source + ":\n", Mounts: []string{source + ":/home"}, AllowMove: true,
 	})
@@ -533,26 +529,21 @@ func TestClusterMove(t *testing.T) {
 	})
 	z := newLostZone(t)
 	bindA, bindB := freePorts(t, 2)
-	A := z.boot("movea", bindA, bindB)
+	A := z.boot("movea", bindA, bindB, "--nomad-dc", "a")
 	a, err := harness.ProvisionAdmin(A, "admin", "AdminPassw0rd!")
 	if err != nil {
 		t.Fatal(err)
 	}
-	B := z.boot("moveb", bindB, bindA)
-	b := z.login(B)
+	B := z.boot("moveb", bindB, bindA, "--nomad-dc", "b")
+	z.login(B)
 	idA, idB := z.nodeId(a, bindA), z.nodeId(a, bindB)
-	for server, u := range map[string]*harness.User{"a": a, "b": b} {
-		if _, code, err := u.Client.CreateTemplateVar(z.ctx, &apiclient.TemplateVarValue{Name: "itserver", Value: server, Local: true}); err != nil {
-			t.Fatalf("variable of %s: %v (status %d)", server, err, code)
-		}
-	}
 	const bucket = "nfsdocs"
 	if _, err := a.Client.CreateFileBucket(z.ctx, bucket); err != nil {
 		t.Fatal(err)
 	}
 	port := startNFS(t, A, a, "--uid", "1000", "--gid", "1000")
 	folder := func(server string) string { return filepath.Join(z.store, "folder-"+server) }
-	const server = "${{ .var.itserver }}"
+	const server = "${{ .nomad.dc }}"
 	template, err := harness.CreateTemplate(A, a.Client, uniqueName("it_move"), harness.TemplateOptions{
 		Volumes: fmt.Sprintf(`volumes:
   %s:
