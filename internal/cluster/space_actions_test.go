@@ -91,6 +91,16 @@ func (h *host) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(h.volumes, path[1])
 		answer(204, nil)
+	case path[0] == "volumes" && r.Method == http.MethodGet:
+		if !h.volumes[path[1]] {
+			answer(404, nil)
+			return
+		}
+		driver := "local"
+		if strings.HasSuffix(path[1], "-other") {
+			driver = "other"
+		}
+		answer(200, map[string]string{"Name": path[1], "Driver": driver})
 	case path[0] == "volumes":
 		var volume struct{ Name string }
 		json.NewDecoder(r.Body).Decode(&volume)

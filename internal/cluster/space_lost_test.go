@@ -141,7 +141,7 @@ func TestMoveSpaceFromLostServer(t *testing.T) {
 						if now.IsDeployed || now.IsPending {
 							t.Errorf("the moved space is deployed %v, pending %v", now.IsDeployed, now.IsPending)
 						}
-						if state != "alive" && (now.ContainerId != "" || len(now.VolumeData) != 1 || !now.VolumeData.KeptOn(z.asgardId)) {
+						if state != "alive" && (now.ContainerId != "" || len(now.VolumeData) != 0) {
 							t.Errorf("the moved space keeps container %q and volumes %v", now.ContainerId, now.VolumeData)
 						}
 					})

@@ -41,7 +41,7 @@ func AdoptVolume[T any](space *model.Space, key string, like model.SpaceVolume, 
 }
 
 // heldNames returns the real volumes, or paths, that other spaces have kept from
-// before they were renamed, those they left on this server included. The names are free for space's template to use, but
+// before they were renamed. The names are free for space's template to use, but
 // not what they name. Spaces whose templates name the same volume the same way,
 // key for name, do share it.
 func heldNames(space *model.Space, key, name string, paths bool) ([]string, error) {
@@ -50,13 +50,8 @@ func heldNames(space *model.Space, key, name string, paths bool) ([]string, erro
 		return nil, fmt.Errorf("failed to check the volumes of other spaces: %w", err)
 	}
 
-	kept, err := KeptSpaces()
-	if err != nil {
-		return nil, fmt.Errorf("failed to check the volumes kept here: %w", err)
-	}
-
 	var held []string
-	for _, other := range append(spaces, kept...) {
+	for _, other := range spaces {
 		if other.Id == space.Id {
 			continue
 		}
