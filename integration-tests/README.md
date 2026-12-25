@@ -184,6 +184,7 @@ resources → events → ports → logs → clustering.
 |---|---|
 | `TestClusterGossip` | two servers gossip over TCP: a user and a template created on one node are usable on the other — replication both directions |
 | `TestClusterSharedURL` | two servers with one `server.url`, behind a proxy that always sends to the first, and a wildcard domain, over TCP gossip and over HTTP gossip: through the first, a space on the second starts, restarts, stops and is deleted, and a volume there starts and stops, each request reaching the first server once; a stack on the second and a pool on both are run by the servers their spaces are on, with one container and one volume each; `knot admin refresh-base-images` refreshes both |
+| `TestClusterRestartWebPort` | one of a zone's two servers restarts: from when it is back, a running space's web port asked for through it is served, or answers 503 to try again, and never 404 |
 | `TestLeafNode` | a leaf server accepts origin credentials, replicates templates, and boots a space of its own |
 
 ## What is deliberately not covered

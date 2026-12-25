@@ -16,15 +16,20 @@ import (
 )
 
 const (
+	maxConnectionAttempts = 5   // Maximum number of connection attempts before giving up
+	logChannelBufferSize  = 200 // Size of the log message channel buffer
+)
+
+// Variables so that tests can shorten them.
+var (
 	agentStatePingInterval = 2 * time.Second
-	maxConnectionAttempts  = 5   // Maximum number of connection attempts before giving up
-	logChannelBufferSize   = 200 // Size of the log message channel buffer
 
 	// rediscoverCooldown is how long a server that has been given up on is left
-	// alone before the discovery loop is allowed to dial it again. Without it a
-	// genuinely-down server advertised by its peers would be re-dialled every
-	// state ping (~2s), burning five connection attempts each time.
-	rediscoverCooldown = 30 * time.Second
+	// alone before the discovery loop is allowed to dial it again, once each
+	// time (see reportState). A server that is down but advertised by its peers
+	// is then dialled every 4 to 6 seconds, rather than every state ping (~2s),
+	// and one that comes back is in use again within that.
+	rediscoverCooldown = 3 * time.Second
 )
 
 type AgentClient struct {

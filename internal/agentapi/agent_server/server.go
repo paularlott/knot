@@ -482,6 +482,8 @@ func ListenAndServe(listen string, tlsConfig *tls.Config) {
 		}
 		defer listener.Close()
 
+		service.ExpectAgents(agentReturnWindow)
+
 		// Run forever listening for new connections
 		for {
 			conn, err := listener.Accept()
@@ -629,5 +631,6 @@ func GetPoolSessionState(spaceId string) *service.PoolSessionState {
 		HTTPRPS:           session.HTTPRPS,
 		TCPRPS:            session.TCPRPS,
 		ActiveMethodCalls: session.ActiveMethodCalls,
+		Reported:          session.hasReported(),
 	}
 }

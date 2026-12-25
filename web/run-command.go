@@ -68,7 +68,7 @@ func HandleRunCommandStream(w http.ResponseWriter, r *http.Request) {
 	defer context.AfterFunc(r.Context(), func() { ws.Close() })()
 
 	// Get the agent session
-	agentSession := agent_server.GetSession(spaceId)
+	agentSession, _ := agent_server.WaitForSession(r.Context(), space)
 	if agentSession == nil {
 		w.WriteHeader(http.StatusNotFound)
 		return

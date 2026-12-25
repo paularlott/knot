@@ -90,7 +90,7 @@ func HandleExecuteScriptStream(w http.ResponseWriter, r *http.Request) {
 		scriptName = script.Name
 	}
 
-	session := agent_server.GetSession(space.Id)
+	session, _ := agent_server.WaitForSession(r.Context(), space)
 	if session == nil {
 		http.Error(w, "Space agent is not connected", http.StatusServiceUnavailable)
 		return

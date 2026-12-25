@@ -1556,6 +1556,10 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		},
 	}
 
+	// No agent can connect before agent_server.ListenAndServe, which says how
+	// long they are expected for from then on
+	service.ExpectAgents(time.Hour)
+
 	go func() {
 		for {
 			if cfg.TLS.UseTLS {

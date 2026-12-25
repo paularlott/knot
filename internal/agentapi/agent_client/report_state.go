@@ -214,8 +214,12 @@ func (c *AgentClient) reportState() {
 				if c.inRediscoverCooldownLocked(newServer) {
 					continue
 				}
-				c.clearRediscoverCooldownLocked(newServer)
 				connection := NewAgentServer(newServer, c.spaceId, c)
+				if _, gaveUp := c.recentlyGaveUp[newServer]; gaveUp {
+					// One attempt, then the cooldown again
+					connection.connectionAttempts = maxConnectionAttempts - 1
+				}
+				c.clearRediscoverCooldownLocked(newServer)
 				c.serverList[connection.address] = connection
 				c.knownServerAddresses[connection.address] = true
 				connection.ConnectAndServe()

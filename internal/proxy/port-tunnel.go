@@ -50,8 +50,9 @@ func handlePortTunnel(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	// Get the space session
-	agentSession := agent_server.GetSession(space.Id)
+	// Get the space session. Without one the answer is always 404: the knot
+	// command takes 503 here for the tunnel limit.
+	agentSession, _ := agent_server.WaitForSession(r.Context(), space)
 	if agentSession == nil {
 		log.Debug("Space session not found", "space_name", spaceName)
 		w.WriteHeader(http.StatusNotFound)

@@ -108,7 +108,7 @@ func HandleExecuteScript(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := agent_server.GetSession(space.Id)
+	session, _ := agent_server.WaitForSession(r.Context(), space)
 	if session == nil {
 		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Space agent is not connected"})
 		return

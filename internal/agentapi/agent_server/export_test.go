@@ -4,6 +4,7 @@ import (
 	"net"
 	"reflect"
 	"testing"
+	"time"
 )
 
 var HandleAgentSession = handleAgentSession
@@ -32,3 +33,14 @@ func AddSession(t *testing.T, session *Session) {
 }
 
 var CheckSchedules = checkSchedules
+
+// SetReported has the space's agent report its state.
+func SetReported(spaceId string) { GetSession(spaceId).setReported() }
+
+// SetSessionWait changes how long a request waits for an agent, for the length
+// of a test.
+func SetSessionWait(t *testing.T, d time.Duration) {
+	prev := sessionWait
+	sessionWait = d
+	t.Cleanup(func() { sessionWait = prev })
+}

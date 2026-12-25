@@ -167,7 +167,7 @@ func HandleReadSpaceFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := agent_server.GetSession(spaceId)
+	session, _ := agent_server.WaitForSession(r.Context(), space)
 	if session == nil {
 		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Agent session not found for space"})
 		return
@@ -331,7 +331,7 @@ func HandleWriteSpaceFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	session := agent_server.GetSession(spaceId)
+	session, _ := agent_server.WaitForSession(r.Context(), space)
 	if session == nil {
 		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "Agent session not found for space"})
 		return

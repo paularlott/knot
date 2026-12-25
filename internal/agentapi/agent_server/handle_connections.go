@@ -405,6 +405,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 					service.SetSpaceHealth(session.Id, state.Healthy, 0)
 					stateChanged = true
 				}
+				session.setReported()
 
 				// Only send SSE event if state actually changed
 				if stateChanged {

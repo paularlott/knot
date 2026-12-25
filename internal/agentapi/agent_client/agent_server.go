@@ -35,9 +35,9 @@ import (
 // server waits a little longer (agent_server's agentReplyTimeout).
 const syncFlushFor = 25 * time.Second
 
-const (
-	connectRetryDelay = 1 * time.Second // Delay before retrying connection
-)
+// connectRetryDelay is the delay before retrying connection. A variable so
+// that tests can shorten it.
+var connectRetryDelay = 1 * time.Second
 
 type agentServer struct {
 	agentClient        *AgentClient
@@ -86,6 +86,7 @@ func NewAgentServer(address, spaceId string, agentClient *AgentClient) *agentSer
 // knownServerAddresses and the discovery filter in reportState() never
 // re-adds it. The caller must hold agentClient.serverListMutex.
 func (s *agentServer) abandonLocked() {
+	s.cancel() // ends logWorker
 	delete(s.agentClient.serverList, s.address)
 	aliases := make([]string, 0, len(s.aliases))
 	for alias := range s.aliases {
