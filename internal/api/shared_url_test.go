@@ -73,7 +73,12 @@ func TestSpaceActionsSharedURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	space.NodeId = there
+	template := &model.Template{Id: uuid.NewString(), Name: "t", Platform: model.PlatformDocker, Active: true}
+	if err := db.SaveTemplate(template, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DeleteTemplate(template) })
+	space.NodeId, space.TemplateId = there, template.Id
 	ben, err := db.GetUser(space.UserId)
 	if err != nil {
 		t.Fatal(err)

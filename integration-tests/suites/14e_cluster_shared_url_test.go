@@ -398,7 +398,7 @@ func testSharedURLStackAndPool(t *testing.T, s *harness.Server, admin *harness.U
 	running(true, spaces)
 	for id := range spaces {
 		harness.WaitForSpaceReady(t, s, c, id)
-		harness.RunCommand(t, c, id, 60, "sh", "-c", "echo kept > /shared/file")
+		harness.RunCommand(t, c, id, 60, "sh", "-c", "sudo -n chmod 777 /shared && echo kept > /shared/file")
 	}
 	do("stop stack", c.StopStack, stack)
 	running(false, spaces)

@@ -181,12 +181,13 @@ func (n *nodesTransport) GetNodeByIDString(id string) *gossip.Node {
 	}
 	return nil
 }
-func (*nodesTransport) GossipSpace(*model.Space)                   {}
-func (*nodesTransport) GossipUser(*model.User)                     {}
-func (*nodesTransport) GossipAuditLog(*model.AuditLogEntry)        {}
-func (*nodesTransport) GossipPoolDefinition(*model.PoolDefinition) {}
-func (*nodesTransport) GossipPoolDrain(string)                     {}
-func (*nodesTransport) GossipPoolUndrain(string)                   {}
+func (*nodesTransport) GossipSpace(*model.Space)                       {}
+func (*nodesTransport) GossipUser(*model.User)                         {}
+func (*nodesTransport) GossipSpaceUsageSample(*model.SpaceUsageSample) {}
+func (*nodesTransport) GossipAuditLog(*model.AuditLogEntry)            {}
+func (*nodesTransport) GossipPoolDefinition(*model.PoolDefinition)     {}
+func (*nodesTransport) GossipPoolDrain(string)                         {}
+func (*nodesTransport) GossipPoolUndrain(string)                       {}
 func (n *nodesTransport) BroadcastEvent(e *service.EventEnvelope) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
