@@ -438,6 +438,23 @@ func filesOf(dir, key string, failed map[string]error) []string {
 	if len(failed) == 0 {
 		return nil
 	}
+	var out []string
+	named := map[string]bool{}
+	eachFileOf(dir, key, failed, func(file, sha string) {
+		out = append(out, fmt.Sprintf("%s: %v", file, failed[sha]))
+		named[sha] = true
+	})
+	for sha, err := range failed { // its record couldn't be read again
+		if !named[sha] {
+			out = append(out, fmt.Sprintf("%s: %v", sha[:12], err))
+		}
+	}
+	return out
+}
+
+// eachFileOf calls fn with each file of the backup, as bucket:key, that uses
+// one of the contents that failed.
+func eachFileOf(dir, key string, failed map[string]error, fn func(file, sha string)) {
 	names := map[string]string{}
 	if r, err := backupfile.Open(dir, "file-buckets", key); err == nil {
 		_ = r.Each(func(line []byte) error {
@@ -449,25 +466,16 @@ func filesOf(dir, key string, failed map[string]error) []string {
 		})
 		r.Close()
 	}
-	var out []string
-	named := map[string]bool{}
 	_ = eachBackupObject(dir, key, func(o *backupObject, _ []byte) error {
-		if err := failed[o.SHA256]; err != nil {
+		if failed[o.SHA256] != nil {
 			bucket := names[o.BucketId]
 			if bucket == "" {
 				bucket = o.BucketId
 			}
-			out = append(out, fmt.Sprintf("%s:%s: %v", bucket, o.Key, err))
-			named[o.SHA256] = true
+			fn(bucket+":"+o.Key, o.SHA256)
 		}
 		return nil
 	})
-	for sha, err := range failed { // its record couldn't be read again
-		if !named[sha] {
-			out = append(out, fmt.Sprintf("%s: %v", sha[:12], err))
-		}
-	}
-	return out
 }
 
 // pruneContent removes the content in the folder that no file in the backup
@@ -532,7 +540,8 @@ const attempts = 5
 
 // retry calls fn until it succeeds, tries are exhausted, the context ends or
 // the error is one trying again cannot cure: the server refusing the
-// request, or content that does not match its checksum.
+// request, content that does not match its checksum, or a file of the backup
+// that is missing, damaged or can't be read or written.
 func retry(ctx context.Context, fn func() error) error {
 	var err error
 	for try := 0; try < attempts; try++ {
@@ -551,8 +560,13 @@ func retry(ctx context.Context, fn func() error) error {
 }
 
 // retryable reports whether an error may pass: a broken connection or a busy
-// server, but not a refusal or damaged content.
+// server, but not a refusal, damaged content or a local file's error.
 func retryable(err error) bool {
+	var file *os.PathError
+	if errors.Is(err, errBackupRecords) || errors.Is(err, backupfile.ErrWrongKey) || errors.Is(err, backupfile.ErrDamaged) ||
+		errors.Is(err, os.ErrNotExist) || errors.As(err, &file) {
+		return false
+	}
 	msg := err.Error()
 	if strings.Contains(msg, "does not match its checksum") {
 		return false

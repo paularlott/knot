@@ -27,6 +27,8 @@ type TemplateOptions struct {
 	// AllowMigration enables failed-node migration for the template
 	// (AllowNodeMigration + HealthCheckAutoRestart).
 	AllowMigration bool
+	// AllowMove only lets a stopped space be moved to another node.
+	AllowMove bool
 	// Jobs declares space jobs on the template; spaces created from it
 	// inherit them.
 	Jobs []model.SpaceJob
@@ -144,7 +146,7 @@ func CreateTemplate(s *Server, client *apiclient.ApiClient, name string, opts Te
 		MaxUptime:              0,
 		MaxUptimeUnit:          "disabled",
 		HealthCheckType:        "none",
-		AllowNodeMigration:     opts.AllowMigration,
+		AllowNodeMigration:     opts.AllowMigration || opts.AllowMove,
 		HealthCheckAutoRestart: opts.AllowMigration,
 		Jobs:                   opts.Jobs,
 		DisableFileStorage:     opts.DisableFileStorage,

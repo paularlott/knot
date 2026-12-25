@@ -44,3 +44,11 @@ func SetSessionWait(t *testing.T, d time.Duration) {
 	sessionWait = d
 	t.Cleanup(func() { sessionWait = prev })
 }
+
+// SetAgentAnswerWait changes how long AgentAnswers waits, for the length of a
+// test.
+func SetAgentAnswerWait(t *testing.T, d time.Duration) {
+	prev := agentAnswerWait
+	agentAnswerWait = d
+	t.Cleanup(func() { agentAnswerWait = prev })
+}

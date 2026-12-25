@@ -121,11 +121,7 @@ func (n *nodeSpaces) ask(nodeId, action string, space *model.Space) error {
 
 func (n *nodeSpaces) call(nodeId, action string, space *model.Space) error {
 	if service.NodeOffline(nodeId) {
-		name := nodeId
-		if node := service.GetTransport().GetNodeByIDString(nodeId); node != nil && node.Metadata.GetString("hostname") != "" {
-			name = node.Metadata.GetString("hostname")
-		}
-		return &service.NodeForwardError{Status: http.StatusServiceUnavailable, Message: fmt.Sprintf("the space is on server %s, which is offline", name)}
+		return service.SpaceServerLostError(nodeId)
 	}
 
 	var reply spaceActionReply

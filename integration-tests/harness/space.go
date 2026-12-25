@@ -28,6 +28,20 @@ func execDocker(args ...string) (string, error) {
 	return string(out), err
 }
 
+// RemoveSpaceContainer force-removes a space container by name, and on docker
+// its anonymous volumes, using the CLI of the configured runtime. Space
+// containers belong to the runtime under test (docker or apple containers), so
+// cleanup must not assume docker.
+func RemoveSpaceContainer(cfg *Config, name string) {
+	var cmd *exec.Cmd
+	if cfg.Runtime == "apple" {
+		cmd = exec.Command("container", "rm", "-f", name)
+	} else {
+		cmd = exec.Command("docker", "rm", "-f", "-v", name)
+	}
+	cmd.Run()
+}
+
 // CreateSpace creates a space for the user and kicks off deployment
 // (creation only persists the record; /start launches the container).
 func CreateSpace(t *testing.T, client *apiclient.ApiClient, name, templateId, userId string) string {

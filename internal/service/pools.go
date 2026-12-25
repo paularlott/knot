@@ -1384,7 +1384,8 @@ func (s *PoolService) reconcileStoppedPool(pool *model.PoolDefinition, members [
 //     Start stopped spaces (undrain first). Create new if still under count.
 func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Space) {
 	for _, sp := range members {
-		if sp.IsPending || s.isStarting(sp.Id) {
+		// What a lost server was doing never ends
+		if (sp.IsPending && !SpaceServerLost(sp)) || s.isStarting(sp.Id) {
 			return
 		}
 	}
@@ -1425,7 +1426,7 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 			continue
 		}
 		// One on a server that is down waits for it
-		if elsewhere, nodeId := ShouldForwardToNode(sp.NodeId); elsewhere && NodeOffline(nodeId) {
+		if SpaceServerLost(sp) {
 			continue
 		}
 		if template != nil {

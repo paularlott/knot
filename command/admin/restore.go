@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/paularlott/cli"
@@ -14,6 +16,7 @@ import (
 	"github.com/paularlott/knot/command/cmdutil"
 	"github.com/paularlott/knot/internal/backupfile"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/filestore"
 )
 
 var RestoreCmd = &cli.Command{
@@ -84,19 +87,16 @@ To get back a single file or folder, rather than the whole backup, use knot admi
 			}
 
 			if kind == "file-objects" && manifest.Content && !cmd.GetBool("no-content") {
-				uploaded, held, missing := restoreContent(ctx, client, dir, key)
-				fmt.Printf("  %-14s %d uploaded, %d already held", "file content", uploaded, held)
-				if len(missing) > 0 {
-					fmt.Printf(", %d not in the backup", len(missing))
-					problems += len(missing)
-				}
-				fmt.Println()
-				for i, m := range missing {
+				c := restoreContent(ctx, client, dir, key)
+				fmt.Printf("  %-14s %d uploaded, %d already held%s\n", "file content", c.uploaded, c.held, c.failures())
+				lines := c.report(dir, key)
+				problems += len(lines)
+				for i, l := range lines {
 					if i == 10 {
-						fmt.Printf("    and %d more\n", len(missing)-10)
+						fmt.Printf("    and %d more\n", len(lines)-10)
 						break
 					}
-					fmt.Println("   ", m)
+					fmt.Println("   ", l)
 				}
 			}
 		}
@@ -113,12 +113,15 @@ To get back a single file or folder, rather than the whole backup, use knot admi
 	},
 }
 
+// errBackupRecords is a record file of the backup that can't be opened.
+var errBackupRecords = errors.New("the backup can't be read")
+
 // restoreKind sends the records of a kind to the server, returning what it
 // did and how many records it sent.
 func restoreKind(ctx context.Context, client *apiclient.ApiClient, dir, kind, key string) (*apiclient.RestoreResult, int, error) {
 	r, err := backupfile.Open(dir, kind, key)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, fmt.Errorf("%w: %w", errBackupRecords, err)
 	}
 	defer r.Close()
 
@@ -146,17 +149,97 @@ func restoreKind(ctx context.Context, client *apiclient.ApiClient, dir, kind, ke
 // restoreBatch is how many checksums are asked about at once.
 const restoreBatch = 1000
 
-// restoreContent uploads the content the server lacks, returning how many it
-// sent, how many it already held, and the files whose content the backup
-// does not have.
-func restoreContent(ctx context.Context, client *apiclient.ApiClient, dir, key string) (uploaded, held int, missing []string) {
+// restoredContent is what came of restoring content, each counted once
+// however many files share it.
+type restoredContent struct {
+	uploaded, held int
+	failed         map[string]error // why, by checksum
+	errs           []string         // failures of no one content
+}
+
+const (
+	contentMissing = "missing from the backup"
+	contentDamaged = "damaged in the backup"
+)
+
+// contentFailure says why content wasn't restored.
+func contentFailure(err error) string {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		return contentMissing
+	case errors.Is(err, backupfile.ErrDamaged), strings.Contains(err.Error(), filestore.ErrContentMismatch.Error()):
+		return contentDamaged // the server finds it so when it isn't encrypted
+	}
+	return err.Error()
+}
+
+// failures counts what failed, to follow what was restored.
+func (c *restoredContent) failures() string {
+	missing, damaged, other := 0, 0, len(c.errs)
+	for _, err := range c.failed {
+		switch contentFailure(err) {
+		case contentMissing:
+			missing++
+		case contentDamaged:
+			damaged++
+		default:
+			other++
+		}
+	}
+	out := ""
+	if missing > 0 {
+		out += fmt.Sprintf(", %d %s", missing, contentMissing)
+	}
+	if damaged > 0 {
+		out += fmt.Sprintf(", %d %s", damaged, contentDamaged)
+	}
+	if other > 0 {
+		out += fmt.Sprintf(", %d failed", other)
+	}
+	return out
+}
+
+// report has a line for each failure: the files that use the content, the
+// first few by name, and why.
+func (c *restoredContent) report(dir, key string) []string {
+	const named = 3
+	names, more := map[string][]string{}, map[string]int{}
+	if len(c.failed) > 0 {
+		eachFileOf(dir, key, c.failed, func(file, sha string) {
+			if len(names[sha]) < named {
+				names[sha] = append(names[sha], file)
+			} else {
+				more[sha]++
+			}
+		})
+	}
+	var out []string
+	for sha, err := range c.failed {
+		files := strings.Join(names[sha], ", ")
+		if files == "" { // its record couldn't be read again
+			files = sha[:12]
+		}
+		if more[sha] > 0 {
+			files += fmt.Sprintf(" and %d more", more[sha])
+		}
+		out = append(out, files+": "+contentFailure(err))
+	}
+	slices.Sort(out)
+	return append(out, c.errs...)
+}
+
+// restoreContent uploads the content the server lacks.
+func restoreContent(ctx context.Context, client *apiclient.ApiClient, dir, key string) *restoredContent {
+	out := &restoredContent{failed: map[string]error{}}
 	content, err := backupContentOf(dir, key)
 	if err != nil {
-		return 0, 0, []string{err.Error()}
+		out.errs = []string{err.Error()}
+		return out
 	}
 	r, err := backupfile.Open(dir, "file-objects", key)
 	if err != nil {
-		return 0, 0, []string{err.Error()}
+		out.errs = []string{err.Error()}
+		return out
 	}
 	defer r.Close()
 
@@ -171,9 +254,9 @@ func restoreContent(ctx context.Context, client *apiclient.ApiClient, dir, key s
 				err := uploadContent(ctx, client, content, sha)
 				mu.Lock()
 				if err != nil {
-					missing = append(missing, fmt.Sprintf("%s: %v", sha[:12], err))
+					out.failed[sha] = err
 				} else {
-					uploaded++
+					out.uploaded++
 				}
 				mu.Unlock()
 			}
@@ -193,12 +276,12 @@ func restoreContent(ctx context.Context, client *apiclient.ApiClient, dir, key s
 		need, err := client.RestoreMissingContent(ctx, shas)
 		if err != nil {
 			mu.Lock()
-			missing = append(missing, "asking the server what it lacks: "+cmdutil.CleanAPIError(err))
+			out.errs = append(out.errs, "asking the server what it lacks: "+cmdutil.CleanAPIError(err))
 			mu.Unlock()
 			return
 		}
 		mu.Lock()
-		held += len(shas) - len(need)
+		out.held += len(shas) - len(need)
 		mu.Unlock()
 		for _, sha := range need {
 			jobs <- sha
@@ -219,21 +302,15 @@ func restoreContent(ctx context.Context, client *apiclient.ApiClient, dir, key s
 	flush()
 	close(jobs)
 	wg.Wait()
-	return
+	return out
 }
 
 func uploadContent(ctx context.Context, client *apiclient.ApiClient, content *backupfile.Content, sha string) error {
-	if !content.Has(sha) {
-		return errors.New("not in the backup")
-	}
 	return retry(ctx, func() error { return uploadContentOnce(ctx, client, content, sha) })
 }
 
 func uploadContentOnce(ctx context.Context, client *apiclient.ApiClient, content *backupfile.Content, sha string) error {
 	f, size, err := content.Open(sha)
-	if errors.Is(err, os.ErrNotExist) {
-		return errors.New("not in the backup")
-	}
 	if err != nil {
 		return err
 	}

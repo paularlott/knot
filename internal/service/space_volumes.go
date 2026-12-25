@@ -161,6 +161,10 @@ func SaveRenamedUser(old, user *model.User, save func() error) error {
 // volumes are being deleted, stays reports whether the entry of a key isn't, and
 // those count as another space's.
 func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (mine bool, inside []string, err error) {
+	if model.IsKeptOn(key) {
+		return false, nil, nil // names no volume, and stays
+	}
+
 	// Two spaces deleted together mustn't each leave it to the other.
 	spaceVolumesMux.Lock()
 	defer spaceVolumesMux.Unlock()
@@ -171,24 +175,19 @@ func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (m
 		return false, nil, fmt.Errorf("failed to check the volumes of other spaces: %w", err)
 	}
 
+	kept, err := container.KeptSpaces()
+	if err != nil {
+		return false, nil, fmt.Errorf("failed to check the volumes kept here: %w", err)
+	}
+
 	data := space.VolumeData[key]
-	var stored, holder *model.Space
+	var stored *model.Space
 	for _, other := range spaces {
 		if other.Id == space.Id {
 			stored = other
-			continue
-		}
-		if other.IsDeleted || volumesElsewhere(space, other, data) {
-			continue
-		}
-		for otherKey, otherData := range other.VolumeData {
-			if sameVolume(key, data, otherKey, otherData) {
-				holder = other
-			} else if insideVolume(key, data, otherKey, otherData) {
-				inside = append(inside, realPath(otherKey, otherData))
-			}
 		}
 	}
+	holder, inside := volumeHolder(append(spaces, kept...), space, key)
 	if stays != nil {
 		for otherKey, otherData := range space.VolumeData {
 			if otherKey == key || !stays(otherKey) {
@@ -223,6 +222,51 @@ func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (m
 	delete(space.VolumeData, key)
 	log.Info("volume not deleted, it is also in use by another space", "space_id", space.Id, "space_name", space.Name, "volume", data.RealName(key), "used_by", holder.Name, "used_by_id", holder.Id)
 	return false, nil, nil
+}
+
+// volumeHolder returns another of spaces that has the volume or path of space's
+// entry key, if any, and the folders in that path which are others'.
+func volumeHolder(spaces []*model.Space, space *model.Space, key string) (holder *model.Space, inside []string) {
+	data := space.VolumeData[key]
+	for _, other := range spaces {
+		if other.Id == space.Id || other.IsDeleted || volumesElsewhere(space, other, data) {
+			continue
+		}
+		for otherKey, otherData := range other.VolumeData {
+			if sameVolume(key, data, otherKey, otherData) {
+				holder = other
+			} else if insideVolume(key, data, otherKey, otherData) {
+				inside = append(inside, realPath(otherKey, otherData))
+			}
+		}
+	}
+	return holder, inside
+}
+
+// OwnVolumes returns a copy of space, which has left this server, with only
+// those volumes and paths that no other space here has any part of.
+func OwnVolumes(space *model.Space) (*model.Space, error) {
+	spaces, err := database.GetInstance().GetSpaces()
+	if err != nil {
+		return nil, err
+	}
+	kept, err := container.KeptSpaces()
+	if err != nil {
+		return nil, err
+	}
+	spaces = append(spaces, kept...)
+
+	own := *space
+	own.VolumeData = maps.Clone(space.VolumeData)
+	for key, data := range space.VolumeData {
+		if model.IsKeptOn(key) {
+			delete(own.VolumeData, key)
+		} else if holder, inside := volumeHolder(spaces, space, key); holder != nil || len(inside) > 0 {
+			log.Info("volume not deleted, it is also in use by another space", "space_id", space.Id, "space_name", space.Name, "volume", data.RealName(key))
+			delete(own.VolumeData, key)
+		}
+	}
+	return &own, nil
 }
 
 // volumesElsewhere reports whether data's volume can't be one other has, being
@@ -295,7 +339,7 @@ func realPath(key string, data model.SpaceVolume) string {
 func RecoverSpaceVolumes(space *model.Space, template *model.Template, user *model.User, variables map[string]interface{}) error {
 	var kept []string
 	for key := range space.VolumeData {
-		if model.IsKept(key) {
+		if model.IsKept(key) && !model.IsKeptOn(key) {
 			kept = append(kept, key)
 		}
 	}

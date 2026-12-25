@@ -313,6 +313,54 @@ func NodeOffline(nodeId string) bool {
 	return node == nil || node.GetObservedState() != gossip.NodeAlive
 }
 
+// SpaceServerLost reports whether a space is on another server that is offline
+// or out of the cluster.
+func SpaceServerLost(space *model.Space) bool {
+	elsewhere, nodeId := ShouldForwardToNode(space.NodeId)
+	return elsewhere && NodeOffline(nodeId)
+}
+
+// SpaceServerLostError is the error to give the user when a space can't be
+// started as SpaceServerLost.
+func SpaceServerLostError(nodeId string) error {
+	return &NodeForwardError{http.StatusLocked, fmt.Sprintf("the space is on %s: wait for it to come back, or edit the space to choose another server, where it starts without what was on its volumes", lostServer(nodeId))}
+}
+
+// VolumeServerLostError is SpaceServerLostError for a volume.
+func VolumeServerLostError(nodeId string) error {
+	return &NodeForwardError{http.StatusLocked, fmt.Sprintf("the volume is on %s: wait for it to come back, or edit the volume to choose another server, where it starts empty", lostServer(nodeId))}
+}
+
+// SpaceStillRunningError is the error to give the user when a space can't be
+// moved from a lost server as its agent still answers: it would run twice, and
+// what is done in it there would be left behind.
+func SpaceStillRunningError(nodeId string) error {
+	name, _ := lostServerName(nodeId)
+	return &NodeForwardError{http.StatusLocked, fmt.Sprintf("the space is still running on server %s, though knot there is offline: start knot on it again, or shut that machine down before choosing another server", name)}
+}
+
+func lostServer(nodeId string) string {
+	name, known := lostServerName(nodeId)
+	if known {
+		return fmt.Sprintf("server %s, which is offline", name)
+	}
+	return fmt.Sprintf("server %s, which is no longer in the cluster", name)
+}
+
+// lostServerName returns a server's name, or its ID when it has none or has
+// left the cluster, and whether it is in the cluster.
+func lostServerName(nodeId string) (name string, known bool) {
+	if transport := GetTransport(); transport != nil {
+		if node := transport.GetNodeByIDString(nodeId); node != nil {
+			if name := node.Metadata.GetString("hostname"); name != "" {
+				return name, true
+			}
+			return nodeId, true
+		}
+	}
+	return nodeId, false
+}
+
 // ShouldForwardToNode checks if a request should be forwarded to another node
 func ShouldForwardToNode(nodeId string) (bool, string) {
 	if nodeId == "" {

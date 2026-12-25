@@ -42,6 +42,13 @@ type host struct {
 	volumes    map[string]bool
 	asked      int
 	made       int
+	down       bool // its Docker answers with a failure
+}
+
+func (h *host) fail(down bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.down = down
 }
 
 func newHost(t *testing.T, name string) *host {
@@ -68,6 +75,10 @@ func (h *host) serve(w http.ResponseWriter, r *http.Request) {
 		if v != nil {
 			json.NewEncoder(w).Encode(v)
 		}
+	}
+	if h.down {
+		answer(500, map[string]string{"message": "not up yet"})
+		return
 	}
 	path := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1.41/"), "/")
 	switch {

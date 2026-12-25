@@ -413,6 +413,10 @@ func HandleVolumeStart(w http.ResponseWriter, r *http.Request) {
 			volume.NodeId = nodeId
 		}
 		if shouldForward, nodeId := service.ShouldForwardToNode(volume.NodeId); shouldForward {
+			if service.NodeOffline(nodeId) && !service.IsForwarded(r) {
+				service.WriteForwardError(w, r, service.VolumeServerLostError(nodeId))
+				return
+			}
 			if err := service.ForwardToNode(w, r, nodeId); err != nil {
 				service.WriteForwardError(w, r, err)
 			}
@@ -496,8 +500,11 @@ func HandleVolumeStop(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Forward to the node where the volume is running (NodeId set for volumes started after cluster support was added)
+	serverLost := false
 	if volume.NodeId != "" {
-		if shouldForward, nodeId := service.ShouldForwardToNode(volume.NodeId); shouldForward {
+		shouldForward, nodeId := service.ShouldForwardToNode(volume.NodeId)
+		serverLost = shouldForward && service.NodeOffline(nodeId) && !service.IsForwarded(r)
+		if shouldForward && !serverLost {
 			if err := service.ForwardToNode(w, r, nodeId); err != nil {
 				service.WriteForwardError(w, r, err)
 			}
@@ -528,7 +535,11 @@ func HandleVolumeStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	err = service.GetContainerService().DeleteVolume(volume)
+	// On a server that is offline or gone only the record can be changed, so
+	// that the volume can be deleted, or edited to start on another
+	if !serverLost {
+		err = service.GetContainerService().DeleteVolume(volume)
+	}
 	if err != nil && !strings.Contains(err.Error(), "volume not found") {
 		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
 		return

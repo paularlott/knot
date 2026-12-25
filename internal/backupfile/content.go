@@ -193,8 +193,11 @@ func (c *Content) Open(sha string) (io.ReadCloser, int64, error) {
 	return &decrypter{f: f, r: bufio.NewReaderSize(f, sealedChunk), aead: aead, sha: sha, left: info.Size() - int64(contentHeader)}, size, nil
 }
 
+// ErrDamaged is returned when content in the backup does not decrypt.
+var ErrDamaged = errors.New("does not decrypt: wrong key, or it is damaged")
+
 func damaged(sha string) error {
-	return fmt.Errorf("the backup's copy of %s does not decrypt: wrong key, or it is damaged", sha[:12])
+	return fmt.Errorf("the backup's copy of %s %w", sha[:12], ErrDamaged)
 }
 
 // decrypter reads encrypted content, a chunk at a time.

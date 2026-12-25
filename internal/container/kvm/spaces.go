@@ -404,6 +404,15 @@ func spaceDomain(space *model.Space, domain string) (string, error) {
 			return domain + "-" + space.Id, nil
 		}
 	}
+	kept, err := container.KeptSpaces()
+	if err != nil {
+		return "", fmt.Errorf("failed to check the machines kept here: %w", err)
+	}
+	for _, other := range kept {
+		if other.Id != space.Id && other.ContainerId == domain {
+			return domain + "-" + space.Id, nil
+		}
+	}
 	return domain, nil
 }
 

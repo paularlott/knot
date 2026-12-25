@@ -5234,6 +5234,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "423":
+          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -5306,6 +5308,8 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "423":
+          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
@@ -10948,6 +10952,9 @@ components:
         node_hostname:
           type: string
           description: The hostname of the node assigned to host the space.
+        node_offline:
+          type: boolean
+          description: True when that node is offline or no longer in the cluster; left out otherwise. The space can then be moved to another node by updating its selected_node_id, whatever its template allows, once its agent no longer answers, and starts there without what was on its volumes or disk. That is kept on the node it left, if it comes back, until the space is deleted, and is used again if the space is moved back.
         restricted:
           type: boolean
           description: Whether restrictions have been added to the space, see the restrictions endpoint.
@@ -11236,7 +11243,7 @@ components:
         selected_node_id:
           type: string
           format: uuid
-          description: The ID of the node to run the space on, or empty for auto-select.
+          description: The ID of the node to run the space on, or empty for auto-select. On an update, a space that has been started only moves when its template allows it and it is stopped, or when its node is offline or no longer in the cluster and its agent no longer answers.
         ip_address:
           type: string
           description: KVM only. The VM's static IP, chosen from the template's network range. Optional at create (the space cannot start until one is set); settable and changeable while the space is stopped, applied at the next boot. Ignored for other platforms.
@@ -11601,6 +11608,9 @@ components:
         node_hostname:
           type: string
           description: The hostname of the node assigned to host the space.
+        node_offline:
+          type: boolean
+          description: True when that node is offline or no longer in the cluster; left out otherwise. The space can then be moved to another node by updating its selected_node_id, whatever its template allows, once its agent no longer answers, and starts there without what was on its volumes or disk. That is kept on the node it left, if it comes back, until the space is deleted, and is used again if the space is moved back.
         ip_address:
           type: string
           description: KVM spaces only. The VM's static IP address.
