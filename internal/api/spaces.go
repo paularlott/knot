@@ -267,7 +267,7 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 	} else {
 		space, err = db.GetSpaceByName(user.Id, spaceId)
 	}
-	if err != nil {
+	if err != nil || space.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("space %s not found", spaceId)})
 		return
 	}
@@ -601,6 +601,10 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+		return
+	}
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
@@ -760,6 +764,10 @@ func HandleSpaceStop(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+		return
+	}
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
@@ -841,6 +849,10 @@ func HandleSpaceRestart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.WithError(err).Error("HandleSpaceRestart")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 
@@ -949,6 +961,10 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.WithError(err).Error("HandleUpdateSpace:")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
@@ -1221,6 +1237,10 @@ func HandleSetSpaceCustomField(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+		return
+	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
 	// A restricted space updates only the fields its template lists.
@@ -1283,6 +1303,10 @@ func HandleGetSpaceCustomField(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.WithError(err).Error("HandleGetSpaceCustomField:")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
@@ -1446,6 +1470,10 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.WithError(err).Error("HandleSpaceTransfer:")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
@@ -1659,6 +1687,10 @@ func HandleSpaceAddShare(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+		return
+	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
 	// If user doesn't own the space and doesn't have manage permission then 404
@@ -1750,6 +1782,10 @@ func HandleSpaceRemoveShare(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		log.WithError(err).Error("HandleSpaceRemoveShare:")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations

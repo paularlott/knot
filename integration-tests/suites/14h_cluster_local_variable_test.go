@@ -82,17 +82,21 @@ func TestClusterLocalVariable(t *testing.T) {
 			t.Fatalf("%s has %+v, want the value %q", who, got, want)
 		}
 	}
-	// The record itself, which is read by its id though it is not listed, comes
-	// without the name and value.
+	// Another zone and a leaf can't read it, nor its name. An ordinary variable
+	// made after it shows that they have heard.
 	withheld := func(when, id string) {
 		t.Helper()
+		marker, code, err := a.Client.CreateTemplateVar(z.ctx, &apiclient.TemplateVarValue{Name: uniqueVarName("it_marker"), Value: "seen"})
+		if err != nil {
+			t.Fatalf("create a marker: %v (status %d)", err, code)
+		}
 		for who, u := range outside {
-			var got *apiclient.TemplateVarValue
-			if !waitForCond(60, func() bool {
-				got, _, _ = u.Client.GetTemplateVar(z.ctx, id)
-				return got != nil && got.Name == id
-			}) || got.Value != "" || listed(u, id) {
-				t.Fatalf("%s, %s has %+v, listed %v; want it withheld", when, who, got, listed(u, id))
+			if !waitForCond(60, func() bool { return listed(u, marker) }) {
+				t.Fatalf("%s, %s hasn't heard", when, who)
+			}
+			code := 0
+			if !waitForCond(60, func() bool { _, code, _ = u.Client.GetTemplateVar(z.ctx, id); return code == 404 }) || listed(u, id) {
+				t.Fatalf("%s, %s answers %d, listed %v; want it withheld", when, who, code, listed(u, id))
 			}
 		}
 	}
@@ -157,7 +161,7 @@ func TestClusterLocalVariable(t *testing.T) {
 				gaps <- missing
 				return
 			case <-time.After(20 * time.Millisecond):
-				if v, _, err := b.Client.GetTemplateVar(z.ctx, id); err == nil && v.Name != name {
+				if v, code, err := b.Client.GetTemplateVar(z.ctx, id); code == 404 || (err == nil && v.Name != name) {
 					missing++
 				}
 			}

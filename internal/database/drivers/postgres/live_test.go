@@ -869,3 +869,23 @@ func saveLiveSpace(db *PostgresDriver, id, name string, altNames ...string) erro
 	space.Name, space.IsDeleted = name, false
 	return db.SaveSpace(space, nil)
 }
+
+// A deleted variable isn't found by its name, nor hides a new one of that name.
+func TestLiveTemplateVarByName(t *testing.T) {
+	db := newLiveDriver(t)
+	old := model.NewTemplateVar("NAME", nil, false, "old", false, false, "u1")
+	old.IsDeleted = true
+	if err := db.SaveTemplateVar(old); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetTemplateVarByName("NAME"); err == nil {
+		t.Errorf("the deleted variable was found: %v", got.Id)
+	}
+	now := model.NewTemplateVar("NAME", nil, false, "new", false, false, "u1")
+	if err := db.SaveTemplateVar(now); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := db.GetTemplateVarByName("NAME"); err != nil || got.Id != now.Id {
+		t.Errorf("found %v, %v, want the new variable", got, err)
+	}
+}

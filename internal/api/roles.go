@@ -72,8 +72,8 @@ func HandleUpdateRole(w http.ResponseWriter, r *http.Request) {
 	db := database.GetInstance()
 
 	role, err = db.GetRole(roleId)
-	if err != nil {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || role.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Role not found"})
 		return
 	}
 
@@ -180,8 +180,8 @@ func HandleDeleteRole(w http.ResponseWriter, r *http.Request) {
 
 	db := database.GetInstance()
 	role, err := db.GetRole(roleId)
-	if err != nil {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || role.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Role not found"})
 		return
 	}
 

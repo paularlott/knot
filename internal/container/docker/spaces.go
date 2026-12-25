@@ -86,6 +86,9 @@ type containerHostConfig struct {
 	Memory        int64                    `json:"Memory,omitempty" msgpack:"Memory,omitempty"`
 	NanoCPUs      int64                    `json:"NanoCpus,omitempty" msgpack:"NanoCpus,omitempty"`
 	RestartPolicy restartPolicy            `json:"RestartPolicy" msgpack:"RestartPolicy"`
+	AutoRemove    bool                     `json:"AutoRemove,omitempty" msgpack:"AutoRemove,omitempty"`
+	ReadOnly      bool                     `json:"ReadonlyRootfs,omitempty" msgpack:"ReadonlyRootfs,omitempty"`
+	Mounts        []mount                  `json:"Mounts,omitempty" msgpack:"Mounts,omitempty"`
 }
 
 type containerCreateRequest struct {
@@ -95,6 +98,10 @@ type containerCreateRequest struct {
 	Cmd          []string            `json:"Cmd,omitempty" msgpack:"Cmd,omitempty"`
 	ExposedPorts map[string]struct{} `json:"ExposedPorts,omitempty" msgpack:"ExposedPorts,omitempty"`
 	HostConfig   containerHostConfig `json:"HostConfig" msgpack:"HostConfig"`
+	User         string              `json:"User,omitempty" msgpack:"User,omitempty"`
+	WorkingDir   string              `json:"WorkingDir,omitempty" msgpack:"WorkingDir,omitempty"`
+	Entrypoint   []string            `json:"Entrypoint,omitempty" msgpack:"Entrypoint,omitempty"`
+	Healthcheck  *healthcheck        `json:"Healthcheck,omitempty" msgpack:"Healthcheck,omitempty"`
 }
 
 type containerCreateResponse struct {
@@ -833,7 +840,7 @@ func (c *DockerClient) CreateSpaceVolumes(user *model.User, template *model.Temp
 		}
 		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(data.Id, c.emptyAsRoot(space), inside...); err != nil {
 				c.Logger.WithError(err).Error("deleting managed path", "path", volName)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -894,7 +901,7 @@ func (c *DockerClient) DeleteSpaceVolumes(space *model.Space) error {
 		}
 		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(data.Id, c.emptyAsRoot(space), inside...); err != nil {
 				c.Logger.WithError(err).Error("deleting managed path", "path", volName)
 				if firstErr == nil {
 					firstErr = err
@@ -956,9 +963,10 @@ func (c *DockerClient) CleanupSpaceArtifacts(space *model.Space) error {
 	for volName, data := range space.VolumeData {
 		if data.Type == container.ManagedPathType {
 			c.Logger.Debug("cleaning migrated space path", "space_id", space.Id, "path", volName)
-			if err := container.DeleteMovedPath(data.Id); err != nil {
+			if err := container.DeleteMovedPath(data.Id, c.emptyAsRoot(space)); err != nil {
 				return err
 			}
+			delete(space.VolumeData, volName)
 			continue
 		}
 

@@ -79,7 +79,7 @@ func (db *RedisDbDriver) GetTemplateVarByName(name string) (*model.TemplateVar, 
 	}
 
 	for _, templateVar := range templateVars {
-		if templateVar.Name == name {
+		if templateVar.Name == name && !templateVar.IsDeleted {
 			return templateVar, nil
 		}
 	}

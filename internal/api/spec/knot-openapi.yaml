@@ -6951,6 +6951,8 @@ paths:
           $ref: "#/components/responses/unauthorized"
         "403":
           $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
         "500":
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]

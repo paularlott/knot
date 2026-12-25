@@ -626,7 +626,7 @@ func (c *AppleClient) CreateSpaceVolumes(user *model.User, template *model.Templ
 		}
 		if data.Type == container.ManagedPathType {
 			c.logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(data.Id, nil, inside...); err != nil {
 				c.logger.WithError(err).Error("deleting managed path", "path", volName)
 				if cleanupErr == nil {
 					cleanupErr = err
@@ -698,7 +698,7 @@ func (c *AppleClient) DeleteSpaceVolumes(space *model.Space) error {
 		}
 		if data.Type == container.ManagedPathType {
 			c.logger.Debug("deleting path", "path", volName)
-			if err := container.DeleteManagedPath(data.Id, inside...); err != nil {
+			if err := container.DeleteManagedPath(data.Id, nil, inside...); err != nil {
 				c.logger.WithError(err).Error("deleting managed path", "path", volName)
 				if firstErr == nil {
 					firstErr = err
@@ -823,9 +823,10 @@ func (c *AppleClient) CleanupSpaceArtifacts(space *model.Space) error {
 	for volName, data := range space.VolumeData {
 		if data.Type == container.ManagedPathType {
 			c.logger.Debug("cleaning migrated space path", "space_id", space.Id, "path", volName)
-			if err := container.DeleteMovedPath(data.Id); err != nil {
+			if err := container.DeleteMovedPath(data.Id, nil); err != nil {
 				return err
 			}
+			delete(space.VolumeData, volName)
 			continue
 		}
 

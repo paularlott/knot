@@ -100,7 +100,7 @@ func HandleUpdateTemplateVar(w http.ResponseWriter, r *http.Request) {
 		// Lookup by name
 		templateVar, err = db.GetTemplateVarByName(templateVarId)
 	}
-	if err != nil {
+	if err != nil || templateVar.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "template variable not found"})
 		return
 	}
@@ -247,8 +247,8 @@ func HandleDeleteTemplateVar(w http.ResponseWriter, r *http.Request) {
 		// Lookup by name
 		templateVar, err = db.GetTemplateVarByName(templateVarId)
 	}
-	if err != nil {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
+	if err != nil || templateVar.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "template variable not found"})
 		return
 	}
 
@@ -256,6 +256,7 @@ func HandleDeleteTemplateVar(w http.ResponseWriter, r *http.Request) {
 
 	// Delete the template variable
 	templateVar.IsDeleted = true
+	templateVar.Value = "" // the record is kept for days
 	templateVar.UpdatedAt = hlc.Now()
 	templateVar.UpdatedUserId = user.Id
 	err = db.SaveTemplateVar(templateVar)
@@ -300,7 +301,7 @@ func HandleGetTemplateVar(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if templateVar == nil {
+	if templateVar == nil || templateVar.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Template variable not found"})
 		return
 	}

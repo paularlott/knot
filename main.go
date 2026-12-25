@@ -28,6 +28,7 @@ import (
 	command_stack "github.com/paularlott/knot/command/stack"
 	command_templates "github.com/paularlott/knot/command/templates"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/log"
 
 	"github.com/paularlott/cli"
@@ -39,6 +40,9 @@ func main() {
 	// Started through sudo as the root helper for an agent script's
 	// become=True provisioning steps: serve it and exit, before anything else.
 	become.ServeIfHelper()
+
+	// Started in a container to empty a deleted space's folder.
+	container.ServeIfEmptyingFolder()
 
 	// A process spawned by scriptling as a plugin peer runs the plugin
 	// server instead of the CLI or the desktop.

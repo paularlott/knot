@@ -543,11 +543,7 @@ func (c *KVMClient) destroyDomain(ctx context.Context, domain string) error {
 	// domain name is sanitized on create so it cannot traverse paths.
 	spaceDir := filepath.Join(imagesDir(), sanitizeDomainName(domain))
 	c.removeSpacePools(ctx, spaceDir)
-	if err := os.RemoveAll(spaceDir); err != nil && !os.IsNotExist(err) {
-		return err
-	}
-
-	return nil
+	return container.DeletePermitted(spaceDir, nil, nil, func() error { return os.RemoveAll(spaceDir) })
 }
 
 // removeSpacePools destroys and undefines the libvirt storage pools that
@@ -653,7 +649,7 @@ func (c *KVMClient) CleanupSpaceArtifacts(space *model.Space) error {
 	if err := c.undefineDomain(ctx, space.ContainerId); err != nil {
 		return err
 	}
-	return container.DeleteMovedPath(filepath.Join(imagesDir(), sanitizeDomainName(space.ContainerId)))
+	return container.DeleteMovedPath(filepath.Join(imagesDir(), sanitizeDomainName(space.ContainerId)), nil)
 }
 
 func (c *KVMClient) ListRunningSpaceRuntimeRefs() (map[string]bool, error) {

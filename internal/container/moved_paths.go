@@ -27,8 +27,9 @@ const movedPathWait = 10 * time.Second
 // DeleteMovedPath deletes the folder path of a space that has moved to another
 // server, which may be using it if it is on storage they share. So it is left
 // unless it is known to be on a local disk, and so is all that is mounted inside
-// it, with the folders leading there.
-func DeleteMovedPath(path string) error {
+// it, with the folders leading there. What knot has no right to delete goes with
+// emptyAsRoot, if that isn't nil; see DeletePermitted.
+func DeleteMovedPath(path string, emptyAsRoot EmptyAsRoot) error {
 	path, err := ResolveManagedPath(path)
 	if err != nil {
 		return err
@@ -79,12 +80,12 @@ func DeleteMovedPath(path string) error {
 	}
 
 	if found.link {
-		return os.Remove(path) // the link alone, as when a space is deleted
+		return DeletePermitted(path, nil, nil, func() error { return os.Remove(path) }) // the link alone, as when a space is deleted
 	}
 	if err := validateManagedPathDelete(found.real); err != nil {
 		return err
 	}
-	return removeAround(found.real, mounts)
+	return DeletePermitted(found.real, emptyAsRoot, nil, func() error { return removeAround(found.real, mounts) })
 }
 
 // removeAround deletes dir, except for mounts and the folders leading to them.

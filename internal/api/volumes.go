@@ -73,7 +73,7 @@ func HandleUpdateVolume(w http.ResponseWriter, r *http.Request) {
 		volume, err = db.GetVolumeByName(volumeId)
 	}
 
-	if err != nil {
+	if err != nil || volume.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "volume not found"})
 		return
 	}
@@ -229,7 +229,7 @@ func HandleDeleteVolume(w http.ResponseWriter, r *http.Request) {
 		volume, err = db.GetVolumeByName(volumeId)
 	}
 
-	if err != nil {
+	if err != nil || volume.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "volume not found"})
 		return
 	}
@@ -284,7 +284,7 @@ func HandleGetVolume(w http.ResponseWriter, r *http.Request) {
 		volume, err = db.GetVolumeByName(volumeId)
 	}
 
-	if err != nil || volume == nil {
+	if err != nil || volume == nil || volume.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "volume not found"})
 		return
 	}
@@ -393,7 +393,7 @@ func HandleVolumeStart(w http.ResponseWriter, r *http.Request) {
 		volume, err = db.GetVolumeByName(volumeId)
 	}
 
-	if err != nil {
+	if err != nil || volume.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "volume not found"})
 		return
 	}
@@ -494,7 +494,7 @@ func HandleVolumeStop(w http.ResponseWriter, r *http.Request) {
 		volume, err = db.GetVolumeByName(volumeId)
 	}
 
-	if err != nil {
+	if err != nil || volume.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "volume not found"})
 		return
 	}

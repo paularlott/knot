@@ -52,7 +52,7 @@ func HandleDeleteToken(w http.ResponseWriter, r *http.Request) {
 	user := r.Context().Value("user").(*model.User)
 
 	token, err := db.GetToken(tokenId)
-	if err != nil || token.UserId != user.Id {
+	if err != nil || token.UserId != user.Id || token.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("token %s not found", tokenId)})
 		return
 	}
@@ -154,7 +154,7 @@ func HandleUpdateToken(w http.ResponseWriter, r *http.Request) {
 	db := database.GetInstance()
 
 	token, err := db.GetToken(tokenId)
-	if err != nil || token.UserId != user.Id {
+	if err != nil || token.UserId != user.Id || token.IsDeleted {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: fmt.Sprintf("token %s not found", tokenId)})
 		return
 	}

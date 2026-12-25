@@ -83,7 +83,7 @@ func (db *PostgresDriver) GetTemplateVars() ([]*model.TemplateVar, error) {
 func (db *PostgresDriver) GetTemplateVarByName(name string) (*model.TemplateVar, error) {
 	var templateVars []*model.TemplateVar
 
-	err := db.read("templatevars", &templateVars, nil, "name = ?", name)
+	err := db.read("templatevars", &templateVars, nil, "name = ? AND is_deleted = FALSE", name)
 	if err != nil {
 		return nil, err
 	}
