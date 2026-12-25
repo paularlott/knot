@@ -53,7 +53,7 @@ export KNOT_TEST_CONTAINER_HOST=host.containers.internal   # the host's own addr
 export KNOT_TEST_DOCKER_CACHE=docker.io                    # the Podman API pulls without the CLI's registry login
 ```
 
-Where Podman's default `pasta` networking can't be torn down ("rootless netns: kill network process: permission denied", seen on Ubuntu), stopping a space fails and it can't be deleted: run the API service with slirp4netns instead, for it alone, `CONTAINERS_CONF_OVERRIDE` naming a file holding `[network]` / `default_rootless_network_cmd = "slirp4netns"`. Test spaces of dedicated servers are left running when the run ends, as the final prune uses the `docker` command: remove them with `podman rm -f $(podman ps -aq --filter name=^admin-it-)`.
+Where Podman's default `pasta` networking can't be torn down ("rootless netns: kill network process: permission denied", seen on Ubuntu), stopping a space fails and it can't be deleted: run the API service with slirp4netns instead, for it alone, `CONTAINERS_CONF_OVERRIDE` naming a file holding `[network]` / `default_rootless_network_cmd = "slirp4netns"`.
 
 ## How a run works
 
@@ -67,6 +67,11 @@ reapers while later tests run; a test's own server waits for its reapers
 before it stops, so that no volumes stay behind. Feature areas that need their own boot-time
 configuration (chat, TOTP) or their own servers (cluster, leaf) boot them
 inside their tests.
+
+Every container the tests make has `KNOT_INTEGRATION_TEST=1` in its
+environment. A run starts and ends by removing the containers that have it, so
+those of an interrupted run go, and those of another run on the same host too;
+no other container is touched. `KNOT_TEST_KEEP=1` skips this.
 
 ## What each test proves
 

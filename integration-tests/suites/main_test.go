@@ -90,12 +90,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	// Interrupted runs can leave space containers behind (the server does
+	// Interrupted runs can leave containers behind (the server does
 	// API-driven cleanup only on a clean shutdown); a leftover container
 	// with the same name blocks new deployments.
 	if !cfg.Keep {
-		harness.PruneTestContainers("-it-")
-		harness.PruneTestContainersByImage(cfg.ImageRef())
+		harness.PruneTestContainers()
 	}
 
 	// Shared server for most suites. Feature areas that need their own
@@ -198,8 +197,7 @@ func cleanup() {
 		server.Stop()
 	}
 	if !cfg.Keep {
-		harness.PruneTestContainers("it-")
-		harness.PruneTestContainers("-it-")
+		harness.PruneTestContainers()
 	}
 }
 

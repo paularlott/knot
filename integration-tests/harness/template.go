@@ -47,7 +47,8 @@ func (o TemplateOptions) imageRef(cfg *Config) string {
 
 // TemplateJobYAML renders the docker container spec for a knot-ubuntu space.
 // The knot env block mirrors what the spec wizard injects so the in-container
-// entrypoint can fetch the agent from the server under test.
+// entrypoint can fetch the agent from the server under test. ContainerMarker
+// has PruneTestContainers remove the space's container if it is left behind.
 func TemplateJobYAML(cfg *Config, opts TemplateOptions) string {
 	job := fmt.Sprintf(`image: %s
 environment:
@@ -58,7 +59,8 @@ environment:
   - KNOT_LOGLEVEL=info
   - KNOT_USE_TLS=false
   - TZ=${{ .user.timezone }}
-`, opts.imageRef(cfg))
+  - %s
+`, opts.imageRef(cfg), ContainerMarker)
 
 	for _, e := range opts.ExtraEnv {
 		job += "  - " + e + "\n"
