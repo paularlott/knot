@@ -370,7 +370,7 @@ func TestClusterLostServerReturns(t *testing.T) {
 		return err
 	}
 	read := func(u *harness.User, name string) string {
-		out, _ := harness.TryRunCommand(u.Client, spaces[name], 20, "sh", "-c", "cat ~/kept || echo none")
+		out, _ := harness.TryRunCommand(u.Client, spaces[name], 20, "sh", "-c", "cat ~/kept 2>/dev/null || echo none")
 		lines := strings.Fields(out)
 		if len(lines) == 0 {
 			return ""
