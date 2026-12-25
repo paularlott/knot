@@ -99,7 +99,9 @@ type SpaceInfo struct {
 	Healthy         bool              `json:"healthy" msgpack:"healthy"`
 	HealthKnown     bool              `json:"health_known" msgpack:"health_known"`
 	NodeHostname    string            `json:"node_hostname" msgpack:"node_hostname"`
-	IPAddress       string            `json:"ip_address,omitempty" msgpack:"ip_address,omitempty"`
+	// NodeOffline says that server is offline or no longer in the cluster.
+	NodeOffline bool   `json:"node_offline,omitempty" msgpack:"node_offline,omitempty"`
+	IPAddress   string `json:"ip_address,omitempty" msgpack:"ip_address,omitempty"`
 	// Exclusive pool-member lease, set while the member is held (or its
 	// lease has ended but in-flight work is still draining).
 	LeaseId                 string               `json:"lease_id,omitempty" msgpack:"lease_id,omitempty"`
@@ -197,14 +199,16 @@ type SpaceDefinition struct {
 	IsRemote        bool   `json:"is_remote" msgpack:"is_remote"`
 	// Exclusive pool-member lease, set while the member is held (or its
 	// lease has ended but in-flight work is still draining).
-	LeaseId        string              `json:"lease_id,omitempty" msgpack:"lease_id,omitempty"`
-	LeaseExpiresAt *time.Time          `json:"lease_expires_at,omitempty" msgpack:"lease_expires_at,omitempty"`
-	NodeId         string              `json:"node_id" msgpack:"node_id"`
-	NodeHostname   string              `json:"node_hostname" msgpack:"node_hostname"`
-	IPAddress      string              `json:"ip_address,omitempty" msgpack:"ip_address,omitempty"` // KVM spaces: the VM's static IP
-	Stack          string              `json:"stack" msgpack:"stack"`
-	StackPrefix    string              `json:"stack_prefix" msgpack:"stack_prefix"`
-	ResourceUsage  *SpaceResourceUsage `json:"resource_usage,omitempty" msgpack:"resource_usage,omitempty"`
+	LeaseId        string     `json:"lease_id,omitempty" msgpack:"lease_id,omitempty"`
+	LeaseExpiresAt *time.Time `json:"lease_expires_at,omitempty" msgpack:"lease_expires_at,omitempty"`
+	NodeId         string     `json:"node_id" msgpack:"node_id"`
+	NodeHostname   string     `json:"node_hostname" msgpack:"node_hostname"`
+	// NodeOffline says that server is offline or no longer in the cluster.
+	NodeOffline   bool                `json:"node_offline,omitempty" msgpack:"node_offline,omitempty"`
+	IPAddress     string              `json:"ip_address,omitempty" msgpack:"ip_address,omitempty"` // KVM spaces: the VM's static IP
+	Stack         string              `json:"stack" msgpack:"stack"`
+	StackPrefix   string              `json:"stack_prefix" msgpack:"stack_prefix"`
+	ResourceUsage *SpaceResourceUsage `json:"resource_usage,omitempty" msgpack:"resource_usage,omitempty"`
 }
 
 type SpaceResourceUsage struct {

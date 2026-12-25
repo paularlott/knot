@@ -8,6 +8,7 @@ import (
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/health"
 	"github.com/paularlott/knot/internal/spaceconn"
 	"github.com/paularlott/knot/internal/sse"
 	"github.com/paularlott/knot/internal/util/validate"
@@ -223,6 +224,7 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 
 	// The volumes are the ones stored, as a start may have made some since
 	// space was read, unless it moves to another node. They follow its name.
+	before := *existing
 	if space.NodeId != existing.NodeId {
 		existing.VolumeData = space.VolumeData
 	}
@@ -230,10 +232,22 @@ func (s *SpaceService) UpdateSpace(space *model.Space, user *model.User) error {
 		return err
 	}
 
+	// Moved from a server that is offline or gone, which can't say it stopped
+	fields := []string{"Name", "Description", "TemplateId", "NodeId", "Shell", "IconURL", "AltNames", "CustomFields", "StartupScriptId", "DependsOn", "Stack", "StackPrefix", "ContainerId", "VolumeData", "UpdatedAt"}
+	serverLost := space.NodeId != before.NodeId && SpaceServerLost(&before)
+	if serverLost {
+		space.IsDeployed, space.IsPending = false, false
+		fields = append(fields, "IsDeployed", "IsPending")
+	}
+
 	// Save to database
 	db := database.GetInstance()
-	if err := db.SaveSpace(space, []string{"Name", "Description", "TemplateId", "NodeId", "Shell", "IconURL", "AltNames", "CustomFields", "StartupScriptId", "DependsOn", "Stack", "StackPrefix", "ContainerId", "VolumeData", "UpdatedAt"}); err != nil {
+	if err := db.SaveSpace(space, fields); err != nil {
 		return fmt.Errorf("failed to save space: %v", err)
+	}
+	if serverLost {
+		health.Delete(space.Id)
+		CheckSpaceLifecycleEvents(&before, space)
 	}
 
 	// Gossip the space and notify SSE clients

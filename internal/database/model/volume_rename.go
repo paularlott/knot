@@ -47,6 +47,38 @@ func (v VolumeDataMap) Keep(key string) {
 	}
 }
 
+// keptOnPrefix starts the keys that say, each with a node's ID, that what the
+// space had there was left when it was moved off that node because it was
+// offline or gone, and is kept on it. They name no volume of the space's.
+const keptOnPrefix = keptPrefix + "node:"
+
+// IsKeptOn reports whether key is one that says a node keeps what is there.
+func IsKeptOn(key string) bool { return strings.HasPrefix(key, keptOnPrefix) }
+
+// KeptOn reports whether the node keeps what the space had there.
+func (v VolumeDataMap) KeptOn(nodeId string) bool {
+	_, ok := v[keptOnPrefix+nodeId]
+	return ok
+}
+
+// Moved returns the volume data of a space that leaves a node: none, but for
+// which nodes keep what it had there. With lost this node does too.
+func (v VolumeDataMap) Moved(nodeId string, lost bool) VolumeDataMap {
+	moved := VolumeDataMap{}
+	for key, data := range v {
+		if IsKeptOn(key) {
+			moved[key] = data
+		}
+	}
+	if lost {
+		moved[keptOnPrefix+nodeId] = SpaceVolume{Id: nodeId, Namespace: "_node", Type: "node"}
+	}
+	return moved
+}
+
+// UsedAgain removes the entry that says the node keeps what is there.
+func (v VolumeDataMap) UsedAgain(nodeId string) { delete(v, keptOnPrefix+nodeId) }
+
 // specVolume is a volume or path a template's volume spec names.
 type specVolume struct {
 	key       string // its key in a space's volume data

@@ -138,13 +138,23 @@
           <select class="form-field" name="node" id="node"
             :value="formData.selected_node_id"
             @change="formData.selected_node_id = $event.target.value">
-            <option value="">Auto-select</option>
+            <template x-if="offlineNode">
+              <option :value="offlineNode.id" :selected="offlineNode.id === formData.selected_node_id" x-text="offlineNode.name"></option>
+            </template>
+            <template x-if="canAutoSelectNode()">
+              <option value="" :selected="formData.selected_node_id === ''">Auto-select</option>
+            </template>
             <template x-for="node in availableNodes" :key="node.node_id">
               <option :value="node.node_id" :selected="node.node_id === formData.selected_node_id" x-text="formatNodeLabel(node)"></option>
             </template>
           </select>
-          <div class="description" x-show="!assignedNodeUnavailable()">The node where this space will run. Auto-select chooses the node with the least load.</div>
-          <div class="description" x-show="assignedNodeUnavailable()" x-cloak>The assigned node is no longer available. Choose a live node or use Auto-select to reassign this space.</div>
+          <div class="description" x-show="!assignedNodeUnavailable() && !offlineNode">The node where this space will run. Auto-select chooses the node with the least load.</div>
+          <template x-if="offlineNode">
+            <div class="mt-2 rounded p-2 text-sm bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200" role="note">
+              This space's node is offline. If it will be back, leave the space on it. On another node the space starts without what was on its volumes or disk: that is kept on the offline node until the space is deleted, and is there again if the space is moved back.
+            </div>
+          </template>
+          <div class="description" x-show="assignedNodeUnavailable() && !offlineNode" x-cloak>The assigned node is no longer available. Choose a live node or use Auto-select to reassign this space.</div>
         </div>
         <div data-advanced x-show="!isManual && canSetSpaceStartupScript" x-cloak x-data="autocompleterScript()" data-parent-var-group="formData" data-parent-variable="startup_script_id" @refresh-autocompleter.window="refresh()" x-id="['dropdown']">
           <label for="startup_script_id" class="form-label">User Startup Script</label>

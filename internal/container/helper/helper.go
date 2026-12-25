@@ -82,7 +82,11 @@ func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *mod
 		return err
 	}
 
-	return containerClient.CleanupSpaceArtifacts(space)
+	own, err := service.OwnVolumes(space)
+	if err != nil {
+		return err
+	}
+	return containerClient.CleanupSpaceArtifacts(own)
 }
 
 func (h *Helper) ListRunningSpaceRuntimeRefs(template *model.Template, spaces []*model.Space) (map[string]bool, error) {
@@ -207,6 +211,11 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 
 	// Create volumes
 	startlog.Info(space.Id, "Preparing volumes")
+	if err = useKept(containerClient, space, template, user, vars); err != nil {
+		log.WithError(err).Error("StartSpace")
+		startlog.Error(space.Id, "Couldn't take up what this server kept of the space: %v", err)
+		return err
+	}
 	err = containerClient.CreateSpaceVolumes(user, template, space, vars)
 	if err != nil {
 		log.WithError(err).Error("StartSpace")
@@ -387,8 +396,12 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 			return
 		}
 
-		// If not a manual space then we have to do additional checks and clean up
-		if !template.IsManual() {
+		// If not a manual space then we have to do additional checks and clean up.
+		// What is on another server, asked of this one only when that is
+		// offline or gone, can't be removed here, where the same names are
+		// something else's: that server does it if it is back.
+		elsewhere, _ := service.ShouldForwardToNode(space.NodeId)
+		if !template.IsManual() && !elsewhere {
 			containerClient, err := h.createClient(template.Platform)
 			if err != nil {
 				logger.WithError(err).Error("failed to create container client")
@@ -488,6 +501,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 
 		// Delete the agent state if present
 		agent_server.RemoveSession(space.Id)
+		h.SettleKept(space.Id)
 
 		logger.Info("deleted space", "space_id", space.Id)
 	}()
@@ -513,6 +527,15 @@ func (h *Helper) CleanupOnBoot() {
 	if err != nil {
 		logger.WithError(err).Fatal("failed to get spaces")
 		return
+	}
+
+	// What was left of spaces that moved while this server was down
+	if kept, err := container.KeptSpaces(); err != nil {
+		logger.WithError(err).Error("failed to get what is kept of spaces that moved")
+	} else {
+		for _, space := range kept {
+			h.SettleKept(space.Id)
+		}
 	}
 
 	templateCache := make(map[string]*model.Template)
@@ -605,6 +628,14 @@ func (h *Helper) CleanupOnBoot() {
 			continue
 		}
 
+		if space.IsPending && space.IsDeployed && template.IsNodeRuntime() {
+			logger.Info("found space pending stop, stopping...", "space_name", space.Name)
+			if err := finishPendingStop(containerClient, space, running); err != nil {
+				logger.WithError(err).Error("failed to stop space pending stop", "space_name", space.Name)
+			}
+			continue
+		}
+
 		if space.IsPending && space.IsDeployed && running {
 			logger.Info("found space  pending stop with live runtime, stopping...", "space_name", space.Name)
 			h.StopSpace(space)
@@ -626,6 +657,18 @@ func (h *Helper) CleanupOnBoot() {
 	}
 
 	logger.Info("finished cleaning spaces...")
+}
+
+// finishPendingStop stops a space that this server was stopping when it went
+// down. The space may have been moved to another server since, which what is
+// recorded here must not beat.
+func finishPendingStop(client container.ContainerManager, space *model.Space, running bool) error {
+	if running {
+		if err := client.StopSpaceRuntime(space); err != nil {
+			return err
+		}
+	}
+	return spaceutil.MarkOldSpaceStopped(space)
 }
 
 // ShutdownScriptTimeout bounds how long StopSpace/RestartSpace wait for a

@@ -80,3 +80,46 @@ func waitReported(ctx context.Context, spaceId string) *Session {
 		}
 	}
 }
+
+// agentAnswerWait is how long AgentAnswers gives an agent to answer.
+var agentAnswerWait = 5 * time.Second
+
+// AgentAnswers reports whether the space's agent is connected to this server
+// and answers, so the space is running wherever it is. The session of one that
+// doesn't, as when its host died, is dropped.
+func AgentAnswers(ctx context.Context, space *model.Space) bool {
+	session, _ := WaitForSession(ctx, space)
+	if session == nil {
+		if session = GetSession(space.Id); session == nil {
+			return false
+		}
+	}
+
+	answer := make(chan bool, 1)
+	go func() { answer <- session.Ping() }()
+	timeout := time.NewTimer(agentAnswerWait)
+	defer timeout.Stop()
+	select {
+	case ok := <-answer:
+		if ok {
+			return true
+		}
+	case <-timeout.C:
+	}
+	removeSession(space.Id, session, false, false) // ends a ping still waiting
+	return false
+}
+
+// LeaveLostServer readies space to be moved off its server, which is offline or
+// gone (service.SpaceServerLost), before NodeId is changed: what it has there is
+// marked as kept, for that server to leave alone if it comes back. While the
+// space's agent answers it is still in use there, and an error for the user is
+// returned with space unchanged.
+func LeaveLostServer(ctx context.Context, space *model.Space) error {
+	if AgentAnswers(ctx, space) {
+		return service.SpaceStillRunningError(space.NodeId)
+	}
+	space.ContainerId = ""
+	space.VolumeData = space.VolumeData.Moved(space.NodeId, true)
+	return nil
+}

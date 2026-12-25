@@ -122,6 +122,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 		}
 
 		s.NodeHostname = api_utils.NodeHostname(space.NodeId, localNodeId)
+		s.NodeOffline = !s.IsRemote && service.SpaceServerLost(space)
 
 		s.Stack = space.Stack
 		s.StackPrefix = space.StackPrefix
@@ -294,7 +295,7 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 
 	// API-specific logic for checking if space can be deleted
 	cfg := config.GetServerConfig()
-	if space.IsDeployed || space.IsPending || space.IsDeleting || (space.Zone != "" && space.Zone != cfg.Zone) {
+	if space.IsDeployed || space.IsPending || deleteUnderWay(space) || (space.Zone != "" && space.Zone != cfg.Zone) {
 		rest.WriteResponse(http.StatusLocked, w, r, ErrorResponse{Error: "space cannot be deleted"})
 		return
 	}
@@ -320,6 +321,27 @@ func HandleDeleteSpace(w http.ResponseWriter, r *http.Request) {
 	service.GetContainerService().DeleteSpace(space)
 
 	w.WriteHeader(http.StatusOK)
+}
+
+// deleteUnderWay reports whether a space is being deleted. Its server does it,
+// so if that is lost the delete must be asked for again.
+func deleteUnderWay(space *model.Space) bool {
+	return space.IsDeleting && !service.SpaceServerLost(space)
+}
+
+// refuseServerLost answers a request to start or restart a space whose server
+// is offline or gone, and reports whether it is.
+func refuseServerLost(w http.ResponseWriter, r *http.Request, space *model.Space, user *model.User) bool {
+	// A forwarded request may have got here before the space's new record
+	if service.IsForwarded(r) || !service.SpaceServerLost(space) {
+		return false
+	}
+	if user.Id != space.UserId && !space.IsSharedWith(user.Id) && !user.HasPermission(model.PermissionManageSpaces) {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+		return true
+	}
+	service.WriteForwardError(w, r, service.SpaceServerLostError(space.NodeId))
+	return true
 }
 
 func removeBlankAndDuplicates(names []model.AltNameEntry, primary string) []model.AltNameEntry {
@@ -543,6 +565,10 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	}
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
+
+	if refuseServerLost(w, r, space, user) {
+		return
+	}
 
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
@@ -777,6 +803,10 @@ func HandleSpaceRestart(w http.ResponseWriter, r *http.Request) {
 
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
+	if refuseServerLost(w, r, space, user) {
+		return
+	}
+
 	// Check if request should be forwarded to another node
 	if shouldForward, nodeId := service.ShouldForwardToNode(space.NodeId); shouldForward {
 		if err := service.ForwardToNode(w, r, nodeId); err != nil {
@@ -993,8 +1023,26 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 	nodeChanged := false
 	var cleanupSpace *model.Space
 
-	if template.IsLocalContainer() {
-		canChangeNode := space.TemplateHash == "" ||
+	// With its server offline or gone, a space may be moved whatever the
+	// template and its record say, but only to a server that is named: what
+	// was on its volumes stays behind.
+	serverLost := template.IsNodeRuntime() && request.SelectedNodeId != "" && !space.IsDeleting && service.SpaceServerLost(space)
+
+	if serverLost && request.SelectedNodeId != space.NodeId {
+		// Only knot may be down there, with the space still in use
+		left := *space
+		if err := agent_server.LeaveLostServer(r.Context(), &left); err != nil {
+			service.WriteForwardError(w, r, err)
+			return
+		}
+		// That may have taken a few seconds
+		if serverLost = service.SpaceServerLost(space); serverLost {
+			*space = left
+		}
+	}
+
+	if template.IsLocalContainer() || serverLost {
+		canChangeNode := serverLost || space.TemplateHash == "" ||
 			(template.AllowNodeMigration && !space.IsDeployed && !space.IsPending)
 		previousNodeId := space.NodeId
 		if request.SelectedNodeId != space.NodeId {
@@ -1009,7 +1057,7 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 			}
 			space.NodeId = nodeId
 			nodeChanged = previousNodeId != nodeId
-			if nodeChanged && template.AllowNodeMigration && space.TemplateHash != "" {
+			if nodeChanged && !serverLost && template.AllowNodeMigration && space.TemplateHash != "" {
 				cleanupSpace = &model.Space{
 					Id:          space.Id,
 					UserId:      space.UserId,
@@ -1023,7 +1071,7 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 					cleanupSpace.VolumeData[volumeName] = volume
 				}
 				space.ContainerId = ""
-				space.VolumeData = make(model.VolumeDataMap)
+				space.VolumeData = space.VolumeData.Moved(previousNodeId, service.SpaceServerLost(cleanupSpace))
 			}
 		}
 	}
@@ -1834,7 +1882,8 @@ func startStack(stackName string, user *model.User) error {
 				continue
 			}
 			fs := fresh[s.Id]
-			if fs.IsPending {
+			// What a lost server was doing never ends: starting it says so
+			if fs.IsPending && !service.SpaceServerLost(fs) {
 				continue
 			}
 			ready := true
@@ -2028,10 +2077,15 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 }
 
 // stackStartStatus is the status for a failed stack start: 400 for a start
-// refused for what a space's template says, 500 otherwise.
+// refused for what a space's template says, 423 for a space on a server that
+// is offline or gone, 500 otherwise.
 func stackStartStatus(err error) int {
 	if service.IsStartRefused(err) {
 		return http.StatusBadRequest
+	}
+	var forward *service.NodeForwardError
+	if errors.As(err, &forward) && forward.Status == http.StatusLocked {
+		return http.StatusLocked
 	}
 	return http.StatusInternalServerError
 }
@@ -2053,7 +2107,7 @@ func deleteStack(stackName string, user *model.User) error {
 
 	// Validate every space up front so we don't partially mutate a stack.
 	for _, space := range spaces {
-		if space.IsDeployed || space.IsPending || space.IsDeleting {
+		if space.IsDeployed || space.IsPending || deleteUnderWay(space) {
 			return fmt.Errorf("space %q cannot be deleted (stop the stack first)", space.Name)
 		}
 		if space.Zone != "" && space.Zone != cfg.Zone {

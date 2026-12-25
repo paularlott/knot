@@ -263,6 +263,7 @@ func GetSpaceDetails(spaceId string, user *model.User) (*apiclient.SpaceDefiniti
 		IsRemote:           isRemote,
 		NodeId:             space.NodeId,
 		NodeHostname:       nodeHostname,
+		NodeOffline:        !isRemote && service.SpaceServerLost(space),
 		IPAddress:          space.IPAddress,
 		Healthy:            healthy,
 		HealthKnown:        healthKnown,

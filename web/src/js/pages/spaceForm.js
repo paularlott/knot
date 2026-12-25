@@ -87,8 +87,15 @@ window.spaceForm = function (
     availableNodes: [],
     loadingNodes: false,
     keepNodeSelectionVisible: false,
+    // The node the space is on when it is offline or gone: the space may
+    // then be moved whatever its template says.
+    offlineNode: null,
 
     canEditNodeSelection() {
+      return this.offlineNode !== null || this.canAutoSelectNode();
+    },
+
+    canAutoSelectNode() {
       return (
         !this.isManual &&
         // KVM spaces are pinned to their node's disk — the node is chosen at
@@ -344,6 +351,9 @@ window.spaceForm = function (
           this.formData.is_pending = space.is_pending;
           this.formData.has_ever_started = space.has_ever_started;
           this.formData.selected_node_id = space.node_id || "";
+          if (space.node_offline) {
+            this.offlineNode = { id: space.node_id, name: space.node_hostname === "Offline Remote Node" ? space.node_hostname : space.node_hostname + " (offline)" };
+          }
           this.formData.startup_script_id = space.startup_script_id || "";
           this.formData.depends_on = space.depends_on || [];
           this.dependencyTargetZone = space.zone || "";

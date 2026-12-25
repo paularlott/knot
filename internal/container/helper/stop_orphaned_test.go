@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
@@ -91,6 +92,36 @@ func TestStopOrphaned(t *testing.T) {
 				t.Errorf("lock held %d, still to refuse %d", l.held, l.refuse)
 			}
 		})
+	}
+}
+
+// A stop that a server hadn't finished when it went down is finished when it
+// is back, without beating a move made since; one that fails is left.
+func TestFinishPendingStop(t *testing.T) {
+	for _, tc := range []struct {
+		running bool
+		fail    int
+	}{{true, 0}, {false, 0}, {true, 1}} {
+		e := newExitedTest(t)
+		f := &stoppingRuntime{fakeRuntime: e.fake, fail: tc.fail}
+		id := e.space(func(s *model.Space) { s.IsPending, s.UpdatedAt = true, hlc.Now() })
+		moved := hlc.Now()
+		before, _ := database.GetInstance().GetSpace(id)
+		space := *before
+		err := finishPendingStop(f, &space, tc.running)
+		after, _ := database.GetInstance().GetSpace(id)
+		if tc.fail > 0 {
+			if err == nil || !after.IsDeployed || after.UpdatedAt != before.UpdatedAt {
+				t.Errorf("failed stop: %v, deployed %v", err, after.IsDeployed)
+			}
+			continue
+		}
+		if err != nil || after.IsDeployed || after.IsPending || !after.UpdatedAt.After(before.UpdatedAt) || !moved.After(after.UpdatedAt) {
+			t.Errorf("running %v: %v, deployed %v, pending %v, updated %v, before %v, moved %v", tc.running, err, after.IsDeployed, after.IsPending, after.UpdatedAt, before.UpdatedAt, moved)
+		}
+		if (len(f.stopped) == 1) != tc.running {
+			t.Errorf("running %v: stopped %v", tc.running, f.stopped)
+		}
 	}
 }
 

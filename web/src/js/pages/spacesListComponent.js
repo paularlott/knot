@@ -7,6 +7,7 @@ import { focus } from "../focus.js";
 // Display order of space states when sorting by status: the ones needing
 // attention first, then running, then stopped.
 const STATUS_RANK = {
+  offline: 0,
   unhealthy: 0,
   starting: 1,
   stopping: 2,
@@ -37,6 +38,7 @@ function timeMs(value) {
 function spaceStatusKey(s) {
   if (!s) return "stopped";
   if (s.is_deleting) return "deleting";
+  if (s.node_offline && (s.is_pending || s.is_deployed)) return "offline";
   if (s.is_pending) return s.is_deployed ? "stopping" : "starting";
   if (s.is_deployed) return s.health_known && !s.healthy ? "unhealthy" : "running";
   return "stopped";
@@ -1071,6 +1073,7 @@ window.spacesListComponent = function (
       target.note = space.note;
       target.zone = space.zone;
       target.node_hostname = space.node_hostname;
+      target.node_offline = space.node_offline === true;
       target.has_code_server = space.has_code_server;
       target.has_ssh = space.has_ssh;
       target.has_terminal = space.has_terminal;
@@ -1133,6 +1136,7 @@ window.spacesListComponent = function (
     statusClass(s) {
       switch (spaceStatusKey(s)) {
         case "running": return "text-green-700 dark:text-green-400";
+        case "offline":
         case "unhealthy":
         case "deleting": return "text-red-700 dark:text-red-300";
         case "starting":
@@ -1211,6 +1215,7 @@ window.spacesListComponent = function (
         case "stopping": return "Stopping";
         case "starting": return "Starting";
         case "unhealthy": return "Unhealthy";
+        case "offline": return "Host offline";
         case "running": return "Running";
         default: return s && s.platform === "manual" ? "Not connected" : "Stopped";
       }
@@ -1230,8 +1235,13 @@ window.spacesListComponent = function (
       }
       if (platform && this.platformBadge(s).label) parts.push(this.platformBadge(s).label);
       if (template && s.template_name) parts.push(s.template_name);
-      if (s.node_hostname) parts.push(s.node_hostname);
+      if (s.node_hostname) parts.push(this.hostText(s));
       return parts.join(" · ");
+    },
+    hostText(s) {
+      // A node that has left the cluster is named "Offline Remote Node".
+      const known = s.node_hostname !== "Offline Remote Node";
+      return s.node_hostname + (s.node_offline && known ? " (offline)" : "");
     },
     // "1m 05s" since the current start began.
     startingElapsed(s) {
