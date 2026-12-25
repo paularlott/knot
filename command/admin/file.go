@@ -9,6 +9,7 @@ import (
 	"os"
 	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -19,6 +20,7 @@ import (
 	"github.com/paularlott/knot/internal/backupfile"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/util"
+	"golang.org/x/net/http/httpguts"
 )
 
 // FileCmd is knot admin file: working with file storage backups and checking
@@ -62,8 +64,32 @@ func (o *backupObject) attrs() apiclient.FileAttrs {
 	}
 	if mode, ok := apiclient.ParseFileMode(o.Meta); ok {
 		attrs.Mode = mode
+		if strings.HasSuffix(o.Key, "/") {
+			attrs.Mode |= os.ModeDir // a folder's marker
+		}
 	}
 	return attrs
+}
+
+// nfsInoMeta is the metadata an NFS server keeps a file's inode number in.
+const nfsInoMeta = "nfs-ino"
+
+// restoreMeta is the metadata the file is restored with, and the names of any
+// that an upload, which sends it in headers, can't carry. The inode number is
+// left out: the file that had it may since have moved, and still has it.
+func (o *backupObject) restoreMeta() (meta map[string]string, left []string) {
+	meta = map[string]string{}
+	for k, v := range o.Meta {
+		switch {
+		case k == nfsInoMeta:
+		case !httpguts.ValidHeaderFieldName(k) || !httpguts.ValidHeaderFieldValue(v):
+			left = append(left, strconv.Quote(k))
+		default:
+			meta[k] = v
+		}
+	}
+	sort.Strings(left)
+	return meta, left
 }
 
 var encryptKeyFlag = &cli.StringFlag{
@@ -418,6 +444,9 @@ The files are written as the user the command connects as, who needs the Manage 
 					switch outcome {
 					case "restored":
 						restored++
+						if _, left := o.restoreMeta(); len(left) > 0 {
+							note("%s: restored without its metadata %s, which can't be sent", o.Key, strings.Join(left, ", "))
+						}
 						fmt.Printf("%s -> %s:%s (%s)\n", o.Key, dest.Name, dst, humanBytes(o.Size))
 					case "exists":
 						exists++
@@ -475,15 +504,12 @@ func restoreFile(ctx context.Context, client *apiclient.ApiClient, content *back
 		}
 		defer f.Close()
 	}
-	put := client.PutFileObjectIfAbsent
-	if overwrite {
-		put = client.PutFileObject
-	}
+	meta, _ := o.restoreMeta()
 	var err error
 	if f == nil {
-		_, err = put(ctx, bucket, key, nil, 0, o.ContentType, o.attrs())
+		_, err = client.PutFileObjectAttrs(ctx, bucket, key, nil, 0, o.ContentType, o.attrs(), meta, !overwrite)
 	} else {
-		_, err = put(ctx, bucket, key, f, o.Size, o.ContentType, o.attrs())
+		_, err = client.PutFileObjectAttrs(ctx, bucket, key, f, o.Size, o.ContentType, o.attrs(), meta, !overwrite)
 	}
 	switch {
 	case err == nil:

@@ -68,10 +68,9 @@ The check needs the Manage File Storage permission; --from-backup also needs the
 		}
 
 		// Content no server holds comes from the backup.
-		var restored, held int
-		var notInBackup []string
+		restored := &restoredContent{}
 		if backup != "" && report.Found[filestore.FsckMissingContent]+report.Found[filestore.FsckCorruptContent] > 0 {
-			restored, held, notInBackup = restoreContent(ctx, client, backup, key)
+			restored = restoreContent(ctx, client, backup, key)
 			// What that put right is looked for, not counted: the backup can
 			// hold content no file uses any more. The notes are the new
 			// check's, as the first one's were written before the restore.
@@ -92,11 +91,7 @@ The check needs the Manage File Storage permission; --from-backup also needs the
 		} else {
 			printFsck(report, opts)
 			if backup != "" {
-				fmt.Printf("From the backup: %d contents restored, %d already held", restored, held)
-				if len(notInBackup) > 0 {
-					fmt.Printf(", %d not in the backup", len(notInBackup))
-				}
-				fmt.Println()
+				fmt.Printf("From the backup: %d contents restored, %d already held%s\n", restored.uploaded, restored.held, restored.failures())
 			}
 		}
 		if n := report.Unresolved(); n > 0 {

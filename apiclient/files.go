@@ -709,6 +709,12 @@ func (c *ApiClient) PutFileObjectMeta(ctx context.Context, bucket, key string, b
 	return c.putFileObjectCond(ctx, bucket, key, body, size, contentType, FileAttrs{}, false, "", meta)
 }
 
+// PutFileObjectAttrs is PutFileObject, or with ifAbsent PutFileObjectIfAbsent,
+// that also sends other metadata, for which attrs win.
+func (c *ApiClient) PutFileObjectAttrs(ctx context.Context, bucket, key string, body io.Reader, size int64, contentType string, attrs FileAttrs, meta map[string]string, ifAbsent bool) (*FileObjectInfo, error) {
+	return c.putFileObjectCond(ctx, bucket, key, body, size, contentType, attrs, ifAbsent, "", meta)
+}
+
 func (c *ApiClient) putFileObjectCond(ctx context.Context, bucket, key string, body io.Reader, size int64, contentType string, attrs FileAttrs, ifAbsent bool, ifMatch string, meta map[string]string) (*FileObjectInfo, error) {
 
 	headers := map[string]string{"Content-Type": contentType}
