@@ -448,6 +448,19 @@ func TestStartExitedTakesTheLock(t *testing.T) {
 	}
 }
 
+// A zone may get its leader, and so its locks, long after this server started.
+func TestStartExitedWaitsForTheLock(t *testing.T) {
+	e := newExitedTest(t)
+	e.giveUp = 20 * time.Millisecond
+	id := e.space(nil)
+	prev := service.GetTransport()
+	l := &lockingTransport{refuse: 50}
+	service.SetTransport(l)
+	t.Cleanup(func() { service.SetTransport(prev) })
+	e.run(context.Background())
+	e.wantStarted(id)
+}
+
 // The record of a space that can't be started again may be old, with the
 // cluster not reached: marking it stopped must not make it newer than what
 // another server recorded since, or a space deleted there would come back.

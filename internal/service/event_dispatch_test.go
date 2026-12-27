@@ -347,6 +347,59 @@ func TestReplayPendingReprocessesOnLeadershipChange(t *testing.T) {
 	}
 }
 
+// A server that starts while the zone has a leader records its first events
+// without anyone knowing. The leader delivers them when they reach it with the
+// in-flight state, and only once.
+func TestLeaderDeliversEventsItMissed(t *testing.T) {
+	restoreTransport(t)
+	restoreJSONRPCCaller(t)
+	SetTransport(&fakeTransport{leader: false})
+	var hooks atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hooks.Add(1) }))
+	defer srv.Close()
+	rc := &recordingCaller{}
+	SetJSONRPCCaller(rc.call)
+	server := func() *EventDispatcher {
+		d := newTestDispatcher()
+		subscribeTestMethod(d)
+		d.sinkCache = []*model.EventSink{webhookSink("hook", srv.URL, "")}
+		return d
+	}
+	env := subEnvelope("e1", "user-1")
+	starting := server()
+	starting.Dispatch(env)
+	received := func() []*InFlightEntry { // a copy, as from another server
+		entry := *starting.entry("e1", "")
+		return []*InFlightEntry{&entry}
+	}
+
+	server().MergeInFlight(received()) // on another follower
+	time.Sleep(20 * time.Millisecond)
+	if hooks.Load() != 0 || rc.count() != 0 {
+		t.Fatal("a follower delivered the event")
+	}
+
+	ft := &fakeTransport{leader: true}
+	SetTransport(ft)
+	leader := server()
+	leader.MergeInFlight(received())
+	waitFor(t, func() bool { return ft.doneCount("e1") == 1 })
+	leader.MergeInFlight(received())
+	leader.Dispatch(env) // the event itself arriving late
+
+	// Nor is one repeated that came to the leader first
+	env = subEnvelope("e2", "user-1")
+	starting.recordInFlight(env, "")
+	leader.Dispatch(env)
+	entry := *starting.entry("e2", "")
+	leader.MergeInFlight([]*InFlightEntry{&entry})
+	waitFor(t, func() bool { return ft.doneCount("e2") >= 1 })
+	time.Sleep(20 * time.Millisecond)
+	if hooks.Load() != 2 || rc.count() != 2 {
+		t.Fatalf("webhook calls = %d, method calls = %d, want 2 and 2", hooks.Load(), rc.count())
+	}
+}
+
 // ---------------------------------------------------------------------------
 // Multi-server, single zone: in-flight state converges across peers
 // ---------------------------------------------------------------------------

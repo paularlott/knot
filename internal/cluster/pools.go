@@ -225,9 +225,9 @@ func (c *Cluster) handlePoolLease(sender *gossip.Node, packet *gossip.Packet) er
 	return nil
 }
 
+// IsLeader reports whether this server leads its zone. In cluster mode that is
+// for the election alone to say, so no server does until one is elected; a
+// server outside a cluster always leads.
 func (c *Cluster) IsLeader() bool {
-	if c.election == nil || !c.electionRunning {
-		return true
-	}
-	return c.election.IsLeader()
+	return c.election == nil || c.election.IsLeader()
 }

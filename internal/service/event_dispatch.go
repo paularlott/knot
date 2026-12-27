@@ -204,19 +204,7 @@ func (d *EventDispatcher) ReplayPending() {
 		seen[entry.EventId] = true
 		delete(d.processed, entry.EventId)
 		delete(d.jsonrpcDelivered, entry.EventId)
-		pending = append(pending, &EventEnvelope{
-			EventId:   entry.EventId,
-			EventType: entry.EventType,
-			SpaceId:   entry.SpaceId,
-			UserId:    entry.UserId,
-			Payload:   entry.Payload,
-			Ts:        entry.Version,
-			Actor: EventActor{
-				Id:       entry.ActorId,
-				Username: entry.ActorName,
-				Kind:     entry.ActorKind,
-			},
-		})
+		pending = append(pending, entry.envelope())
 	}
 	d.mu.Unlock()
 
@@ -228,6 +216,23 @@ func (d *EventDispatcher) ReplayPending() {
 
 	for _, envelope := range pending {
 		d.deliverEvent(envelope)
+	}
+}
+
+// envelope returns the event an in-flight entry was recorded for.
+func (e *InFlightEntry) envelope() *EventEnvelope {
+	return &EventEnvelope{
+		EventId:   e.EventId,
+		EventType: e.EventType,
+		SpaceId:   e.SpaceId,
+		UserId:    e.UserId,
+		Payload:   e.Payload,
+		Ts:        e.Version,
+		Actor: EventActor{
+			Id:       e.ActorId,
+			Username: e.ActorName,
+			Kind:     e.ActorKind,
+		},
 	}
 }
 
@@ -654,7 +659,11 @@ func (d *EventDispatcher) MarkEventDone(eventId string) {
 
 // MergeInFlight merges incoming in-flight records from gossip. Entries with
 // a newer HLC version overwrite local copies; entries we don't have are added.
+// The leader delivers those that never reached it: a server records its events
+// without telling anyone while it isn't in touch with the zone, as when it
+// starts.
 func (d *EventDispatcher) MergeInFlight(entries []*InFlightEntry) {
+	var missed []*EventEnvelope
 	d.mu.Lock()
 	for _, incoming := range entries {
 		key := inFlightKey(incoming.EventId, incoming.SinkId)
@@ -664,9 +673,21 @@ func (d *EventDispatcher) MergeInFlight(entries []*InFlightEntry) {
 			}
 		} else {
 			d.inFlight[key] = incoming
+			// Without a sink it is a follower's record of the whole event.
+			if _, seen := d.processed[incoming.EventId]; !seen && incoming.SinkId == "" && incoming.Status == "pending" {
+				missed = append(missed, incoming.envelope())
+			}
 		}
 	}
 	d.mu.Unlock()
+
+	// A server that isn't the leader yet has them for ReplayPending.
+	if transport := GetTransport(); len(missed) == 0 || transport == nil || !transport.IsLeader() {
+		return
+	}
+	for _, envelope := range missed {
+		d.deliverEvent(envelope)
+	}
 }
 
 // GetEntriesForGossip returns all in-flight entries, including tombstoned
