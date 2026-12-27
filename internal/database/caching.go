@@ -87,6 +87,15 @@ type cachingDriver struct {
 	sessions SessionStorage
 
 	mu sync.Mutex
+	// writes counts the changes made to each kind of record. A read that
+	// misses the cache notes its kind's count and stores what it got only if
+	// the count is still the same: the database may have been read before a
+	// change whose eviction has already been, and what was read would then be
+	// served until it expired. The count goes up with the eviction, after the
+	// write, which also evicts anything stored while the write was going on.
+	writes struct {
+		templates, poolMembers, poolDefs, users, tokens, groups uint64
+	}
 	// templates by id; nameToID and the list are derived and cleared
 	// wholesale on any template write (template writes are rare admin
 	// operations, so a full clear beats tracking renames).
@@ -184,6 +193,7 @@ func (d *cachingDriver) GetTemplate(id string) (*model.Template, error) {
 		delete(d.templates, id)
 		ok = false
 	}
+	seen := d.writes.templates
 	d.mu.Unlock()
 
 	if ok {
@@ -198,8 +208,10 @@ func (d *cachingDriver) GetTemplate(id string) (*model.Template, error) {
 	stored := copyTemplate(template)
 
 	d.mu.Lock()
-	d.templates[id] = &templateCacheEntry{template: stored, expires: d.now().Add(cacheTTL)}
-	d.nameToID[template.Name] = id
+	if d.writes.templates == seen {
+		d.templates[id] = &templateCacheEntry{template: stored, expires: d.now().Add(cacheTTL)}
+		d.nameToID[template.Name] = id
+	}
 	d.mu.Unlock()
 
 	return copyTemplate(template), nil
@@ -217,6 +229,7 @@ func (d *cachingDriver) GetTemplateByName(name string) (*model.Template, error) 
 			entry = nil
 		}
 	}
+	seen := d.writes.templates
 	d.mu.Unlock()
 
 	if entry != nil {
@@ -231,8 +244,10 @@ func (d *cachingDriver) GetTemplateByName(name string) (*model.Template, error) 
 	stored := copyTemplate(template)
 
 	d.mu.Lock()
-	d.templates[template.Id] = &templateCacheEntry{template: stored, expires: d.now().Add(cacheTTL)}
-	d.nameToID[template.Name] = template.Id
+	if d.writes.templates == seen {
+		d.templates[template.Id] = &templateCacheEntry{template: stored, expires: d.now().Add(cacheTTL)}
+		d.nameToID[template.Name] = template.Id
+	}
 	d.mu.Unlock()
 
 	return copyTemplate(template), nil
@@ -245,6 +260,7 @@ func (d *cachingDriver) GetTemplates() ([]*model.Template, error) {
 		d.templateList = nil
 		list = nil
 	}
+	seen := d.writes.templates
 	d.mu.Unlock()
 
 	if list != nil {
@@ -262,12 +278,14 @@ func (d *cachingDriver) GetTemplates() ([]*model.Template, error) {
 
 	storedList := make([]*model.Template, len(templates))
 	d.mu.Lock()
-	for i, t := range templates {
-		storedList[i] = copyTemplate(t)
-		d.templates[t.Id] = &templateCacheEntry{template: storedList[i], expires: d.now().Add(cacheTTL)}
-		d.nameToID[t.Name] = t.Id
+	if d.writes.templates == seen {
+		for i, t := range templates {
+			storedList[i] = copyTemplate(t)
+			d.templates[t.Id] = &templateCacheEntry{template: storedList[i], expires: d.now().Add(cacheTTL)}
+			d.nameToID[t.Name] = t.Id
+		}
+		d.templateList = &templateCacheListEntry{templates: storedList, expires: d.now().Add(cacheTTL)}
 	}
-	d.templateList = &templateCacheListEntry{templates: storedList, expires: d.now().Add(cacheTTL)}
 	d.mu.Unlock()
 
 	out := make([]*model.Template, len(templates))
@@ -280,6 +298,7 @@ func (d *cachingDriver) GetTemplates() ([]*model.Template, error) {
 func (d *cachingDriver) SaveTemplate(template *model.Template, updateFields []string) error {
 	err := d.DbDriver.SaveTemplate(template, updateFields)
 	d.mu.Lock()
+	d.writes.templates++
 	delete(d.templates, template.Id)
 	d.nameToID = make(map[string]string)
 	d.templateList = nil
@@ -290,6 +309,7 @@ func (d *cachingDriver) SaveTemplate(template *model.Template, updateFields []st
 func (d *cachingDriver) DeleteTemplate(template *model.Template) error {
 	err := d.DbDriver.DeleteTemplate(template)
 	d.mu.Lock()
+	d.writes.templates++
 	delete(d.templates, template.Id)
 	d.nameToID = make(map[string]string)
 	d.templateList = nil
@@ -308,6 +328,7 @@ func (d *cachingDriver) GetSpacesByPoolId(poolId string) ([]*model.Space, error)
 		delete(d.poolMembers, poolId)
 		ok = false
 	}
+	seen := d.writes.poolMembers
 	d.mu.Unlock()
 
 	if ok {
@@ -322,9 +343,11 @@ func (d *cachingDriver) GetSpacesByPoolId(poolId string) ([]*model.Space, error)
 	stored := copySpaces(spaces)
 
 	d.mu.Lock()
-	d.poolMembers[poolId] = &poolCacheEntry{spaces: stored, expires: d.now().Add(cacheTTL)}
-	for _, s := range stored {
-		d.poolBySpace[s.Id] = poolId
+	if d.writes.poolMembers == seen {
+		d.poolMembers[poolId] = &poolCacheEntry{spaces: stored, expires: d.now().Add(cacheTTL)}
+		for _, s := range stored {
+			d.poolBySpace[s.Id] = poolId
+		}
 	}
 	d.mu.Unlock()
 
@@ -336,6 +359,7 @@ func (d *cachingDriver) GetSpacesByPoolId(poolId string) ([]*model.Space, error)
 // a pool list was cached) is authoritative for where the space used to
 // live; together the two cover moves between pools and removal from one.
 func (d *cachingDriver) invalidateSpacePool(space *model.Space) {
+	d.writes.poolMembers++
 	poolIds := make(map[string]bool)
 	if space.PoolId != "" {
 		poolIds[space.PoolId] = true
@@ -382,6 +406,7 @@ func (d *cachingDriver) GetPoolDefinitionByName(userId, name string) (*model.Poo
 		delete(d.poolDefs, key)
 		ok = false
 	}
+	seen := d.writes.poolDefs
 	d.mu.Unlock()
 
 	if ok {
@@ -397,7 +422,9 @@ func (d *cachingDriver) GetPoolDefinitionByName(userId, name string) (*model.Poo
 	stored := *pool
 
 	d.mu.Lock()
-	d.poolDefs[key] = &poolDefCacheEntry{pool: &stored, expires: d.now().Add(cacheTTL)}
+	if d.writes.poolDefs == seen {
+		d.poolDefs[key] = &poolDefCacheEntry{pool: &stored, expires: d.now().Add(cacheTTL)}
+	}
 	d.mu.Unlock()
 
 	poolCopy := *pool
@@ -407,6 +434,8 @@ func (d *cachingDriver) GetPoolDefinitionByName(userId, name string) (*model.Poo
 func (d *cachingDriver) SavePoolDefinition(pool *model.PoolDefinition, updateFields []string) error {
 	err := d.DbDriver.SavePoolDefinition(pool, updateFields)
 	d.mu.Lock()
+	d.writes.poolDefs++
+	d.writes.poolMembers++
 	d.poolDefs = make(map[string]*poolDefCacheEntry)
 	if pool != nil {
 		delete(d.poolMembers, pool.Id)
@@ -418,6 +447,8 @@ func (d *cachingDriver) SavePoolDefinition(pool *model.PoolDefinition, updateFie
 func (d *cachingDriver) DeletePoolDefinition(pool *model.PoolDefinition) error {
 	err := d.DbDriver.DeletePoolDefinition(pool)
 	d.mu.Lock()
+	d.writes.poolDefs++
+	d.writes.poolMembers++
 	d.poolDefs = make(map[string]*poolDefCacheEntry)
 	delete(d.poolMembers, pool.Id)
 	d.mu.Unlock()
@@ -517,6 +548,7 @@ func (d *cachingDriver) getUserEntry(id string) *userCacheEntry {
 func (d *cachingDriver) GetUser(id string) (*model.User, error) {
 	d.mu.Lock()
 	entry := d.getUserEntry(id)
+	seen := d.writes.users
 	d.mu.Unlock()
 
 	if entry != nil {
@@ -532,9 +564,11 @@ func (d *cachingDriver) GetUser(id string) (*model.User, error) {
 	now := d.now()
 
 	d.mu.Lock()
-	d.users[id] = &userCacheEntry{user: stored, expires: now.Add(userIdleTTL), hardExpires: now.Add(userMaxLifetime)}
-	if user.Username != "" {
-		d.userByName[user.Username] = id
+	if d.writes.users == seen {
+		d.users[id] = &userCacheEntry{user: stored, expires: now.Add(userIdleTTL), hardExpires: now.Add(userMaxLifetime)}
+		if user.Username != "" {
+			d.userByName[user.Username] = id
+		}
 	}
 	d.mu.Unlock()
 
@@ -551,6 +585,7 @@ func (d *cachingDriver) GetUserByUsername(username string) (*model.User, error) 
 			delete(d.userByName, username)
 		}
 	}
+	seen := d.writes.users
 	d.mu.Unlock()
 
 	if entry != nil {
@@ -566,9 +601,11 @@ func (d *cachingDriver) GetUserByUsername(username string) (*model.User, error) 
 	now := d.now()
 
 	d.mu.Lock()
-	d.users[user.Id] = &userCacheEntry{user: stored, expires: now.Add(userIdleTTL), hardExpires: now.Add(userMaxLifetime)}
-	if user.Username != "" {
-		d.userByName[user.Username] = user.Id
+	if d.writes.users == seen {
+		d.users[user.Id] = &userCacheEntry{user: stored, expires: now.Add(userIdleTTL), hardExpires: now.Add(userMaxLifetime)}
+		if user.Username != "" {
+			d.userByName[user.Username] = user.Id
+		}
 	}
 	d.mu.Unlock()
 
@@ -576,6 +613,7 @@ func (d *cachingDriver) GetUserByUsername(username string) (*model.User, error) 
 }
 
 func (d *cachingDriver) invalidateUser(userId string) {
+	d.writes.users++
 	delete(d.users, userId)
 	d.userByName = make(map[string]string)
 }
@@ -630,6 +668,7 @@ func (d *cachingDriver) GetTokensForUser(userId string) ([]*model.Token, error) 
 		delete(d.userTokens, userId)
 		entry = nil
 	}
+	seen := d.writes.tokens
 	d.mu.Unlock()
 	if entry != nil {
 		return copyTokens(entry.tokens), nil
@@ -640,7 +679,9 @@ func (d *cachingDriver) GetTokensForUser(userId string) ([]*model.Token, error) 
 		return tokens, err
 	}
 	d.mu.Lock()
-	d.userTokens[userId] = &tokenCacheEntry{tokens: copyTokens(tokens), expires: d.now().Add(tokenTTL)}
+	if d.writes.tokens == seen {
+		d.userTokens[userId] = &tokenCacheEntry{tokens: copyTokens(tokens), expires: d.now().Add(tokenTTL)}
+	}
 	d.mu.Unlock()
 	return tokens, nil
 }
@@ -679,6 +720,7 @@ func (d *cachingDriver) GetToken(id string) (*model.Token, error) {
 		c.Scopes = append([]string(nil), entry.token.Scopes...)
 		cached = &c
 	}
+	seen := d.writes.tokens
 	d.mu.Unlock()
 	if cached != nil {
 		return cached, nil
@@ -691,13 +733,15 @@ func (d *cachingDriver) GetToken(id string) (*model.Token, error) {
 	c := *token
 	c.Scopes = append([]string(nil), token.Scopes...)
 	d.mu.Lock()
-	d.tokenByID[id] = &tokenByIdEntry{token: &c, expires: d.now().Add(tokenTTL)}
-	ids := d.tokenIDsByUser[token.UserId]
-	if ids == nil {
-		ids = make(map[string]struct{})
-		d.tokenIDsByUser[token.UserId] = ids
+	if d.writes.tokens == seen {
+		d.tokenByID[id] = &tokenByIdEntry{token: &c, expires: d.now().Add(tokenTTL)}
+		ids := d.tokenIDsByUser[token.UserId]
+		if ids == nil {
+			ids = make(map[string]struct{})
+			d.tokenIDsByUser[token.UserId] = ids
+		}
+		ids[id] = struct{}{}
 	}
-	ids[id] = struct{}{}
 	d.mu.Unlock()
 	return token, nil
 }
@@ -715,6 +759,7 @@ func (d *cachingDriver) dropTokenLocked(id, userId string) {
 // InvalidateTokens drops a user's cached tokens.
 func (d *cachingDriver) InvalidateTokens(userId string) {
 	d.mu.Lock()
+	d.writes.tokens++
 	delete(d.userTokens, userId)
 	for id := range d.tokenIDsByUser[userId] {
 		delete(d.tokenByID, id)
@@ -729,6 +774,7 @@ func (d *cachingDriver) GetGroups() ([]*model.Group, error) {
 	if entry != nil && d.expired(entry.expires) {
 		d.groups, entry = nil, nil
 	}
+	seen := d.writes.groups
 	d.mu.Unlock()
 	if entry != nil {
 		return copyGroups(entry.groups), nil
@@ -739,7 +785,9 @@ func (d *cachingDriver) GetGroups() ([]*model.Group, error) {
 		return groups, err
 	}
 	d.mu.Lock()
-	d.groups = &groupCacheEntry{groups: copyGroups(groups), expires: d.now().Add(cacheTTL)}
+	if d.writes.groups == seen {
+		d.groups = &groupCacheEntry{groups: copyGroups(groups), expires: d.now().Add(cacheTTL)}
+	}
 	d.mu.Unlock()
 	return groups, nil
 }
@@ -759,6 +807,7 @@ func (d *cachingDriver) DeleteGroup(group *model.Group) error {
 // InvalidateGroups drops the cached group list.
 func (d *cachingDriver) InvalidateGroups() {
 	d.mu.Lock()
+	d.writes.groups++
 	d.groups = nil
 	d.mu.Unlock()
 }
