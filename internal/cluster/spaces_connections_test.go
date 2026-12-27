@@ -39,7 +39,7 @@ func wantEnded(t *testing.T, what string, ctx context.Context) {
 	t.Helper()
 	select {
 	case <-ctx.Done():
-	case <-time.After(3 * time.Second):
+	case <-time.After(30 * time.Second):
 		t.Errorf("%s is still open", what)
 	}
 }

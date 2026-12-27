@@ -86,13 +86,14 @@ func TestLeafNode(t *testing.T) {
 	}
 
 	// The origin template replicated to the leaf.
+	var lastErr error
 	if !waitForCond(60, func() bool {
 		ctx, cancel := testCtx(15)
 		defer cancel()
-		_, err := leafClient.GetTemplateByName(ctx, tmplName)
-		return err == nil
+		_, lastErr = leafClient.GetTemplateByName(ctx, tmplName)
+		return lastErr == nil
 	}) {
-		t.Fatal("origin template never replicated to the leaf")
+		t.Fatalf("origin template never replicated to the leaf: %v", lastErr)
 	}
 
 	// The leaf can create and boot a space from the replicated template —
@@ -133,10 +134,10 @@ func TestLeafNode(t *testing.T) {
 	if !waitForCond(60, func() bool {
 		dctx, dcancel := testCtx(15)
 		defer dcancel()
-		_, err := leafClient.GetTemplateByName(dctx, downTmpl)
-		return err == nil
+		_, lastErr = leafClient.GetTemplateByName(dctx, downTmpl)
+		return lastErr == nil
 	}) {
-		t.Fatal("origin template never replicated down to the leaf (control check)")
+		t.Fatalf("origin template never replicated down to the leaf (control check): %v", lastErr)
 	}
 	// The leaf-only template must not have flowed upstream; re-check over
 	// a window so a delayed replication can't slip past the first look.
