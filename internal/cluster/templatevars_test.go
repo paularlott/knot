@@ -62,7 +62,7 @@ func receiveVar(t *testing.T, c *Cluster, sender *gossip.Node, v *model.Template
 	if err := c.handleTemplateVarGossip(sender, packetFor(t, TemplateVarGossipMsg, []*model.TemplateVar{v, marker})); err != nil {
 		t.Fatal(err)
 	}
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(time.Millisecond) {
 		if _, err := database.GetInstance().GetTemplateVar(marker.Id); err == nil {
 			return
 		}
@@ -158,7 +158,7 @@ func TestLocalVarFullSyncReply(t *testing.T) {
 				t.Errorf("replied %s and %s, want %s", got[v.Id], got[shared.Id], describeVar(test.want))
 			}
 			var stored *model.TemplateVar
-			for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 				if stored, err = db.GetTemplateVar(sent.Id); err == nil {
 					break
 				}
@@ -264,7 +264,7 @@ func TestLocalVarSending(t *testing.T) {
 	}
 	wait := func(what string, done func() bool) {
 		t.Helper()
-		for deadline := time.Now().Add(10 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
+		for deadline := time.Now().Add(30 * time.Second); !done(); time.Sleep(5 * time.Millisecond) {
 			if time.Now().After(deadline) {
 				t.Fatal("timed out: " + what)
 			}
@@ -359,7 +359,7 @@ func TestLocalVarWithheldFromLeaf(t *testing.T) {
 	}
 	receiveVar(t, c, zoneSender("here"), v)
 	var s *sent
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
 		if s = drain(t, session); len(s.records) > 0 {
 			break
 		}

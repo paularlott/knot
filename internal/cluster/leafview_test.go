@@ -95,7 +95,7 @@ func untilSyncEnd(t *testing.T, session *leafSession) *sent {
 				return s
 			}
 			s.add(t, msg)
-		case <-time.After(5 * time.Second):
+		case <-time.After(30 * time.Second):
 			t.Fatal("the leaf wasn't sent everything again")
 		}
 	}

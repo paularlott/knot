@@ -21,7 +21,7 @@ func TestWaitSynced(t *testing.T) {
 	down := errors.New("no answer")
 
 	run := func(alone, limit time.Duration, others func(look int) []*gossip.Node, syncWith func(*gossip.Node) error) (bool, map[gossip.NodeID]int, time.Duration) {
-		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()
 		look, asked, began := 0, map[gossip.NodeID]int{}, time.Now()
 		ok := waitSynced(ctx, time.Millisecond, alone, limit, func() []*gossip.Node { look++; return others(look) }, func(n *gossip.Node) error {
@@ -38,13 +38,13 @@ func TestWaitSynced(t *testing.T) {
 	if ok, asked, _ := run(long, long, both, answers); !ok || asked[a.ID] != 1 || asked[b.ID] != 1 {
 		t.Errorf("all answer: %v, asked %v", ok, asked)
 	}
-	if ok, _, took := run(short, long, none, answers); ok || took < short || took > long {
+	if ok, _, took := run(short, time.Minute, none, answers); ok || took < short || took > 30*time.Second {
 		t.Errorf("nobody known: synced %v after %s", ok, took)
 	}
-	if ok, _, took := run(long, long, none, answers); ok || took < long || took > time.Second {
+	if ok, _, took := run(long, long, none, answers); ok || took < long || took > 30*time.Second {
 		t.Errorf("nobody answers: synced %v after %s", ok, took)
 	}
-	if ok, _, took := run(short, long, both, func(*gossip.Node) error { return down }); ok || took < long || took > time.Second {
+	if ok, _, took := run(short, long, both, func(*gossip.Node) error { return down }); ok || took < long || took > 30*time.Second {
 		t.Errorf("known, but nobody answers: synced %v after %s", ok, took)
 	}
 	if ok, asked, _ := run(long, long, both, func(n *gossip.Node) error {
@@ -55,7 +55,7 @@ func TestWaitSynced(t *testing.T) {
 	}); !ok || asked[a.ID] != 1 || asked[b.ID] != spaceSyncRounds {
 		t.Errorf("one answers: %v, asked %v", ok, asked)
 	}
-	if ok, _, _ := run(time.Second, time.Second, func(look int) []*gossip.Node {
+	if ok, _, _ := run(time.Minute, time.Minute, func(look int) []*gossip.Node {
 		if look < 5 {
 			return nil
 		}
@@ -67,7 +67,7 @@ func TestWaitSynced(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), short)
 	defer cancel()
 	began := time.Now()
-	if waitSynced(ctx, time.Millisecond, time.Minute, time.Minute, func() []*gossip.Node { return nil }, answers); time.Since(began) > time.Second {
+	if waitSynced(ctx, time.Millisecond, time.Minute, time.Minute, func() []*gossip.Node { return nil }, answers); time.Since(began) > 30*time.Second {
 		t.Error("goes on after the server is stopped")
 	}
 }

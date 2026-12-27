@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -651,19 +652,54 @@ func (c *Cluster) LockResource(resourceId string) string {
 	return token
 }
 
-// UnlockResource releases a lock previously granted by LockResource.
+// resourceUnlockWait is how long a release that failed is retried for. It
+// covers the zone electing a leader and the leader finding out what is locked.
+// Tests change it.
+var resourceUnlockWait = 30 * time.Second
+
+// UnlockResource releases a lock previously granted by LockResource. If the
+// zone can't be told at once, as when its leader has just gone, it is retried
+// in the background, as the zone would otherwise hold the lock until it expires.
 func (c *Cluster) UnlockResource(resourceId, unlockToken string) {
+	if c.lockPool == nil {
+		c.unlockResourceLocally(resourceId, unlockToken)
+		return
+	}
+
 	c.heldLocksMu.Lock()
 	lk, ok := c.heldLocks[unlockToken]
 	delete(c.heldLocks, unlockToken)
 	c.heldLocksMu.Unlock()
+	if !ok {
+		return // not a lock given out, or one already released or being released
+	}
 
-	if ok {
-		if err := lk.Release(); err != nil {
+	release := func() (done bool) {
+		l := *lk // a copy, as a Lock does nothing after its first release, even a failed one
+		err := l.Release()
+		if err != nil {
 			c.logger.WithError(err).Debug("failed to release resource lock", "resource_id", resourceId)
 		}
+		return err == nil || errors.Is(err, lock.ErrPoolClosed)
 	}
-	c.unlockResourceLocally(resourceId, unlockToken)
+	if release() {
+		c.unlockResourceLocally(resourceId, unlockToken)
+		return
+	}
+
+	// The local lock is kept until this is over. The pool gives a lock again,
+	// with the same token, to the server that has it, so a release made after
+	// another operation here got the lock would take it from that operation.
+	end := time.Now().Add(resourceUnlockWait)
+	go func() {
+		defer c.unlockResourceLocally(resourceId, unlockToken)
+		for time.Now().Before(end) {
+			time.Sleep(resourceLockRetry)
+			if release() {
+				return
+			}
+		}
+	}()
 }
 
 func (c *Cluster) lockResourceLocally(resourceId string) string {
