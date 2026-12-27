@@ -46,8 +46,6 @@ type Cluster struct {
 	sessionGossip    bool
 	hasPeers         bool // the peers list has another server than this one
 	election         *leader.LeaderElection
-	electionRunning  bool
-	electionMux      sync.Mutex
 	resourceLocksMux sync.RWMutex
 	resourceLocks    map[string]*ResourceLock
 	// lockPool coordinates distributed resource locks through the zone
@@ -230,11 +228,9 @@ func NewCluster(
 		// Capture server state changes and maintain a list of nodes in our zone
 		cluster.gossipCluster.HandleNodeStateChangeFunc(func(node *gossip.Node, prevState gossip.NodeState) {
 			cluster.trackClusterEndpoints()
-			cluster.manageElection()
 		})
 		cluster.gossipCluster.HandleNodeMetadataChangeFunc(func(node *gossip.Node) {
 			cluster.trackClusterEndpoints()
-			cluster.manageElection()
 		})
 
 		// Periodically gossip the status of the objects
@@ -320,7 +316,7 @@ func NewCluster(
 			Name:          "resources-" + cfg.Zone,
 			MinTTL:        time.Second,
 			MaxTTL:        10 * time.Minute,
-			RetryInterval: 100 * time.Millisecond,
+			RetryInterval: resourceLockRetry,
 		})
 	}
 
@@ -381,30 +377,6 @@ func (c *Cluster) sendToZoneMembers(msgType gossip.MessageType, data interface{}
 		if node.Metadata.GetString("zone") == cfg.Zone {
 			c.gossipCluster.SendTo(node, msgType, data)
 		}
-	}
-}
-
-func (c *Cluster) manageElection() {
-	if c.election == nil || c.electionRunning {
-		return
-	}
-
-	c.electionMux.Lock()
-	defer c.electionMux.Unlock()
-
-	// Count nodes in our zone
-	cfg := config.GetServerConfig()
-	nodesInZone := 0
-	for _, node := range c.gossipCluster.AliveNodes() {
-		if node.Metadata.GetString("zone") == cfg.Zone {
-			nodesInZone++
-		}
-	}
-
-	if nodesInZone >= 2 {
-		c.logger.Info("starting leader election with nodes in zone", "nodesInZone", nodesInZone)
-		c.election.Start()
-		c.electionRunning = true
 	}
 }
 
@@ -546,7 +518,9 @@ func (c *Cluster) Start(peers []string, originServer string, originToken string)
 		// Reconcile file storage with the other servers
 		c.startFilesSync()
 
-		// Start the leader election process
+		// Start the leader election process. Until it has a leader, or while
+		// fewer than MinClusterSize servers of the zone are seen, this server
+		// neither leads nor gets locks.
 		c.election.Start()
 	} else if originServer != "" && originToken != "" {
 		c.runLeafClient(originServer, originToken)
@@ -565,12 +539,9 @@ func (c *Cluster) Stop() {
 			c.lockPool.Close()
 		}
 
-		c.electionMux.Lock()
-		if c.electionRunning {
+		if c.election != nil {
 			c.election.Stop()
-			c.electionRunning = false
 		}
-		c.electionMux.Unlock()
 
 		c.gossipCluster.Stop()
 	}
@@ -625,54 +596,73 @@ func (c *Cluster) GetLocalNodeId() (string, error) {
 	return nodeIdCfg.Value, nil
 }
 
+// resourceLockWait is how long LockResource waits for a lock that is held, or
+// for the zone to have a leader. Tests shorten it.
+var resourceLockWait = 15 * time.Second
+
 // LockResource takes a distributed lock on the given resource. In cluster
 // mode the lock is granted by the zone's elected leader and replicated across
 // the zone, so it survives leader failover; the returned token is opaque and
 // must be passed to UnlockResource. An empty token means the lock was not
-// acquired — either it is held elsewhere or leadership is unavailable.
+// acquired: either it stayed held, here or on another server, or the zone has
+// no leader. A server that sees fewer servers than server.cluster.min_cluster_size
+// has none, so it gets no locks.
 //
-// Outside cluster mode (leaf nodes, and zones of one server where the election
-// never starts) the lock is local to this process, which is sufficient because
-// no other process contends for it.
+// Outside cluster mode (leaf nodes, and servers without a cluster address) the
+// lock is local to this process, which is sufficient because no other process
+// contends for it, and a held lock is refused at once.
 func (c *Cluster) LockResource(resourceId string) string {
-	if c.lockPool != nil && c.electionRunning {
-		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-
-		lk, err := c.lockPool.Acquire(ctx, resourceId, ResourceLockTTL)
-		if err != nil {
-			c.logger.WithError(err).Debug("failed to lock resource", "resource_id", resourceId)
-			return ""
-		}
-
-		token := crypt.CreateKey()
-		c.heldLocksMu.Lock()
-		c.heldLocks[token] = lk
-		c.heldLocksMu.Unlock()
-		return token
+	if c.lockPool == nil {
+		return c.lockResourceLocally(resourceId)
 	}
 
-	return c.lockResourceLocally(resourceId)
+	ctx, cancel := context.WithTimeout(context.Background(), resourceLockWait)
+	defer cancel()
+
+	// The pool gives a lock again to the server that holds it, so what keeps
+	// this server's own operations apart is the local lock.
+	token := c.lockResourceLocally(resourceId)
+	for token == "" {
+		select {
+		case <-ctx.Done():
+			return ""
+		case <-time.After(resourceLockRetry):
+		}
+		token = c.lockResourceLocally(resourceId)
+	}
+
+	lk, err := c.lockPool.Acquire(ctx, resourceId, ResourceLockTTL)
+	if err != nil {
+		c.logger.WithError(err).Debug("failed to lock resource", "resource_id", resourceId)
+		c.unlockResourceLocally(resourceId, token)
+		return ""
+	}
+
+	// The local lock must not expire before the pool's.
+	c.resourceLocksMux.Lock()
+	if rl := c.resourceLocks[resourceId]; rl != nil && rl.UnlockToken == token {
+		rl.ExpiresAfter = time.Now().UTC().Add(ResourceLockTTL)
+	}
+	c.resourceLocksMux.Unlock()
+
+	c.heldLocksMu.Lock()
+	c.heldLocks[token] = lk
+	c.heldLocksMu.Unlock()
+	return token
 }
 
 // UnlockResource releases a lock previously granted by LockResource.
 func (c *Cluster) UnlockResource(resourceId, unlockToken string) {
-	if c.lockPool != nil && c.electionRunning {
-		c.heldLocksMu.Lock()
-		lk, ok := c.heldLocks[unlockToken]
-		if ok {
-			delete(c.heldLocks, unlockToken)
-		}
-		c.heldLocksMu.Unlock()
+	c.heldLocksMu.Lock()
+	lk, ok := c.heldLocks[unlockToken]
+	delete(c.heldLocks, unlockToken)
+	c.heldLocksMu.Unlock()
 
-		if ok {
-			if err := lk.Release(); err != nil {
-				c.logger.WithError(err).Debug("failed to release resource lock", "resource_id", resourceId)
-			}
+	if ok {
+		if err := lk.Release(); err != nil {
+			c.logger.WithError(err).Debug("failed to release resource lock", "resource_id", resourceId)
 		}
-		return
 	}
-
 	c.unlockResourceLocally(resourceId, unlockToken)
 }
 

@@ -9,17 +9,19 @@ import (
 const (
 	// ResourceLockTTL is how long a resource lock is held before it expires.
 	// In cluster mode it is the TTL given to the distributed lock (generous,
-	// so container operations that pull images comfortably fit inside it); in
-	// single-process mode it bounds how long an abandoned local lock can wedge
-	// its resource.
+	// so container operations that pull images comfortably fit inside it). It
+	// also bounds how long an abandoned local lock can wedge its resource.
 	ResourceLockTTL        = 5 * time.Minute
 	ResourceLockGCInterval = 30 * time.Second
+
+	// resourceLockRetry is the wait between tries for a lock that is held.
+	resourceLockRetry = 100 * time.Millisecond
 )
 
-// ResourceLock is the local, single-process lock record used when the cluster
-// is not running (leaf nodes, single-server zones). Cluster-mode locking is
-// handled by the distributed lock pool in the gossip lock package; see
-// Cluster.LockResource.
+// ResourceLock is the local, single-process lock record. Leaf nodes and servers
+// without clustering use nothing else. In cluster mode it keeps this server's
+// own operations apart, and the distributed lock pool in the gossip lock
+// package those of different servers; see Cluster.LockResource.
 type ResourceLock struct {
 	Id           string
 	UnlockToken  string

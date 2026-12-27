@@ -47,6 +47,10 @@ func TestStopOrphaned(t *testing.T) {
 	}{
 		{"running", nil, nil, true},
 		{"runtime answers later", nil, func(o *orphanStopper, f *stoppingRuntime, _ string) { f.fail = 3 }, true},
+		{"long without a leader", nil, func(o *orphanStopper, _ *stoppingRuntime, _ string) {
+			o.giveUp = 10 * time.Millisecond
+			service.GetTransport().(*lockingTransport).refuse = 50
+		}, true},
 		{"not running", nil, func(o *orphanStopper, f *stoppingRuntime, id string) { f.states[id] = container.RuntimeStopped }, false},
 		{"started again meanwhile", func(s *model.Space) { s.IsDeployed = true }, nil, false},
 		{"start under way", func(s *model.Space) { s.IsPending = true }, nil, false},

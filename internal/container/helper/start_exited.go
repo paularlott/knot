@@ -31,7 +31,8 @@ type exitedStarter struct {
 	verify time.Duration
 	// retry is the first wait after a failure; it doubles up to maxRetry.
 	retry, maxRetry time.Duration
-	// giveUp is how long a runtime that doesn't answer is waited for.
+	// giveUp is how long a runtime that doesn't answer is waited for. Waiting
+	// for the space's lock doesn't count: a zone may be long without a leader.
 	giveUp time.Duration
 	// began is when it started, and otherRuntime how long after that a
 	// container missing from the detected runtime may still be another's,
@@ -142,7 +143,7 @@ func (s *exitedStarter) runsHere(space *model.Space) bool {
 		space.Zone == config.GetServerConfig().Zone && (space.NodeId == "" || space.NodeId == s.nodeId)
 }
 
-var errSpaceBusy = errors.New("the space is locked by another operation")
+var errSpaceBusy = errors.New("the space is locked by another operation, or the zone has no leader yet")
 
 // start deals with one space: it waits for the runtime, and starts what is
 // stopped until it stays up or maxStarts is reached.
@@ -153,6 +154,7 @@ func (s *exitedStarter) start(ctx context.Context, spaceId string, slots chan st
 	starts := 0
 	settled := false // seen stopped for long enough
 	started := false // by the last step, to be looked at before another try
+	since := s.began // what giveUp counts from
 
 	for {
 		select {
@@ -178,7 +180,10 @@ func (s *exitedStarter) start(ctx context.Context, spaceId string, slots chan st
 
 		case err != nil && !tried:
 			// The state isn't known, so neither is it recorded as stopped.
-			if time.Since(s.began) > s.giveUp {
+			if errors.Is(err, errSpaceBusy) {
+				since = time.Now()
+			}
+			if time.Since(since) > s.giveUp {
 				logger.WithError(err).Error("giving up on starting a space again after the restart", "space_id", space.Id, "space_name", space.Name)
 				queueReconcile(space.Id)
 				return

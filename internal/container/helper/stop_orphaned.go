@@ -19,7 +19,8 @@ type orphanStopper struct {
 	client  func(template *model.Template) (container.ContainerManager, error)
 	running func(template *model.Template, space *model.Space) (bool, error)
 
-	// retry is the wait between tries, and giveUp how long they go on.
+	// retry is the wait between tries, and giveUp how long they go on, not
+	// counting the wait for the space's lock.
 	retry, giveUp time.Duration
 }
 
@@ -48,6 +49,9 @@ func (o *orphanStopper) run(spaceId string) {
 		err := o.step(spaceId)
 		if err == nil {
 			return
+		}
+		if errors.Is(err, errSpaceBusy) {
+			began = time.Now()
 		}
 		if time.Since(began) > o.giveUp {
 			log.WithGroup("server").WithError(err).Error("couldn't stop a space that was stopped from another server, it is stopped when this server next starts", "space_id", spaceId)
