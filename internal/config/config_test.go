@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLegacySessionCookieDomain(t *testing.T) {
 	cases := []struct {
@@ -45,6 +48,30 @@ func TestClusterSizes(t *testing.T) {
 		c := ClusterConfig{MinClusterSize: tt.min, ExpectedClusterSize: tt.expected}
 		if err := c.ValidateSizes(); (err == nil) != tt.ok {
 			t.Errorf("min %d, expected %d: %v", tt.min, tt.expected, err)
+		}
+	}
+}
+
+func TestLeafOrClustered(t *testing.T) {
+	others := ClusterConfig{Key: "key", Peers: []string{"10.0.0.2:3201"}, MinClusterSize: 2, ExpectedClusterSize: 3}
+	clustered := others
+	clustered.AdvertiseAddr = "10.0.0.1:3201"
+	for _, tt := range []struct {
+		name string
+		cfg  ServerConfig
+		ok   bool
+	}{
+		{"leaf with an address in a cluster", ServerConfig{LeafNode: true, Cluster: clustered}, false},
+		{"leaf with only the other cluster settings", ServerConfig{LeafNode: true, Cluster: others}, true},
+		{"leaf", ServerConfig{LeafNode: true}, true},
+		{"clustered server", ServerConfig{Cluster: clustered}, true},
+	} {
+		err := tt.cfg.ValidateLeaf()
+		if (err == nil) != tt.ok {
+			t.Errorf("%s: %v", tt.name, err)
+		}
+		if err != nil && (!strings.Contains(err.Error(), "server.origin.server") || !strings.Contains(err.Error(), "server.cluster.advertise_addr")) {
+			t.Errorf("%s: %q doesn't name both settings", tt.name, err)
 		}
 	}
 }

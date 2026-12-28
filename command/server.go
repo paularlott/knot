@@ -2157,6 +2157,9 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 	if err := serverCfg.Cluster.ValidateSizes(); err != nil {
 		log.Fatal(err.Error())
 	}
+	if err := serverCfg.ValidateLeaf(); err != nil {
+		log.Fatal(err.Error())
+	}
 
 	return serverCfg
 }
