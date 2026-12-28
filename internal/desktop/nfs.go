@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"syscall"
@@ -37,6 +38,8 @@ var NFSServerCmd = &cli.Command{
 	Description: `Serve the buckets of a knot server over NFS (NFSv4.0 and NFSv3), acting as the user of the API token it connects with (--server and --token, or --alias), so they can be mounted without FUSE. The top level of the export holds the buckets; mkdir there makes a new bucket. Mount it whole at /, or a single bucket or folder by its path.
 
 NFS has no authentication: anyone who can connect reaches every file the user can, so only loopback clients are accepted unless --nfs-allow says otherwise.
+
+On a machine with other users, --only-owner serves only requests made as the user running the server (or the one given with --uid) and root; anyone else is told permission denied. The client says which user a request is from, so this is only as good as the machines allowed to connect. On Linux it also refuses connections from port 1024 and up, which a program run by any user can make, claiming to be anyone; --allow-high-ports lets them in. Elsewhere there is no such check.
 
 NFSv4.0 and NFSv3 are both served, on the one port. NFSv4 needs no separate mount port and its locks work across clients of this server; NFSv3 suits older clients.
 
@@ -92,8 +95,18 @@ NFSv3, for a single bucket or folder by its path:
 		},
 		&cli.StringSliceFlag{
 			Name:    "nfs-allow",
-			Usage:   "Addresses or CIDRs allowed to connect (default loopback only). NFS has no authentication: anyone allowed can reach every file the user can.",
+			Usage:   "Addresses or CIDRs allowed to connect (default loopback only). NFS has no authentication: anyone allowed can reach every file the user can, unless --only-owner is set.",
 			EnvVars: []string{config.CONFIG_ENV_PREFIX + "_NFS_ALLOW"},
+		},
+		&cli.BoolFlag{
+			Name:    "only-owner",
+			Usage:   "Serve only requests made as the user running the server (or the user id given with --uid) and root. Other users are told permission denied.",
+			EnvVars: []string{config.CONFIG_ENV_PREFIX + "_NFS_ONLY_OWNER"},
+		},
+		&cli.BoolFlag{
+			Name:    "allow-high-ports",
+			Usage:   "With --only-owner on Linux, also accept connections from port 1024 and up, e.g. for mounts made with noresvport. Any user can make those, claiming to be any other.",
+			EnvVars: []string{config.CONFIG_ENV_PREFIX + "_NFS_ALLOW_HIGH_PORTS"},
 		},
 	),
 	Run: runNFSServer,
@@ -154,16 +167,18 @@ func runNFSServer(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	srv, err := nfsserver.Start(nfsserver.NewAPIBackend(client), nfsserver.Config{
-		Listen:     listen,
-		Allow:      cmd.GetStringSlice("nfs-allow"),
-		Uid:        ownerId(cmd.GetInt("uid"), os.Getuid()),
-		Gid:        ownerId(cmd.GetInt("gid"), os.Getgid()),
-		ForceUid:   cmd.GetInt("uid") >= 0,
-		ForceGid:   cmd.GetInt("gid") >= 0,
-		CacheDir:   cmd.GetString("cache-dir"),
-		CacheSize:  cacheSize,
-		StagingDir: staging,
-		Writer:     writer,
+		Listen:       listen,
+		Allow:        cmd.GetStringSlice("nfs-allow"),
+		Uid:          ownerId(cmd.GetInt("uid"), os.Getuid()),
+		Gid:          ownerId(cmd.GetInt("gid"), os.Getgid()),
+		ForceUid:     cmd.GetInt("uid") >= 0,
+		ForceGid:     cmd.GetInt("gid") >= 0,
+		OnlyOwner:    cmd.GetBool("only-owner"),
+		LowPortsOnly: lowPortsOnly(runtime.GOOS, cmd.GetBool("allow-high-ports")),
+		CacheDir:     cmd.GetString("cache-dir"),
+		CacheSize:    cacheSize,
+		StagingDir:   staging,
+		Writer:       writer,
 	})
 	if err != nil {
 		return err
@@ -208,6 +223,13 @@ func runNFSServer(ctx context.Context, cmd *cli.Command) error {
 func waitForServer(err error) bool {
 	code := apiclient.StatusCode(err)
 	return code == 0 || code >= 500 || code == http.StatusTooManyRequests
+}
+
+// lowPortsOnly says whether --only-owner refuses connections from high ports:
+// on Linux, whose NFS client uses low ones, kept for root, unless asked not to.
+// The Mac's client uses high ports, and there any user can use a low one.
+func lowPortsOnly(goos string, allowHigh bool) bool {
+	return goos == "linux" && !allowHigh
 }
 
 // ownerId is the id given, else this process's, else root's where there is

@@ -6,6 +6,8 @@
 //
 // NFS itself carries no authentication, so the server only accepts
 // connections from the addresses it is told to trust: loopback by default.
+// Config.OnlyOwner also has it serve only the user whose files they show as,
+// which takes the client's word for who that is (see owner.go).
 package nfsserver
 
 import (
@@ -39,12 +41,20 @@ type Config struct {
 	// with a cache, else a temporary folder, removed at Close, and writes
 	// not yet saved when the server dies are lost.
 	StagingDir string
-	Uid, Gid    uint32        // owner of files with none stored
+	Uid, Gid   uint32 // owner of files with none stored
 
 	// ForceUid and ForceGid make Uid and Gid the owner of every file,
 	// whatever owner is stored, so files look the mounting user's own
 	// (a container's root, say). An owner set is still stored.
 	ForceUid, ForceGid bool
+
+	// OnlyOwner serves only requests made as Uid or root. All they ask for
+	// is allowed, whatever a file's owner and mode.
+	OnlyOwner bool
+	// LowPortsOnly has OnlyOwner also refuse connections from port 1024 and
+	// up, which on Linux any user can make: one not from the system's own
+	// NFS client can claim any user id. Nothing without OnlyOwner.
+	LowPortsOnly bool
 
 	// CacheDir keeps files read and written on local disk, up to CacheSize
 	// bytes, so they need not be fetched again; none when empty.
@@ -124,16 +134,21 @@ func Start(backend Backend, cfg Config) (*Server, error) {
 		srv.cleanup()
 		return nil, err
 	}
-	srv.listener = &allowListener{Listener: l, allow: allow}
+	srv.listener = &allowListener{Listener: l, allow: allow, lowPortsOnly: cfg.OnlyOwner && cfg.LowPortsOnly}
 
+	h := newHandler(fsys)
 	srv.nfs = &nfs.Server{
-		Handler: newHandler(fsys),
+		Handler: h,
 		// Clients read ahead and write behind with many requests at once
 		// on one connection; each is a round trip to the knot server, so
 		// they are handled together.
 		ConcurrentHandlers: 32,
 		// NFSv3 and NFSv4.0, on the one port: macOS prefers NFSv4.
 		EnabledNFSVersions: []uint32{3, 4},
+	}
+	if cfg.OnlyOwner {
+		srv.nfs.Authorize = onlyOwner(cfg.Uid)
+		h.flavor = nfs.AuthFlavorUnix
 	}
 	go func() {
 		defer close(srv.done)
@@ -229,12 +244,14 @@ func parseAllow(list []string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// allowListener drops connections from addresses not allowed. File handles
-// name paths, so a client that can connect can reach every file the user
-// can: refusing the connection is the only access control.
+// allowListener drops connections from addresses not allowed, and from high
+// ports with lowPortsOnly. File handles name paths, so a client that can
+// connect can reach every file the user can: refusing the connection is the
+// only access control, unless Config.OnlyOwner is set.
 type allowListener struct {
 	net.Listener
-	allow []netip.Prefix
+	allow        []netip.Prefix
+	lowPortsOnly bool
 }
 
 func (l *allowListener) Accept() (net.Conn, error) {
@@ -243,10 +260,14 @@ func (l *allowListener) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if l.allowed(c.RemoteAddr()) {
+		switch {
+		case !l.allowed(c.RemoteAddr()):
+			log.WithGroup("nfs").Warn("refused connection", "remote", c.RemoteAddr().String())
+		case l.lowPortsOnly && !lowPort(c.RemoteAddr()):
+			log.WithGroup("nfs").Warn("refused connection from port 1024 or above, which any user can use; --allow-high-ports lets them in", "remote", c.RemoteAddr().String())
+		default:
 			return c, nil
 		}
-		log.WithGroup("nfs").Warn("refused connection", "remote", c.RemoteAddr().String())
 		c.Close()
 	}
 }
@@ -265,6 +286,12 @@ func (l *allowListener) allowed(a net.Addr) bool {
 	return false
 }
 
+// lowPort reports whether a connection comes from a port only root can use.
+func lowPort(a net.Addr) bool {
+	ap, err := netip.ParseAddrPort(a.String())
+	return err == nil && ap.Port() < 1024
+}
+
 // ---------------------------------------------------------------------------
 // NFS handler
 // ---------------------------------------------------------------------------
@@ -278,7 +305,8 @@ func (l *allowListener) allowed(a net.Addr) bool {
 // stale: after a rename the client then looks the name up again rather than
 // reaching whatever is now at the old path.
 type handler struct {
-	fs *storeFS
+	fs     *storeFS
+	flavor nfs.AuthFlavor // what MOUNT tells NFSv3 clients to use
 
 	mu   sync.RWMutex
 	long map[[16]byte]string
@@ -304,7 +332,7 @@ func (h *handler) Mount(ctx context.Context, conn net.Conn, req nfs.MountRequest
 	logger := log.WithGroup("nfs")
 	if dir == "/" {
 		logger.Info("mount", "path", dir, "remote", conn.RemoteAddr().String())
-		return nfs.MountStatusOk, h.fs, []nfs.AuthFlavor{nfs.AuthFlavorNull}
+		return nfs.MountStatusOk, h.fs, []nfs.AuthFlavor{h.flavor}
 	}
 	fi, err := h.fs.Stat(dir)
 	if err != nil {
@@ -318,7 +346,7 @@ func (h *handler) Mount(ctx context.Context, conn net.Conn, req nfs.MountRequest
 		return nfs.MountStatusErrNotDir, nil, nil
 	}
 	logger.Info("mount", "path", dir, "remote", conn.RemoteAddr().String())
-	return nfs.MountStatusOk, chroot.New(h.fs, dir), []nfs.AuthFlavor{nfs.AuthFlavorNull}
+	return nfs.MountStatusOk, chroot.New(h.fs, dir), []nfs.AuthFlavor{h.flavor}
 }
 
 func (h *handler) Change(billy.Filesystem) billy.Change { return h.fs }

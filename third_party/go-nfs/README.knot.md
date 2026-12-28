@@ -54,6 +54,13 @@ Both versions:
   took them before reading, so a file replaced in between was answered with
   one version's bytes and another's attributes, which the client then kept
   as that version's.
+- `Server.Authorize` can refuse a call by its RPC credential
+  (`knot_authorize.go`): with NFS3ERR_ACCES, NFS4ERR_ACCESS on a COMPOUND's
+  first operation, or MNT3ERR_ACCES, and AUTH_TOOWEAK for the MOUNT calls
+  that have no status.
+- A denied call is answered as RFC 5531 has it (`response.writeHeader`,
+  `AuthError`, `RPCMismatchError`): upstream wrote its own ResponseCode
+  where the reject_stat goes, and what follows it little endian.
 - Each reply is written by the goroutine that handled its request, under a
   lock (`conn.writeReply`), rather than handed over a channel to a goroutine
   that wrote replies: one goroutine wake-up fewer per request. The

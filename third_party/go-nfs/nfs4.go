@@ -264,6 +264,8 @@ func nfs4OnCompound(ctx context.Context, w *response, userHandle Handler) error 
 		handler, ok := nfs4OpHandlers[op]
 		if !ok {
 			op, handler = nfs4OpIllegal, nfs4OnIllegal
+		} else if w.refused {
+			handler = nfs4Refuse(op) // knot: see Server.Authorize
 		}
 		if i >= nfs4MaxOps {
 			results = append(results, nfs4Result{op: op, status: nfs4ErrResource})
