@@ -15,7 +15,7 @@ import (
 
 type refusedStartTransport struct{ nopTransport }
 
-func (refusedStartTransport) LockResource(string) string            { return "lock" }
+func (refusedStartTransport) LockResource(string) (string, error)   { return "lock", nil }
 func (refusedStartTransport) UnlockResource(string, string)         {}
 func (refusedStartTransport) IsLeader() bool                        { return false }
 func (refusedStartTransport) BroadcastEvent(*service.EventEnvelope) {}

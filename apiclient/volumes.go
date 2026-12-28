@@ -129,6 +129,8 @@ func (c *ApiClient) GetVolumeNodes(ctx context.Context, platform string) ([]Volu
 func (c *ApiClient) StartVolume(ctx context.Context, volumeId string) (*StartVolumeResponse, int, error) {
 	response := StartVolumeResponse{}
 
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	code, err := c.httpClient.Post(ctx, "/api/volumes/"+volumeId+"/start", nil, &response, 200)
 	if err != nil {
 		return nil, code, err
@@ -138,5 +140,7 @@ func (c *ApiClient) StartVolume(ctx context.Context, volumeId string) (*StartVol
 }
 
 func (c *ApiClient) StopVolume(ctx context.Context, volumeId string) (int, error) {
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	return c.httpClient.Post(ctx, "/api/volumes/"+volumeId+"/stop", nil, nil, 200)
 }

@@ -292,6 +292,8 @@ func HandlePoolStop(w http.ResponseWriter, r *http.Request) {
 // writeLeaseError maps lease lifecycle errors onto status codes.
 func writeLeaseError(w http.ResponseWriter, r *http.Request, err error) {
 	switch {
+	case service.LocksUnavailable(err):
+		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrPoolExhausted), errors.Is(err, service.ErrLeaseExtendLimit):
 		rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: err.Error()})
 	case errors.Is(err, service.ErrLeaseNotHolder):

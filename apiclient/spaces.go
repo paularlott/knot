@@ -458,6 +458,8 @@ func (c *ApiClient) DeleteSpace(ctx context.Context, spaceId string) (int, error
 }
 
 func (c *ApiClient) StartSpace(ctx context.Context, spaceId string) (int, error) {
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	return c.httpClient.Post(ctx, "/api/spaces/"+spaceId+"/start", nil, nil, 200)
 }
 
@@ -633,6 +635,16 @@ const spaceWorkTimeout = 11 * time.Minute
 // may take, not the client's own timeout.
 func spaceWork(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(rest.WithoutTimeout(ctx), spaceWorkTimeout)
+}
+
+// lockWorkTimeout bounds a call for which the server locks what is changed. It
+// waits 15 seconds for the lock before it says why it can't have it.
+const lockWorkTimeout = time.Minute
+
+// lockWork bounds a call that waits for a lock by how long that may take, not
+// the client's own timeout, which is shorter: the reason would never be seen.
+func lockWork(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(rest.WithoutTimeout(ctx), lockWorkTimeout)
 }
 
 func (c *ApiClient) RunCommand(ctx context.Context, spaceId string, request *RunCommandRequest) (string, error) {

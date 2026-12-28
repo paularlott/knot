@@ -135,7 +135,7 @@ type startTransport struct{ nopTransport }
 
 func (startTransport) GossipSpace(*model.Space)                       {}
 func (startTransport) GossipTemplate(*model.Template)                 {}
-func (startTransport) LockResource(string) string                     { return "token" }
+func (startTransport) LockResource(string) (string, error)            { return "token", nil }
 func (startTransport) UnlockResource(string, string)                  {}
 func (startTransport) GossipSpaceUsageSample(*model.SpaceUsageSample) {}
 

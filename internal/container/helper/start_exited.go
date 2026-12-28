@@ -141,7 +141,7 @@ func (s *exitedStarter) runsHere(space *model.Space) bool {
 		space.Zone == config.GetServerConfig().Zone && (space.NodeId == "" || space.NodeId == s.nodeId)
 }
 
-var errSpaceBusy = errors.New("the space is locked by another operation, or the zone has no leader yet")
+var errSpaceBusy = errors.New("the space can't be locked")
 
 // start deals with one space: it waits for the runtime, and starts what is
 // stopped until it stays up or maxStarts is reached.
@@ -253,9 +253,9 @@ func (s *exitedStarter) step(ctx context.Context, spaceId string, start bool) (s
 
 	// Nothing else may start the space meanwhile.
 	if transport := service.GetTransport(); start && transport != nil {
-		token := transport.LockResource(spaceId)
-		if token == "" {
-			err = errSpaceBusy
+		token, lockErr := transport.LockResource(spaceId)
+		if lockErr != nil {
+			err = fmt.Errorf("%w: %w", errSpaceBusy, lockErr)
 		} else {
 			defer transport.UnlockResource(spaceId, token)
 		}

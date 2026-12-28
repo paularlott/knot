@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/paularlott/cli"
+	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/command/cmdutil"
 )
 
@@ -32,16 +33,21 @@ var StartCmd = &cli.Command{
 		// Start the space (API supports both name and ID)
 		code, err := client.StartSpace(context.Background(), spaceName)
 		if err != nil {
-			if code == 503 {
-				return fmt.Errorf("couldn't start space %q: it is outside its schedule", spaceName)
-			} else if code == 507 {
-				return fmt.Errorf("couldn't start space %q: it would exceed your resource quota; stop another space first", spaceName)
-			} else {
-				return fmt.Errorf("couldn't start space %q: %w", spaceName, err)
-			}
+			return startError(spaceName, code, err)
 		}
 
 		fmt.Println("Space started: ", spaceName)
 		return nil
 	},
+}
+
+// startError words why a space was not started. A server has more than one
+// reason to answer 503, and only its text tells them apart.
+func startError(spaceName string, code int, err error) error {
+	if he := apiclient.AsHTTPError(err); code == 503 && he != nil && he.ServerMessage == "outside of schedule" {
+		return fmt.Errorf("couldn't start space %q: it is outside its schedule", spaceName)
+	} else if code == 507 {
+		return fmt.Errorf("couldn't start space %q: it would exceed your resource quota; stop another space first", spaceName)
+	}
+	return fmt.Errorf("couldn't start space %q: %w", spaceName, err)
 }

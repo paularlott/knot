@@ -210,9 +210,9 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	// into the VM's cloud-init network configuration. Blank IPs are
 	// creatable (stacks, pools) and startable only after being set via
 	// edit. NAT spaces DHCP and need no IP.
-	if template.IsKvmBridged() && strings.TrimSpace(space.IPAddress) == "" {
+	if err := service.CheckStartAddress(space, template); err != nil {
 		clearPendingAfterRefusal(space)
-		return fmt.Errorf("space has no IP address set — edit the space to choose one from the template's network range before starting it")
+		return err
 	}
 
 	// Mark the space as pending and save it. Its restrictions stay: they

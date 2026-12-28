@@ -578,6 +578,20 @@ func auditTemplateNameForId(db database.DbDriver, templateId string) string {
 	return templateId
 }
 
+// spaceLockHeld is said of a space that something else has locked.
+const spaceLockHeld = "the space is being started or changed by something else, try again shortly"
+
+// writeLockError answers a request that could not have the lock it needs: 503
+// when the zone can't do what (such as "start spaces") just now, or status and
+// held, which says what something else is doing.
+func writeLockError(w http.ResponseWriter, r *http.Request, err error, what string, status int, held string) {
+	err = service.LockRefusal(err, what, held)
+	if service.LocksUnavailable(err) {
+		status = http.StatusServiceUnavailable
+	}
+	rest.WriteResponse(status, w, r, ErrorResponse{Error: err.Error()})
+}
+
 func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	logger := log.WithGroup("server")
 
@@ -628,10 +642,10 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	// Acquire lock after forwarding check
 	transport := service.GetTransport()
 	if transport != nil {
-		unlockToken := transport.LockResource(spaceId)
-		if unlockToken == "" {
-			logger.Error("failed to lock space")
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to lock space"})
+		unlockToken, err := transport.LockResource(spaceId)
+		if err != nil {
+			logger.WithError(err).Warn("space not started", "space_id", spaceId)
+			writeLockError(w, r, err, "start spaces", http.StatusLocked, spaceLockHeld)
 			return
 		}
 		defer transport.UnlockResource(spaceId, unlockToken)
@@ -1926,13 +1940,83 @@ func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	return result, nil
 }
 
+// stackLockRefusal words why a space of a stack could not be locked.
+func stackLockRefusal(space *model.Space, err error) error {
+	return service.LockRefusal(err, "start spaces", fmt.Sprintf("space %q is being started or changed by something else, try again shortly", space.Name))
+}
+
+// checkStackRestart refuses what a start of the stack would, once its spaces have
+// stopped, so that a restart doesn't stop what it then can't start.
+func checkStackRestart(spaces []*model.Space) error {
+	if err := checkStackStartRestrictions(spaces, false); err != nil {
+		return err
+	}
+	for _, space := range spaces {
+		if _, err := checkStackSpace(space); err != nil {
+			return err
+		}
+	}
+	started := make(map[string]bool)
+	for len(started) < len(spaces) {
+		tier, err := nextStackTier(spaces, started, nil)
+		if err != nil {
+			return err
+		}
+		if len(tier) == 0 {
+			return stackOrderError(spaces[0].Stack)
+		}
+		for _, s := range tier {
+			started[s.Id] = true
+		}
+	}
+	return checkStackLocks(spaces) // last, as each lock is waited for
+}
+
+// checkStackLocks refuses when a space of the stack can't be locked, as a start
+// of it would.
+func checkStackLocks(spaces []*model.Space) error {
+	transport := service.GetTransport()
+	if transport == nil {
+		return nil
+	}
+	for _, space := range spaces {
+		unlockToken, err := transport.LockResource(space.Id)
+		if err != nil {
+			return stackLockRefusal(space, err)
+		}
+		transport.UnlockResource(space.Id, unlockToken)
+	}
+	return nil
+}
+
+// checkStackSpace refuses to start a space of a stack for what is known before
+// it is tried, and returns its template.
+func checkStackSpace(space *model.Space) (*model.Template, error) {
+	if space.IsDeleted || space.IsDeleting {
+		return nil, fmt.Errorf("space %q has been deleted", space.Name)
+	}
+	tmpl, err := database.GetInstance().GetTemplate(space.TemplateId)
+	if err != nil {
+		return nil, fmt.Errorf("template not found for space %q: %w", space.Name, err)
+	}
+	if service.SpaceServerLost(space) {
+		err = service.SpaceServerLostError(space.NodeId)
+	} else {
+		err = service.CheckStartAddress(space, tmpl)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to start space %q: %w", space.Name, err)
+	}
+	return tmpl, nil
+}
+
 // startStackSpace starts a space of a stack as it is by now, which may be a
 // while after the stack was read, unless something else has started it.
 func startStackSpace(space *model.Space, user *model.User) error {
 	if transport := service.GetTransport(); transport != nil {
-		unlockToken := transport.LockResource(space.Id)
-		if unlockToken == "" {
-			return fmt.Errorf("failed to lock space %q", space.Name)
+		unlockToken, err := transport.LockResource(space.Id)
+		if err != nil {
+			return stackLockRefusal(space, err)
 		}
 		defer transport.UnlockResource(space.Id, unlockToken)
 	}
@@ -1942,16 +2026,13 @@ func startStackSpace(space *model.Space, user *model.User) error {
 	if err != nil {
 		return fmt.Errorf("failed to refresh space %q: %w", space.Name, err)
 	}
-	if now.IsDeleted || now.IsDeleting {
-		return fmt.Errorf("space %q has been deleted", space.Name)
-	}
-	if now.IsDeployed || (now.IsPending && !service.SpaceServerLost(now)) {
+	if !now.IsDeleted && !now.IsDeleting && (now.IsDeployed || (now.IsPending && !service.SpaceServerLost(now))) {
 		return nil
 	}
 
-	tmpl, err := db.GetTemplate(now.TemplateId)
+	tmpl, err := checkStackSpace(now)
 	if err != nil {
-		return fmt.Errorf("template not found for space %q: %w", space.Name, err)
+		return err
 	}
 	if err := service.GetContainerService().StartSpace(now, tmpl, user); err != nil {
 		return fmt.Errorf("failed to start space %q: %w", space.Name, err)
@@ -2027,6 +2108,44 @@ func checkStackStartRestrictions(spaces []*model.Space, onlyStopped bool) error 
 	return nil
 }
 
+// nextStackTier returns the spaces of a stack that can start now that those in
+// started have: what they depend on runs. Those in pending are left out.
+func nextStackTier(spaces []*model.Space, started, pending map[string]bool) ([]*model.Space, error) {
+	db := database.GetInstance()
+	inStack := make(map[string]bool, len(spaces))
+	for _, s := range spaces {
+		inStack[s.Id] = true
+	}
+	var tier []*model.Space
+	for _, s := range spaces {
+		if started[s.Id] || pending[s.Id] {
+			continue
+		}
+		ready := true
+		for _, depId := range s.DependsOn {
+			if inStack[depId] {
+				if !started[depId] {
+					ready = false
+					break
+				}
+			} else {
+				dep, err := db.GetSpace(depId)
+				if err != nil || dep == nil || !dep.IsDeployed {
+					return nil, fmt.Errorf("external dependency %q for space %q is not running", depId, s.Name)
+				}
+			}
+		}
+		if ready {
+			tier = append(tier, s)
+		}
+	}
+	return tier, nil
+}
+
+func stackOrderError(stackName string) error {
+	return fmt.Errorf("cannot resolve start order for stack %q: possible dependency cycle or unmet external dependency", stackName)
+}
+
 func startStack(stackName string, user *model.User) error {
 	spaces, err := stackSpaces(stackName, user.Id)
 	if err != nil {
@@ -2039,12 +2158,9 @@ func startStack(stackName string, user *model.User) error {
 		return err
 	}
 	db := database.GetInstance()
-	inStack := make(map[string]bool, len(spaces))
-	for _, s := range spaces {
-		inStack[s.Id] = true
-	}
 	started := make(map[string]bool)
 	for len(started) < len(spaces) {
+		pending := make(map[string]bool)
 		fresh := make(map[string]*model.Space, len(spaces))
 		for _, s := range spaces {
 			fs, err := db.GetSpace(s.Id)
@@ -2056,52 +2172,24 @@ func startStack(stackName string, user *model.User) error {
 		for _, s := range spaces {
 			if fresh[s.Id].IsDeployed {
 				started[s.Id] = true
+			} else if fresh[s.Id].IsPending && !service.SpaceServerLost(fresh[s.Id]) {
+				// What a lost server was doing never ends: starting it says so
+				pending[s.Id] = true
 			}
 		}
 		if len(started) == len(spaces) {
 			break
 		}
-		var tier []*model.Space
-		for _, s := range spaces {
-			if started[s.Id] {
-				continue
-			}
-			fs := fresh[s.Id]
-			// What a lost server was doing never ends: starting it says so
-			if fs.IsPending && !service.SpaceServerLost(fs) {
-				continue
-			}
-			ready := true
-			for _, depId := range s.DependsOn {
-				if inStack[depId] {
-					if !started[depId] {
-						ready = false
-						break
-					}
-				} else {
-					dep, err := db.GetSpace(depId)
-					if err != nil || dep == nil || !dep.IsDeployed {
-						return fmt.Errorf("external dependency %q for space %q is not running", depId, s.Name)
-					}
-				}
-			}
-			if ready {
-				tier = append(tier, s)
-			}
+		tier, err := nextStackTier(spaces, started, pending)
+		if err != nil {
+			return err
 		}
 		if len(tier) == 0 {
-			anyPending := false
-			for _, s := range spaces {
-				if !started[s.Id] && fresh[s.Id].IsPending {
-					anyPending = true
-					break
-				}
-			}
-			if anyPending {
+			if len(pending) > 0 {
 				time.Sleep(stackPollInterval)
 				continue
 			}
-			return fmt.Errorf("cannot resolve start order for stack %q: possible dependency cycle or unmet external dependency", stackName)
+			return stackOrderError(stackName)
 		}
 		if err := startStackTier(tier, user); err != nil {
 			return err
@@ -2237,15 +2325,15 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
-	// Every space restarts, so a start refused for any of them refuses
-	// the restart before any is stopped.
+	// Every space restarts, so a start refused for any of them refuses the
+	// restart before any is stopped.
 	spaces, err := stackSpaces(stackName, user.Id)
 	if err != nil {
 		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if err := checkStackStartRestrictions(spaces, false); err != nil {
-		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
+	if err := checkStackRestart(spaces); err != nil {
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
 	if err := stopStack(stackName, user); err != nil {
@@ -2257,7 +2345,7 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := startStack(stackName, user); err != nil {
-		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
+		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: fmt.Sprintf("the stack was stopped, but not all of it was started again: %v", err)})
 		return
 	}
 	audit.LogWithRequest(r,
@@ -2274,8 +2362,15 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 
 // stackStartStatus is the status for a failed stack start: 400 for a start
 // refused for what a space's template says, 423 for a space on a server that
-// is offline or gone, 500 otherwise.
+// is offline or gone or that something else has locked, 503 when the zone can't
+// give locks, 500 otherwise.
 func stackStartStatus(err error) int {
+	if service.LocksUnavailable(err) {
+		return http.StatusServiceUnavailable
+	}
+	if errors.Is(err, service.ErrLockHeld) {
+		return http.StatusLocked
+	}
 	if service.IsStartRefused(err) {
 		return http.StatusBadRequest
 	}

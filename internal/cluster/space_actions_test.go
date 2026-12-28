@@ -225,10 +225,10 @@ func (n *nodesTransport) count(event, space string) int {
 	return n.done[event+" "+space]
 }
 
-func (*nodesTransport) GetAgentEndpoints() []string   { return nil }
-func (*nodesTransport) IsLeader() bool                { return true }
-func (*nodesTransport) LockResource(string) string    { return "lock" }
-func (*nodesTransport) UnlockResource(string, string) {}
+func (*nodesTransport) GetAgentEndpoints() []string         { return nil }
+func (*nodesTransport) IsLeader() bool                      { return true }
+func (*nodesTransport) LockResource(string) (string, error) { return "lock", nil }
+func (*nodesTransport) UnlockResource(string, string)       {}
 
 // zone is two servers, sakura, which the test is, and asgard. They run in one
 // process, on one database as they can with MySQL, so while asgard deals with

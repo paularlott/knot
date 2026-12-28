@@ -25,14 +25,14 @@ type waitTransport struct {
 	told      sync.Map
 }
 
-func (w *waitTransport) LockResource(string) string {
+func (w *waitTransport) LockResource(string) (string, error) {
 	w.once.Do(func() {
 		if w.meanwhile != nil {
 			w.meanwhile()
 		}
 	})
 	w.lock.Lock()
-	return "lock"
+	return "lock", nil
 }
 func (w *waitTransport) UnlockResource(string, string)  { w.lock.Unlock() }
 func (w *waitTransport) GossipSpace(space *model.Space) { w.told.Store(space.Id, *space) }

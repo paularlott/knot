@@ -105,6 +105,11 @@ func (z *lostZone) startStop(u *harness.User, space string, answer bool) error {
 	if code, err := u.Client.StartSpace(z.ctx, space); err != nil {
 		return fmt.Errorf("start refused: %w (status %d)", err, code)
 	}
+	return z.startedStop(u, space, answer)
+}
+
+// startedStop is startStop for a space whose start was asked for.
+func (z *lostZone) startedStop(u *harness.User, space string, answer bool) error {
 	if err := z.waitState(u, space, true); err != nil {
 		return fmt.Errorf("start: %w", err)
 	}
@@ -293,7 +298,12 @@ func TestClusterGrows(t *testing.T) {
 				when, alive(a, idB), leads(logA), follows(logA, idB), alive(b, idA), leads(logB), follows(logB, idA), A.LogTail(20), B.LogTail(20))
 		}
 		t.Logf("%s, one cluster after %v", when, time.Since(began).Round(time.Second))
-		if err := z.startStop(a, spaceA, true); err != nil {
+		// The one that leads may give no locks for up to 20 seconds after it met the
+		// other: it isn't sure until then that there is no third.
+		if err := z.startOnceLocked(a, spaceA, 30*time.Second); err != nil {
+			t.Fatalf("%s, on the first server: %v", when, err)
+		}
+		if err := z.startedStop(a, spaceA, true); err != nil {
 			t.Fatalf("%s, on the first server: %v", when, err)
 		}
 		if err := z.startStop(b, spaceB, true); err != nil {

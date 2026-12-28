@@ -48,7 +48,7 @@ func (a *askedContainers) asked(call string) bool {
 
 type lockTransport struct{ keysTransport }
 
-func (lockTransport) LockResource(string) string          { return "lock" }
+func (lockTransport) LockResource(string) (string, error) { return "lock", nil }
 func (lockTransport) UnlockResource(string, string)       {}
 func (lockTransport) GossipAuditLog(*model.AuditLogEntry) {}
 

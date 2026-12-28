@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -626,10 +627,11 @@ var resourceLockWait = 15 * time.Second
 // LockResource takes a distributed lock on the given resource. In cluster
 // mode the lock is granted by the zone's elected leader and replicated across
 // the zone, so it survives leader failover; the returned token is opaque and
-// must be passed to UnlockResource. An empty token means the lock was not
-// acquired: either it stayed held, here or on another server, or the zone has
-// no leader. A server that sees fewer servers than server.cluster.min_cluster_size
-// has none, so it gets no locks.
+// must be passed to UnlockResource. The error is service.ErrLockHeld when it
+// stayed held, here or on another server, and a service.LocksUnavailableError
+// when the zone can't give locks: it has no leader, or one that doesn't know yet
+// which locks a server that went had. A server that sees fewer servers than
+// server.cluster.min_cluster_size has no leader, so it gets no locks.
 //
 // A lock belongs to the call that got it. One that asks again for a resource it
 // has already locked waits for itself, and is refused.
@@ -637,7 +639,7 @@ var resourceLockWait = 15 * time.Second
 // Outside cluster mode (leaf nodes, and servers without a cluster address) the
 // lock is local to this process, which is sufficient because no other process
 // contends for it, and a held lock is refused at once.
-func (c *Cluster) LockResource(resourceId string) string {
+func (c *Cluster) LockResource(resourceId string) (string, error) {
 	if c.lockPool == nil {
 		return c.lockResourceLocally(resourceId)
 	}
@@ -647,15 +649,50 @@ func (c *Cluster) LockResource(resourceId string) string {
 
 	lk, err := c.lockPool.Acquire(ctx, resourceId, ResourceLockTTL)
 	if err != nil {
+		err = c.lockRefusal(resourceId)
 		c.logger.WithError(err).Debug("failed to lock resource", "resource_id", resourceId)
-		return ""
+		return "", err
 	}
 
 	token := crypt.CreateKey()
 	c.heldLocksMu.Lock()
 	c.heldLocks[token] = lk
 	c.heldLocksMu.Unlock()
-	return token
+	return token, nil
+}
+
+// lockRefusal says why a lock could not be had: the pool only tells that the
+// time was up. The leader is asked, as no other server knows whether it gives
+// locks, and only its word that something has the lock counts as that.
+func (c *Cluster) lockRefusal(resourceId string) error {
+	held, owner, token, _, err := c.lockPool.Query(resourceId)
+	switch {
+	case errors.Is(err, lock.ErrWarmingUp):
+		return &service.LocksUnavailableError{Why: service.LocksRecovering}
+	case errors.Is(err, lock.ErrNoLeader):
+		return &service.LocksUnavailableError{Why: service.LocksNoLeader}
+	case err != nil || !held:
+		return &service.LocksUnavailableError{Why: service.LocksUnknown}
+	}
+	// What the try given up here was granted, if too few servers could confirm
+	// it, is there until it is cancelled: nothing holds it.
+	if owner == c.gossipCluster.LocalNode().ID && !c.holdsLock(token) {
+		return &service.LocksUnavailableError{Why: service.LocksUnknown}
+	}
+	return service.ErrLockHeld
+}
+
+// holdsLock reports whether an operation on this server has the lock with the
+// pool's token.
+func (c *Cluster) holdsLock(token lock.Token) bool {
+	c.heldLocksMu.Lock()
+	defer c.heldLocksMu.Unlock()
+	for _, lk := range c.heldLocks {
+		if lk.Token() == token {
+			return true
+		}
+	}
+	return false
 }
 
 // UnlockResource releases a lock previously granted by LockResource. If the
@@ -680,13 +717,13 @@ func (c *Cluster) UnlockResource(resourceId, unlockToken string) {
 	}
 }
 
-func (c *Cluster) lockResourceLocally(resourceId string) string {
+func (c *Cluster) lockResourceLocally(resourceId string) (string, error) {
 	c.resourceLocksMux.Lock()
 	defer c.resourceLocksMux.Unlock()
 
 	if rl, exists := c.resourceLocks[resourceId]; exists {
 		if rl.ExpiresAfter.After(time.Now().UTC()) && !rl.IsDeleted {
-			return ""
+			return "", service.ErrLockHeld
 		}
 	}
 
@@ -698,7 +735,7 @@ func (c *Cluster) lockResourceLocally(resourceId string) string {
 	}
 	c.resourceLocks[resourceId] = rl
 
-	return rl.UnlockToken
+	return rl.UnlockToken, nil
 }
 
 func (c *Cluster) unlockResourceLocally(resourceId, unlockToken string) {

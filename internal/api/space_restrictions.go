@@ -175,9 +175,9 @@ func HandleRestrictSpace(w http.ResponseWriter, r *http.Request) {
 
 	// Serialise changes to the space so concurrent restrictions all apply.
 	if transport := service.GetTransport(); transport != nil {
-		unlockToken := transport.LockResource(space.Id)
-		if unlockToken == "" {
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to lock space"})
+		unlockToken, err := transport.LockResource(space.Id)
+		if err != nil {
+			writeLockError(w, r, err, "change a space's restrictions", http.StatusLocked, spaceLockHeld)
 			return
 		}
 		defer transport.UnlockResource(space.Id, unlockToken)
@@ -247,9 +247,9 @@ func HandleClearSpaceRestrictions(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if transport := service.GetTransport(); transport != nil {
-		unlockToken := transport.LockResource(space.Id)
-		if unlockToken == "" {
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to lock space"})
+		unlockToken, err := transport.LockResource(space.Id)
+		if err != nil {
+			writeLockError(w, r, err, "change a space's restrictions", http.StatusLocked, spaceLockHeld)
 			return
 		}
 		defer transport.UnlockResource(space.Id, unlockToken)

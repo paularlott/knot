@@ -32,7 +32,7 @@ type lostZone struct {
 }
 
 func newLostZone(t *testing.T) *lostZone {
-	ctx, cancel := testCtx(600)
+	ctx, cancel := testCtx(1200)
 	t.Cleanup(cancel)
 	return &lostZone{t: t, ctx: ctx, store: t.TempDir()}
 }
@@ -103,6 +103,36 @@ func (z *lostZone) space(s *harness.Server, u *harness.User, name, template, nod
 	return id
 }
 
+// noLocks reports whether a start was refused, as it must be then, because the
+// zone gives no locks just now: with status 503, saying so.
+func noLocks(code int, err error) bool {
+	return err != nil && code == http.StatusServiceUnavailable && strings.Contains(err.Error(), "the zone can't start spaces just now: ")
+}
+
+// locksRunOut is for how long a zone may give no locks once it has lost a server:
+// 6 minutes, and what the last try takes.
+const locksRunOut = 6*time.Minute + 30*time.Second
+
+// startOnceLocked starts a space, asking again for so long while the zone gives
+// no locks. Another refusal is an error at once.
+func (z *lostZone) startOnceLocked(u *harness.User, space string, within time.Duration) error {
+	for began, refused := time.Now(), 0; ; refused++ {
+		code, err := u.Client.StartSpace(z.ctx, space)
+		took := time.Since(began).Round(time.Second)
+		if err == nil {
+			z.t.Logf("the zone gave the lock for a start after %v and %d refusals", took, refused)
+			return nil
+		}
+		if !noLocks(code, err) {
+			return fmt.Errorf("start refused after %v, not for want of locks: %w (status %d)", took, err, code)
+		}
+		if took > within {
+			return fmt.Errorf("no lock after %v: %w", took, err)
+		}
+		time.Sleep(5 * time.Second)
+	}
+}
+
 // waitServerLost waits for u's server to say that the space's is offline.
 func (z *lostZone) waitServerLost(u *harness.User, space string) error {
 	if !waitForCond(60, func() bool {
@@ -138,7 +168,8 @@ func answers(u *harness.User, space string) bool {
 // puts a blank one in its place. The new server takes everything from the one
 // left: records, and files with their content, which it then serves by itself.
 // The space that was on the lost server says why it doesn't start and can be
-// moved to the new one, though its template doesn't allow migration.
+// moved to the new one, though its template doesn't allow migration. It starts
+// there once the zone gives locks again, and until then a start says that it doesn't.
 func TestClusterLostServer(t *testing.T) {
 	harness.Feature(t, "cluster-gossip")
 	const lost, kept = "lostserver", "keptserver"
@@ -297,8 +328,8 @@ func TestClusterLostServer(t *testing.T) {
 	if err := z.move(a, lostSpace, lost, template, idB2); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := a.Client.StartSpace(z.ctx, lostSpace); err != nil {
-		t.Fatalf("start the moved space: %v (status %d)", err, code)
+	if err := z.startOnceLocked(a, lostSpace, locksRunOut); err != nil {
+		t.Fatalf("the moved space: %v", err)
 	}
 	harness.WaitForSpaceReady(t, B2, b2.Client, lostSpace)
 	if !waitForCond(60, func() bool { return answers(b2, lostSpace) && answers(a, lostSpace) }) {
@@ -423,8 +454,8 @@ func TestClusterLostServerReturns(t *testing.T) {
 				if err = z.move(a, space, name, template, idA); err != nil {
 					return err
 				}
-				if code, err := a.Client.StartSpace(z.ctx, space); err != nil {
-					return fmt.Errorf("start the moved space: %w (status %d)", err, code)
+				if err := z.startOnceLocked(a, space, locksRunOut); err != nil {
+					return fmt.Errorf("the moved space: %w", err)
 				}
 				if !waitForCond(90, func() bool { return answers(a, space) }) {
 					return errors.New("the moved space never answered")
@@ -497,8 +528,8 @@ func TestClusterLostServerReturns(t *testing.T) {
 	if err := z.move(a, spaces[back], back, template, idB); err != nil {
 		t.Fatal(err)
 	}
-	if code, err := a.Client.StartSpace(z.ctx, spaces[back]); err != nil {
-		t.Fatalf("start the space moved back: %v (status %d)", err, code)
+	if err := z.startOnceLocked(a, spaces[back], locksRunOut); err != nil {
+		t.Fatalf("the space moved back: %v", err)
 	}
 	harness.WaitForSpaceReady(t, A, a.Client, spaces[back])
 	if got := read(a, back); got != "none" {

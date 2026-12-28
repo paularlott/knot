@@ -20,17 +20,17 @@ import (
 // lockTransport grants the zone's locks, or refuses them all.
 type lockTransport struct {
 	nopTransport
-	refuse   bool
+	refuse   error
 	locked   []string
 	unlocked []string
 }
 
-func (l *lockTransport) LockResource(id string) string {
-	if l.refuse {
-		return ""
+func (l *lockTransport) LockResource(id string) (string, error) {
+	if l.refuse != nil {
+		return "", l.refuse
 	}
 	l.locked = append(l.locked, id)
-	return "lock"
+	return "lock", nil
 }
 func (l *lockTransport) UnlockResource(id, token string)       { l.unlocked = append(l.unlocked, id) }
 func (*lockTransport) IsLeader() bool                          { return false }
@@ -174,9 +174,9 @@ func TestManagedSnapshotHandlers(t *testing.T) {
 	quota = 1
 	call(alice, "POST", "snapshots/src/restore", string(id), 413, nil)
 	quota = 0
-	lock.refuse = true
+	lock.refuse = service.ErrLockHeld
 	call(alice, "POST", "snapshots/src/restore", string(id), 409, nil)
-	lock.refuse = false
+	lock.refuse = nil
 	var res apiclient.FileRestoreSnapshotResponse
 	call(bob, "POST", "snapshots/"+full+"/restore", string(id), 200, &res)
 	if res.Snapshot != snap || res.Before == nil || res.Before.Kind != "restore" || res.Before.TakenBy != "msbob" || res.Written != 1 || res.Removed != 1 || res.Kept != 0 {

@@ -3,6 +3,8 @@ package apiclient
 import (
 	"context"
 	"time"
+
+	"github.com/paularlott/knot/internal/util/rest"
 )
 
 type PoolRequest struct {
@@ -177,13 +179,12 @@ func (c *ApiClient) StopPool(ctx context.Context, idOrName string) (int, error) 
 
 func (c *ApiClient) AcquirePoolLease(ctx context.Context, idOrName string, request *PoolLeaseAcquireRequest) (*LeaseInfo, int, error) {
 	response := &LeaseInfo{}
-	// The server long-polls up to wait_seconds before answering, so the
-	// default 10s client timeout would cut the wait short. Raise it for
-	// this call and restore the package default afterwards.
-	if request.WaitSeconds > 0 {
-		c.httpClient.SetTimeout(time.Duration(request.WaitSeconds+15) * time.Second)
-		defer c.httpClient.SetTimeout(10 * time.Second)
-	}
+	// The server long-polls up to wait_seconds before answering, and may then
+	// wait for a member's lock, so the default 10s client timeout would cut
+	// the wait short.
+	wait := time.Duration(max(request.WaitSeconds, 0))*time.Second + lockWorkTimeout
+	ctx, cancel := context.WithTimeout(rest.WithoutTimeout(ctx), wait)
+	defer cancel()
 	code, err := c.httpClient.Post(ctx, "/api/pools/"+idOrName+"/acquire", request, response, 200)
 	return response, code, err
 }
@@ -193,6 +194,8 @@ func (c *ApiClient) AcquirePoolLease(ctx context.Context, idOrName string, reque
 // lease.
 func (c *ApiClient) ExtendSpaceLease(ctx context.Context, spaceIdOrName string, request *PoolLeaseExtendRequest) (*LeaseInfo, int, error) {
 	response := &LeaseInfo{}
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	code, err := c.httpClient.Post(ctx, "/api/spaces/"+spaceIdOrName+"/lease/extend", request, response, 200)
 	return response, code, err
 }
@@ -206,6 +209,8 @@ func (c *ApiClient) ReleaseSpaceLease(ctx context.Context, spaceIdOrName string,
 		path += "?destroy=true"
 	}
 	response := &LeaseInfo{}
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	code, err := c.httpClient.Delete(ctx, path, nil, response, 200)
 	return response, code, err
 }

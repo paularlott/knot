@@ -61,8 +61,8 @@ func (o *orphanStopper) run(spaceId string) {
 func (o *orphanStopper) step(spaceId string) error {
 	// StartExitedSpaces, or the user, may be starting it.
 	if transport := service.GetTransport(); transport != nil {
-		token := transport.LockResource(spaceId)
-		if token == "" {
+		token, err := transport.LockResource(spaceId)
+		if err != nil {
 			return errSpaceBusy
 		}
 		defer transport.UnlockResource(spaceId, token)

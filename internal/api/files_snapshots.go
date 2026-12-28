@@ -119,9 +119,9 @@ func HandleRestoreFileSnapshot(w http.ResponseWriter, r *http.Request) {
 	// zone's other servers wait too, where they could mix two snapshots.
 	if transport := service.GetTransport(); transport != nil {
 		lockId := "files-restore-" + b.Id
-		token := transport.LockResource(lockId)
-		if token == "" {
-			rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: "another restore in this bucket is running: try again"})
+		token, err := transport.LockResource(lockId)
+		if err != nil {
+			writeLockError(w, r, err, "restore snapshots", http.StatusConflict, "another restore in this bucket is running: try again")
 			return
 		}
 		defer transport.UnlockResource(lockId, token)

@@ -58,7 +58,7 @@ func (nonLeaderTransport) GossipPoolLeaseClear(string)                    {}
 func (nonLeaderTransport) BroadcastEvent(*service.EventEnvelope)          {}
 func (nonLeaderTransport) GetAgentEndpoints() []string                    { return nil }
 func (nonLeaderTransport) GetTunnelServers() []string                     { return nil }
-func (nonLeaderTransport) LockResource(string) string                     { return "" }
+func (nonLeaderTransport) LockResource(string) (string, error)            { return "", service.ErrLockHeld }
 func (nonLeaderTransport) UnlockResource(string, string)                  {}
 func (nonLeaderTransport) Nodes() []*gossip.Node                          { return nil }
 func (nonLeaderTransport) ZoneLeaders() map[string]string                 { return nil }

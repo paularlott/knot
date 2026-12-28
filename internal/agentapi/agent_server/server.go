@@ -3,6 +3,7 @@ package agent_server
 import (
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"sync"
@@ -351,6 +352,7 @@ func checkSchedules(ticks <-chan time.Time) {
 			// started some other way, or deleted, is forgotten.
 			stopped := make(map[string]bool)
 			varsVersion := ""
+			locksOut := false // the zone gives no locks, which each space would wait for
 			for _, space := range spaces {
 				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
 					continue
@@ -358,7 +360,7 @@ func checkSchedules(ticks <-chan time.Time) {
 				if !space.IsDeleted && !space.IsDeployed {
 					stopped[space.Id] = true
 				}
-				if !space.IsDeleted && !space.IsDeleting && !space.IsDeployed && !space.IsPending {
+				if !locksOut && !space.IsDeleted && !space.IsDeleting && !space.IsDeployed && !space.IsPending {
 					template, err := db.GetTemplate(space.TemplateId)
 					if err != nil {
 						continue
@@ -403,7 +405,16 @@ func checkSchedules(ticks <-chan time.Time) {
 							}
 						}
 
-						err = startScheduledSpace(space, template, user, logger)
+						err = startScheduledSpace(space, template, user)
+						if service.LocksUnavailable(err) {
+							logger.WithError(err).Warn("scheduled starts put off to the next check")
+							locksOut = true
+							continue
+						}
+						if errors.Is(err, service.ErrLockHeld) {
+							logger.Info("space not started, something else is starting or changing it; it is looked at again at the next check", "space_id", space.Id, "space_name", space.Name)
+							continue
+						}
 						if service.IsStartRefused(err) {
 							if scheduledStartRefusals.Record(space, template, varsVersion) {
 								logger.WithError(err).Warn("scheduled start refused; not retried until the template, the space, the template variables or a stack sibling change", "space_id", space.Id, "space_name", space.Name)
@@ -419,13 +430,12 @@ func checkSchedules(ticks <-chan time.Time) {
 
 // startScheduledSpace starts a space, unless it was changed since it was read:
 // someone else may have started, moved or deleted it. The next check sees it as
-// it is then.
-func startScheduledSpace(space *model.Space, template *model.Template, user *model.User, logger logger.Logger) error {
+// it is then. Without the lock it isn't started, and the error is the lock's.
+func startScheduledSpace(space *model.Space, template *model.Template, user *model.User) error {
 	transport := service.GetTransport()
-	unlockToken := transport.LockResource(space.Id)
-	if unlockToken == "" {
-		logger.Error("failed to lock space")
-		return nil
+	unlockToken, err := transport.LockResource(space.Id)
+	if err != nil {
+		return err
 	}
 	defer transport.UnlockResource(space.Id, unlockToken)
 

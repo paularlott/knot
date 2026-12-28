@@ -428,9 +428,9 @@ func HandleVolumeStart(w http.ResponseWriter, r *http.Request) {
 	resolvedNodeId := volume.NodeId
 
 	transport := service.GetTransport()
-	unlockToken := transport.LockResource(volume.Id)
-	if unlockToken == "" {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to lock volume"})
+	unlockToken, err := transport.LockResource(volume.Id)
+	if err != nil {
+		writeLockError(w, r, err, "start volumes", http.StatusLocked, "the volume is being started or stopped by something else, try again shortly")
 		return
 	}
 	defer transport.UnlockResource(volume.Id, unlockToken)
@@ -514,9 +514,9 @@ func HandleVolumeStop(w http.ResponseWriter, r *http.Request) {
 
 	// Use the resolved volume ID for locking
 	transport := service.GetTransport()
-	unlockToken := transport.LockResource(volume.Id)
-	if unlockToken == "" {
-		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: "Failed to lock volume"})
+	unlockToken, err := transport.LockResource(volume.Id)
+	if err != nil {
+		writeLockError(w, r, err, "stop volumes", http.StatusLocked, "the volume is being started or stopped by something else, try again shortly")
 		return
 	}
 	defer transport.UnlockResource(volume.Id, unlockToken)

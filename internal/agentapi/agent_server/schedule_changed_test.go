@@ -22,15 +22,19 @@ type busyTransport struct {
 	meanwhile func(id string)
 	held      int
 	locked    int
+	refuse    error
 }
 
-func (b *busyTransport) LockResource(id string) string {
+func (b *busyTransport) LockResource(id string) (string, error) {
 	b.meanwhile(id)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.held++
 	b.locked++
-	return "lock"
+	if b.refuse != nil {
+		return "", b.refuse
+	}
+	b.held++
+	return "lock", nil
 }
 
 func (b *busyTransport) UnlockResource(string, string) {
@@ -173,6 +177,43 @@ func TestScheduleStopAfterWait(t *testing.T) {
 			stops := slices.DeleteFunc(slices.Clone(containers.calls), func(call string) bool { return !strings.HasPrefix(call, "stop") })
 			if len(stops) != 1 {
 				t.Errorf("asked to %v, want one stop", stops)
+			}
+		})
+	}
+}
+
+// Once the zone gives no locks a check starts nothing more, as each space would
+// be waited for, and the next check starts them. One space being locked by
+// something else doesn't hold up the others.
+func TestScheduleStartWithoutLocks(t *testing.T) {
+	for name, tt := range map[string]struct {
+		refuse error
+		locked int
+	}{
+		"none": {&service.LocksUnavailableError{Why: service.LocksRecovering}, 1},
+		"held": {service.ErrLockHeld, 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			spaces, containers, check := scheduleFixture(t)
+			transport := &busyTransport{meanwhile: func(string) {}, refuse: tt.refuse}
+			service.SetTransport(transport)
+			check(true)
+			transport.mu.Lock()
+			if transport.locked != tt.locked {
+				t.Errorf("asked for %d locks, want %d", transport.locked, tt.locked)
+			}
+			transport.refuse = nil
+			transport.mu.Unlock()
+			for _, space := range spaces {
+				if containers.asked("start " + space.Id) {
+					t.Error("started a space without its lock")
+				}
+			}
+			check(true)
+			for _, space := range spaces {
+				if !containers.asked("start " + space.Id) {
+					t.Error("the next check did not start a space")
+				}
 			}
 		})
 	}

@@ -1,7 +1,9 @@
 package cluster
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
 	"net"
 	"net/http"
 	"os"
@@ -101,12 +103,28 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-// refused checks that a server gets no lock on an id.
-func refused(t *testing.T, c *Cluster, id string) {
+// held is why a lock is refused that something has.
+const held = "held"
+
+// refused checks that a server gets no lock on an id, and that it is told why:
+// held, or the Why of a service.LocksUnavailableError. Given none, any will do.
+func refused(t *testing.T, c *Cluster, id string, why ...string) {
 	t.Helper()
-	if token := c.LockResource(id); token != "" {
+	token, err := c.LockResource(id)
+	if err == nil {
 		t.Errorf("got a lock on %s", id)
 		c.UnlockResource(id, token)
+		return
+	}
+	got := held
+	var unavailable *service.LocksUnavailableError
+	if errors.As(err, &unavailable) {
+		got = unavailable.Why
+	} else if err != service.ErrLockHeld {
+		t.Errorf("no lock on %s: %v", id, err)
+	}
+	if len(why) > 0 && !slices.Contains(why, got) {
+		t.Errorf("no lock on %s: %v; want %q", id, err, why)
 	}
 }
 
@@ -115,9 +133,9 @@ func lockTurns(t *testing.T, c *Cluster) {
 	t.Helper()
 	id := uuid.NewString()
 	token := waitLock(t, c, id)
-	refused(t, c, id)
+	refused(t, c, id, held)
 	c.UnlockResource(id, "another token")
-	refused(t, c, id)
+	refused(t, c, id, held)
 	c.UnlockResource(id, token)
 	c.UnlockResource(id, waitLock(t, c, id))
 }
@@ -130,7 +148,7 @@ func TestLeaderNotBeforeStart(t *testing.T) {
 	if c.IsLeader() {
 		t.Error("leader before the cluster has started")
 	}
-	refused(t, c, "a")
+	refused(t, c, "a", service.LocksNoLeader)
 }
 
 func TestLeaderAloneBelowMinSize(t *testing.T) {
@@ -142,7 +160,7 @@ func TestLeaderAloneBelowMinSize(t *testing.T) {
 	if c.IsLeader() {
 		t.Error("leader without the servers it needs")
 	}
-	refused(t, c, "a")
+	refused(t, c, "a", service.LocksNoLeader)
 	time.Sleep(5 * time.Second) // past the 3 seconds in which no server leads after its start
 	if c.IsLeader() {
 		t.Error("leader after a while without the servers it needs")
@@ -166,7 +184,7 @@ func TestLeaderAlone(t *testing.T) {
 			t.Fatal("no longer leader")
 		}
 	}
-	refused(t, c, "held")
+	refused(t, c, "held", held)
 	c.UnlockResource("held", token)
 	c.UnlockResource("held", waitLock(t, c, "held"))
 }
@@ -234,8 +252,8 @@ func TestLockAcrossLeadershipChange(t *testing.T) {
 	leads, follows, _ := twoServers(t, 1)
 
 	token := waitLock(t, follows, "id")
-	refused(t, leads, "id")
-	refused(t, follows, "id")
+	refused(t, leads, "id", held)
+	refused(t, follows, "id", held)
 
 	leads.Stop()
 	waitFor(t, "the other to lead", follows.IsLeader)
@@ -280,8 +298,9 @@ func waitLock(t *testing.T, c *Cluster, id string) string {
 	t.Helper()
 	token := ""
 	waitFor(t, "a lock on "+id, func() bool {
-		token = c.LockResource(id)
-		return token != ""
+		var err error
+		token, err = c.LockResource(id)
+		return err == nil
 	})
 	return token
 }
@@ -307,7 +326,7 @@ func TestLockOnceOnOneServer(t *testing.T) {
 		tokens := make([]string, 8)
 		var wg sync.WaitGroup
 		for i := range tokens {
-			wg.Go(func() { tokens[i] = c.LockResource("id") })
+			wg.Go(func() { tokens[i], _ = c.LockResource("id") })
 		}
 		wg.Wait()
 		got = slices.DeleteFunc(tokens, func(token string) bool { return token == "" })
@@ -316,12 +335,12 @@ func TestLockOnceOnOneServer(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("%d got the lock at once", len(got))
 	}
-	refused(t, c, "id")
+	refused(t, c, "id", held)
 
 	c.UnlockResource("id", got[0])
 	token := waitLock(t, c, "id")
 	c.UnlockResource("id", got[0]) // released before, and not this lock
-	refused(t, c, "id")
+	refused(t, c, "id", held)
 	if n := locksHere(c); n != 1 {
 		t.Errorf("%d locks after a stale unlock, want 1", n)
 	}
@@ -354,12 +373,15 @@ func TestUnlockWithoutLeader(t *testing.T) {
 	if n := locksHere(c); n != 0 {
 		t.Errorf("%d locks after the release, want 0", n)
 	}
-	refused(t, c, "id")
+	refused(t, c, "id", service.LocksNoLeader)
 
 	// One waits for the lock as the zone gets a leader again
 	resourceLockWait = time.Minute
 	next := make(chan string)
-	go func() { next <- c.LockResource("id") }()
+	go func() {
+		token, _ := c.LockResource("id")
+		next <- token
+	}()
 	startServer(t, d, addr)
 	token = <-next
 	if token == "" {
@@ -421,7 +443,7 @@ func TestLeaderOfThreeInFour(t *testing.T) {
 	if leaders(servers) != 0 {
 		t.Error("two of four have a leader")
 	}
-	refused(t, servers[0], "id")
+	refused(t, servers[0], "id", service.LocksNoLeader)
 
 	startServer(t, servers[2], addrs[0])
 	waitFor(t, "three to have a leader", func() bool { return leaders(servers[:3]) == 1 })
@@ -448,5 +470,62 @@ func TestLeaderOfThreeInFour(t *testing.T) {
 	if leaders(servers) != 0 {
 		t.Error("the two left have a leader")
 	}
-	refused(t, servers[1], "id")
+	refused(t, servers[1], "id", service.LocksNoLeader)
+}
+
+// lostServerEnv has the process be a server that joins the one at the address,
+// until it is killed.
+const lostServerEnv = "KNOT_TEST_LOST_SERVER"
+
+// While a leader can't know which locks a server had that was lost, no server says
+// that something has a lock, or that there is no leader.
+func TestLockAfterServerLost(t *testing.T) {
+	if addr := os.Getenv(lostServerEnv); addr != "" {
+		c, _ := zoneServer(t, 2, true)
+		startServer(t, c, addr)
+		c.UnlockResource("first", waitLock(t, c, "first"))
+		if _, err := os.Stdout.WriteString("\njoined\n"); err != nil {
+			t.Fatal(err)
+		}
+		select {}
+	}
+	if !ownProcess(t) {
+		return
+	}
+	left, addr := zoneServer(t, 2, true)
+	blank, _ := zoneServer(t, 2, true)
+	startServer(t, left)
+
+	lost := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$")
+	lost.Env = append(os.Environ(), lostServerEnv+"="+addr)
+	out, err := lost.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lost.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lost.Process.Kill(); lost.Wait() })
+	for lines := bufio.NewScanner(out); lines.Text() != "joined"; {
+		if !lines.Scan() {
+			t.Fatal("the server to be lost never joined")
+		}
+	}
+	token := waitLock(t, left, "id")
+	lost.Process.Kill()
+	// Nothing has this one, though a leader that hasn't noticed yet has it down
+	// for the try that no other server could confirm.
+	refused(t, left, "new", service.LocksUnknown, service.LocksNoLeader)
+	waitFor(t, "the zone to have no leader", func() bool { return !left.election.HasLeader() })
+	refused(t, left, "id", service.LocksNoLeader)
+
+	startServer(t, blank, addr)
+	waitFor(t, "the two to agree on a leader", func() bool {
+		return left.election.HasLeader() && left.election.GetLeaderID() == blank.election.GetLeaderID() && left.IsLeader() != blank.IsLeader()
+	})
+	for _, c := range []*Cluster{left, blank} {
+		refused(t, c, "id", service.LocksRecovering)
+		refused(t, c, "another", service.LocksRecovering)
+	}
+	left.UnlockResource("id", token)
 }

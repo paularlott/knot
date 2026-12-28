@@ -5033,8 +5033,12 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "423":
+          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/restrictions:
@@ -5092,8 +5096,12 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "423":
+          $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id}/start:
@@ -5237,6 +5245,8 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/spaces/stacks/{stack_name}/stop:
@@ -5311,6 +5321,8 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/stacks/{stack_name}:
@@ -7247,6 +7259,8 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/volumes/{volume_id}/stop:
@@ -7276,6 +7290,8 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/scripts:
@@ -8983,6 +8999,8 @@ paths:
                 $ref: "#/components/schemas/error"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/pools/{id_or_name}/leases:
@@ -9053,6 +9071,8 @@ paths:
           $ref: "#/components/responses/not-found"
         "409":
           $ref: "#/components/responses/conflict"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/spaces/{space_id_or_name}/lease/extend:
@@ -9092,6 +9112,8 @@ paths:
           $ref: "#/components/responses/not-found"
         "409":
           $ref: "#/components/responses/conflict"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
       security: [BearerAuth: []]
 
   /api/ping:

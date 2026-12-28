@@ -615,7 +615,9 @@ func (s *PoolService) tryAcquire(pool *model.PoolDefinition, user *model.User, d
 		transport := GetTransport()
 		token := ""
 		if transport != nil {
-			if token = transport.LockResource(sp.Id); token == "" {
+			if token, err = transport.LockResource(sp.Id); LocksUnavailable(err) {
+				return nil, leaseLockRefusal(err) // nor is another member's lock to be had
+			} else if err != nil {
 				continue // contended; try the next member
 			}
 		}
@@ -679,6 +681,11 @@ func (s *PoolService) tryAcquire(pool *model.PoolDefinition, user *model.User, d
 	return nil, ErrPoolExhausted
 }
 
+// leaseLockRefusal words why a member could not be locked for a lease.
+func leaseLockRefusal(err error) error {
+	return LockRefusal(err, "lease pool members", "member is busy with another operation, retry shortly")
+}
+
 // leaseTarget resolves a held lease by its member space — id or
 // owner-scoped name — and returns the space plus its pool. The space is the
 // lease's identity: a member holds at most one lease, and callers work with
@@ -738,8 +745,8 @@ func (s *PoolService) Extend(user *model.User, spaceIdOrName string, durationSec
 	transport := GetTransport()
 	token := ""
 	if transport != nil {
-		if token = transport.LockResource(space.Id); token == "" {
-			return nil, fmt.Errorf("member is busy with another operation, retry shortly") // lock unavailable
+		if token, err = transport.LockResource(space.Id); err != nil {
+			return nil, leaseLockRefusal(err)
 		}
 		defer transport.UnlockResource(space.Id, token)
 	}
@@ -797,8 +804,8 @@ func (s *PoolService) Release(user *model.User, spaceIdOrName string) (*apiclien
 	transport := GetTransport()
 	token := ""
 	if transport != nil {
-		if token = transport.LockResource(space.Id); token == "" {
-			return nil, fmt.Errorf("member is busy with another operation, retry shortly") // lock unavailable
+		if token, err = transport.LockResource(space.Id); err != nil {
+			return nil, leaseLockRefusal(err)
 		}
 		defer transport.UnlockResource(space.Id, token)
 	}
@@ -848,8 +855,8 @@ func (s *PoolService) ReleaseAndDestroy(user *model.User, spaceIdOrName string) 
 	transport := GetTransport()
 	token := ""
 	if transport != nil {
-		if token = transport.LockResource(space.Id); token == "" {
-			return nil, fmt.Errorf("member is busy with another operation, retry shortly") // lock unavailable
+		if token, err = transport.LockResource(space.Id); err != nil {
+			return nil, leaseLockRefusal(err)
 		}
 		defer transport.UnlockResource(space.Id, token)
 	}
@@ -983,27 +990,31 @@ func (s *PoolService) spaceBusy(spaceID string) bool {
 // fresh read under it — otherwise a concurrent extend on another server (or
 // an API goroutine here) could land between the sweep's load and its write,
 // and the reclaim would clobber the renewed lease with stale cleared fields.
-func (s *PoolService) reclaimLease(space *model.Space) {
+//
+// The error is that of the lock, with which the lease is left for the next
+// sweep.
+func (s *PoolService) reclaimLease(space *model.Space) error {
 	transport := GetTransport()
 	token := ""
 	if transport != nil {
-		if token = transport.LockResource(space.Id); token == "" {
-			return // contended (an acquire/extend/release holds it); retry next sweep
+		var err error
+		if token, err = transport.LockResource(space.Id); err != nil {
+			return err // contended (an acquire/extend/release holds it), or the zone gives no locks
 		}
 		defer transport.UnlockResource(space.Id, token)
 	}
 
 	fresh, err := database.GetInstance().GetSpace(space.Id)
 	if err != nil || fresh == nil {
-		return // retry next sweep
+		return nil // retry next sweep
 	}
 	if fresh.LeaseId == "" {
 		// Already reclaimed elsewhere — just converge the local routing view.
 		s.MarkLeaseCleared(space.Id)
-		return
+		return nil
 	}
 	if !fresh.LeasePastExpiry() || s.spaceBusy(fresh.Id) {
-		return // extended since the sweep loaded its copy, or still draining
+		return nil // extended since the sweep loaded its copy, or still draining
 	}
 
 	// The member goes back to the shared pool: the restrictions the lease
@@ -1014,7 +1025,7 @@ func (s *PoolService) reclaimLease(space *model.Space) {
 	fresh.UpdatedAt = hlc.Now()
 	fields := []string{"LeaseId", "LeaseUserId", "LeaseExpiresAt", "LeaseExtensions", "Restrictions", "UpdatedAt"}
 	if err := database.GetInstance().SaveSpace(fresh, fields); err != nil {
-		return
+		return nil
 	}
 	if hadRestrictions && PushRestrictionsHook != nil {
 		PushRestrictionsHook(fresh)
@@ -1025,6 +1036,7 @@ func (s *PoolService) reclaimLease(space *model.Space) {
 		transport.GossipPoolLeaseClear(fresh.Id)
 	}
 	sse.PublishSpaceChanged(fresh.Id, fresh.UserId)
+	return nil
 }
 
 // PushRestrictionsHook tells a space's agent its restrictions changed; the
@@ -1043,7 +1055,9 @@ func (s *PoolService) reconcileLeases(members []*model.Space) {
 		if s.spaceBusy(space.Id) {
 			continue
 		}
-		s.reclaimLease(space)
+		if LocksUnavailable(s.reclaimLease(space)) {
+			return // nor are the others' locks to be had
+		}
 	}
 }
 

@@ -76,6 +76,8 @@ type SpaceTemplateRestrictions struct {
 // RestrictSpace adds restrictions to a space and returns them all.
 func (c *ApiClient) RestrictSpace(ctx context.Context, spaceId string, request *SpaceRestrictRequest) (*SpaceRestrictions, int, error) {
 	response := &SpaceRestrictions{}
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	code, err := c.httpClient.Post(ctx, "/api/spaces/"+url.PathEscape(spaceId)+"/restrict", request, response, 200)
 	if err != nil {
 		return nil, code, err
@@ -97,6 +99,8 @@ func (c *ApiClient) GetSpaceRestrictions(ctx context.Context, spaceId string) (*
 // from inside a space: they're lifted only from outside it.
 func (c *ApiClient) ClearSpaceRestrictions(ctx context.Context, spaceId string) (*SpaceRestrictions, int, error) {
 	response := &SpaceRestrictions{}
+	ctx, cancel := lockWork(ctx)
+	defer cancel()
 	code, err := c.httpClient.Delete(ctx, "/api/spaces/"+url.PathEscape(spaceId)+"/restrictions", nil, response, 200)
 	if err != nil {
 		return nil, code, err

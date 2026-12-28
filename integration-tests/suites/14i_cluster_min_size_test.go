@@ -33,8 +33,8 @@ func TestClusterMinSize(t *testing.T) {
 		t.Fatalf("create: %v (status %d)", err, code)
 	}
 
-	if code, err := a.Client.StartSpace(z.ctx, space); err == nil {
-		t.Fatalf("a server alone started a space (status %d)", code)
+	if code, err := a.Client.StartSpace(z.ctx, space); !noLocks(code, err) {
+		t.Fatalf("a start on a server alone: status %d, %v; want it refused as the zone has no leader", code, err)
 	}
 	s, _, err := a.Client.GetSpace(z.ctx, space)
 	if err != nil {

@@ -43,7 +43,9 @@ type Transport interface {
 	IsLeader() bool
 	ZoneLeaders() map[string]string // by zone, the leader's node id; for display only
 
-	LockResource(resourceId string) string
+	// LockResource gives the token to unlock with. Its error is ErrLockHeld,
+	// or a LocksUnavailableError when the zone can't give locks.
+	LockResource(resourceId string) (string, error)
 	UnlockResource(resourceId, unlockToken string)
 
 	Nodes() []*gossip.Node

@@ -130,9 +130,9 @@ func TestLimitToSpaceRestricted(t *testing.T) {
 // lockingTransport lets handlers lock spaces and gossip them in tests.
 type lockingTransport struct{ nopTransport }
 
-func (lockingTransport) LockResource(string) string    { return "token" }
-func (lockingTransport) UnlockResource(string, string) {}
-func (lockingTransport) GossipSpace(*model.Space)      {}
+func (lockingTransport) LockResource(string) (string, error) { return "token", nil }
+func (lockingTransport) UnlockResource(string, string)       {}
+func (lockingTransport) GossipSpace(*model.Space)            {}
 
 // restrictedFilesFixture opens a file store with buckets a, b and c for an
 // owner of a space made from a restricted template.

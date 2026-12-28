@@ -92,7 +92,7 @@ func TestLeafOfCluster(t *testing.T) {
 		if err == nil {
 			return errors.New("the origin alone started a space")
 		}
-		if code != 500 || !strings.Contains(err.Error(), "Failed to lock space") {
+		if !noLocks(code, err) {
 			return fmt.Errorf("the origin refused a start with status %d, not for want of a lock: %w", code, err)
 		}
 		s, _, err := a.Client.GetSpace(z.ctx, originSpace)

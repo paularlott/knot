@@ -412,16 +412,16 @@ type lockingTransport struct {
 	granted int
 }
 
-func (l *lockingTransport) LockResource(string) string {
+func (l *lockingTransport) LockResource(string) (string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.refuse > 0 {
 		l.refuse--
-		return ""
+		return "", service.ErrLockHeld
 	}
 	l.held++
 	l.granted++
-	return "token"
+	return "token", nil
 }
 
 func (l *lockingTransport) BroadcastEvent(*service.EventEnvelope) {}

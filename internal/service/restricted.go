@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -116,6 +117,14 @@ func CheckStartRestrictions(space *model.Space, template *model.Template, user *
 	}
 	if _, _, err := egress.ParseRestrictions(job); err != nil {
 		return &StartRefusedError{Reason: fmt.Sprintf("the template %q has an invalid restrictions block: %v", template.Name, err)}
+	}
+	return nil
+}
+
+// CheckStartAddress refuses to start a bridged KVM space that has no IP address.
+func CheckStartAddress(space *model.Space, template *model.Template) error {
+	if template.IsKvmBridged() && strings.TrimSpace(space.IPAddress) == "" {
+		return errors.New("space has no IP address set — edit the space to choose one from the template's network range before starting it")
 	}
 	return nil
 }

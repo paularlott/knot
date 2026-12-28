@@ -16,9 +16,9 @@ import (
 
 type liveNodesTransport struct{ nodesTransport }
 
-func (liveNodesTransport) LockResource(string) string    { return "lock" }
-func (liveNodesTransport) UnlockResource(string, string) {}
-func (liveNodesTransport) GossipVolume(*model.Volume)    {}
+func (liveNodesTransport) LockResource(string) (string, error) { return "lock", nil }
+func (liveNodesTransport) UnlockResource(string, string)       {}
+func (liveNodesTransport) GossipVolume(*model.Volume)          {}
 func (n liveNodesTransport) GetNodeByIDString(id string) *gossip.Node {
 	for _, node := range n.nodes {
 		if node.ID.String() == id {
