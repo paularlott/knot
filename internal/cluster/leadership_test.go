@@ -342,6 +342,7 @@ func TestUnlockWithoutLeader(t *testing.T) {
 	if !ownProcess(t) {
 		return
 	}
+	d, _ := zoneServer(t, 2, true) // for later: the configuration is set before a server runs
 	leads, c, addr := twoServers(t, 2)
 	token := waitLock(t, c, "id")
 	first := poolToken(c, token)
@@ -356,7 +357,6 @@ func TestUnlockWithoutLeader(t *testing.T) {
 	refused(t, c, "id")
 
 	// One waits for the lock as the zone gets a leader again
-	d, _ := zoneServer(t, 2, true)
 	resourceLockWait = time.Minute
 	next := make(chan string)
 	go func() { next <- c.LockResource("id") }()
