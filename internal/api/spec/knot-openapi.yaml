@@ -3011,8 +3011,13 @@ paths:
       description: |
         Rename a file, or a folder and everything under it, within a bucket, on the server
         and without moving any content. A folder may be given with or without a trailing
-        slash. Every file is copied before any is deleted, so a failure part way leaves files
-        in both places, never in neither.
+        slash. Each file goes from its old name to its new one in one step, as it is at that
+        moment, so it is never in both places nor in neither. Files added to the folder while it
+        is moved go too; one written at its old name after it was moved is a new file there.
+
+        A move that fails part way is taken back. Files that can't be are left at their new
+        names, the error says how many, and making the move again finishes it. Files that
+        `overwrite` replaced are not brought back.
 
         Without `overwrite`, the move is refused if the destination already holds a file.
       operationId: moveFileObjects
@@ -3049,12 +3054,6 @@ paths:
                 $ref: "#/components/schemas/error"
         "412":
           description: A file at the destination changed while the files were moved.
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/error"
-        "413":
-          description: The bucket owner's file storage quota would be exceeded.
           content:
             application/json:
               schema:

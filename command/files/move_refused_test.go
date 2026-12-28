@@ -107,4 +107,16 @@ func TestMoveRefusedNamesTheEndThatRefused(t *testing.T) {
 		return r.Method == http.MethodDelete && n == 2
 	}
 	check(both(rw+"d/two", "access denied", rw2+"half/two", "the file is now"), rw+"d", rw2+"half")
+
+	// A file changed after it was copied to the other bucket is not removed.
+	refuse = func(r *http.Request) bool {
+		if r.Method == http.MethodDelete {
+			putRemote(t, owner, "rw", "a", "changed")
+		}
+		return false
+	}
+	check(both(rw+"a", "changed while it was being moved", rw2+"changed", "the file is now"), rw+"a", rw2+"changed")
+	if got, _ := remoteContent(t, owner, "rw", "a"); got != "changed" {
+		t.Errorf("the changed file reads %q", got)
+	}
 }

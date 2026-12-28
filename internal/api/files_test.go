@@ -496,7 +496,8 @@ func TestFileMoveHandler(t *testing.T) {
 	t.Cleanup(func() { config.SetServerConfig(prev) })
 	model.SetRoleCache(nil)
 
-	store, err := filestore.Open(filestore.Config{Dir: t.TempDir()})
+	var full int64 // the storage limit, once set
+	store, err := filestore.Open(filestore.Config{Dir: t.TempDir(), Quota: func(string) (int64, error) { return full, nil }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -564,6 +565,12 @@ func TestFileMoveHandler(t *testing.T) {
 	}
 	if rr := move(alice, apiclient.FileMoveRequest{Bucket: "docs", From: "new/a.txt", To: "keep.txt", Overwrite: true}); rr.Code != http.StatusOK {
 		t.Errorf("overwrite: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// A move stores nothing more, so a full quota does not refuse it.
+	full = 1
+	if rr := move(alice, apiclient.FileMoveRequest{Bucket: "docs", From: "keep.txt", To: "kept.txt"}); rr.Code != http.StatusOK {
+		t.Errorf("move with the quota full: %d %s", rr.Code, rr.Body.String())
 	}
 }
 

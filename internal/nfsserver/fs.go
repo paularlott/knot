@@ -1190,6 +1190,7 @@ func (fs *storeFS) Rename(from, to string) error {
 
 	defer fs.forget(fb, fk, true)
 	defer fs.forget(tb, tk, true)
+	ep := fs.epochOf(fb)
 	if err := fs.backend.Move(ctx(), fb, fk, tk); err != nil {
 		// What moved, if anything, is not known: ask again of both
 		// folders, rather than take the source to be gone.
@@ -1202,8 +1203,18 @@ func (fs *storeFS) Rename(from, to string) error {
 		fs.mu.Unlock()
 		return pathErr("rename", from, err)
 	}
+	changed := fs.epochOf(fb) != ep
 	fs.noteGone(fb, fk)
 	fs.noteExists(tb, tk)
+	if changed {
+		// Told of a change as it moved, which can be of a file written at
+		// the old name after it went, and is there still: ask again rather
+		// than take the source to be gone.
+		fdir, _ := parentOf(fk)
+		fs.mu.Lock()
+		fs.dropDirsLocked(fb, fdir, false)
+		fs.mu.Unlock()
+	}
 	var ino uint64
 	if info, ok := src.(*fileInfo); ok {
 		ino = info.ino

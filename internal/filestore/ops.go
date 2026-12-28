@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"sort"
 	"strings"
@@ -736,6 +737,11 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 		return s.applyObjects([]objectOp{{
 			obj: o,
 			pre: func(txn *badger.Txn, cur *Object) error {
+				// Stamped again here, so it is later than whatever this
+				// server has already made of the file: a move that took the
+				// file away as this write waited its turn would otherwise
+				// have the write dropped as older than the deletion.
+				o.UpdatedAt = hlc.Now()
 				if !s.liveLocked(cur) {
 					cur = nil
 				}
@@ -880,6 +886,7 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 			if now == nil || now.IsDeleted || now.SHA256 != src.SHA256 {
 				return ErrNoSuchKey
 			}
+			o.UpdatedAt = hlc.Now() // as in commitContent
 			if !s.liveLocked(cur) {
 				cur = nil
 			}
@@ -899,11 +906,21 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 	return o.clone(), nil
 }
 
+// movePasses is how many times a move looks for files added to the folder
+// while it ran. Past it, or once a look finds none, what is added is a new
+// file in a folder of the old name, as one added just after the move is.
+const movePasses = 10
+
+// movePair is one file to move.
+type movePair struct{ from, to string }
+
 // MoveObjects renames a file, or a folder and everything under it, within a
 // bucket, on the server and without moving any content: it returns how many
-// files were moved. Every file is copied before any is deleted, so a failure
-// part way leaves the files in both places, never in neither. Without
-// overwrite, a destination that already holds a file refuses the move.
+// files were moved. Each file goes from its old name to its new one in one
+// step, as it is at that moment, so it is never in both places nor in
+// neither, and a change to it is either moved with it or, made after, a new
+// file at the old name. Without overwrite, a destination that already holds a
+// file refuses the move. A move that fails part way is taken back.
 func (s *Store) MoveObjects(p *Principal, bucket, from, to string, overwrite bool) (int, error) {
 	from, to = strings.TrimRight(from, "/"), strings.TrimRight(to, "/")
 	if from == "" || !ValidKey(to) {
@@ -917,18 +934,78 @@ func (s *Store) MoveObjects(p *Principal, bucket, from, to string, overwrite boo
 		return 0, ErrInvalidKey
 	}
 
-	// The files to move: the file of that name and, for a folder, those below it.
+	pairs, err := s.filesToMove(p, bucket, from, to, nil)
+	if err != nil {
+		return 0, err
+	}
+	if len(pairs) == 0 {
+		return 0, ErrNoSuchKey
+	}
+	var taken error // what a file at the destination does
+	if !overwrite {
+		// Looked for before anything is moved, so that a refusal is quick,
+		// and again as each file is.
+		taken = ErrDestinationExists
+		for _, m := range pairs {
+			if _, err := s.HeadObject(p, bucket, m.to); err == nil {
+				return 0, ErrDestinationExists
+			} else if !errors.Is(err, ErrNoSuchKey) {
+				return 0, err
+			}
+		}
+	}
+	passes := movePasses
+	if strings.HasPrefix(from, to+"/") {
+		// a/b moved to a: a/b/b/x goes to a/b/x, which can itself be a file
+		// to move, so the shorter name goes first; and what is in the folder
+		// afterwards has been moved already.
+		sort.SliceStable(pairs, func(i, j int) bool { return len(pairs[i].from) < len(pairs[j].from) })
+		passes = 1
+	}
+
+	var moved []movePair
+	seen := make(map[string]bool, len(pairs))
+	for pass := 1; ; pass++ {
+		done, err := s.movePairs(p, bucket, pairs, taken)
+		moved = append(moved, done...)
+		if err == nil && pass < passes {
+			// Files added meanwhile. One written again at the old name after
+			// it was moved is a new file, and stays.
+			for _, m := range pairs {
+				seen[m.from] = true
+			}
+			pairs, err = s.filesToMove(p, bucket, from, to, seen)
+			if !overwrite {
+				taken = errSkipOp
+			}
+		}
+		if err != nil {
+			return 0, s.moveBack(p, bucket, to, moved, err)
+		}
+		if len(pairs) == 0 || pass >= passes {
+			break
+		}
+	}
+	if len(moved) == 0 {
+		return 0, ErrNoSuchKey // all gone meanwhile
+	}
+	return len(moved), nil
+}
+
+// filesToMove lists the file named from and, for a folder, those below it,
+// but for those in seen, with where each goes.
+func (s *Store) filesToMove(p *Principal, bucket, from, to string, seen map[string]bool) ([]movePair, error) {
 	var keys []string
 	if _, err := s.HeadObject(p, bucket, from); err == nil {
 		keys = append(keys, from)
 	} else if !errors.Is(err, ErrNoSuchKey) {
-		return 0, err
+		return nil, err
 	}
 	after := ""
 	for {
 		res, err := s.ListObjects(p, bucket, from+"/", "", after, 1000)
 		if err != nil {
-			return 0, err
+			return nil, err
 		}
 		for _, o := range res.Objects {
 			keys = append(keys, o.Key)
@@ -938,43 +1015,154 @@ func (s *Store) MoveObjects(p *Principal, bucket, from, to string, overwrite boo
 		}
 		after = res.Next
 	}
-	if len(keys) == 0 {
-		return 0, ErrNoSuchKey
-	}
-
-	dest := make([]string, len(keys))
-	for i, k := range keys {
-		dest[i] = to + k[len(from):]
-		if !ValidKey(dest[i]) {
-			return 0, ErrInvalidKey
-		}
-		if !overwrite {
-			if _, err := s.HeadObject(p, bucket, dest[i]); err == nil {
-				return 0, ErrDestinationExists
-			} else if !errors.Is(err, ErrNoSuchKey) {
-				return 0, err
-			}
-		}
-	}
-
-	for i, k := range keys {
-		if _, err := s.CopyObject(p, bucket, k, bucket, dest[i], nil); err != nil {
-			// Take back what was copied, so a failed move changes nothing
-			// (when overwriting, files it replaced can't be brought back).
-			for _, d := range dest[:i] {
-				if !overwrite {
-					s.DeleteObject(p, bucket, d)
-				}
-			}
-			return 0, err
-		}
-	}
+	var pairs []movePair
 	for _, k := range keys {
-		if err := s.DeleteObject(p, bucket, k); err != nil && !errors.Is(err, ErrNoSuchKey) {
-			return 0, err
+		if seen[k] {
+			continue
+		}
+		m := movePair{from: k, to: to + k[len(from):]}
+		if !ValidKey(m.to) {
+			return nil, ErrInvalidKey
+		}
+		pairs = append(pairs, m)
+	}
+	return pairs, nil
+}
+
+// moveBack takes back what a move that failed with err had moved, so the
+// folder is as it was and the move can be made again (files it replaced can't
+// be brought back). A file whose old name has been used since stays where it
+// is. It returns err, saying so when some files stay.
+func (s *Store) moveBack(p *Principal, bucket, to string, moved []movePair, err error) error {
+	if len(moved) == 0 {
+		return err
+	}
+	back := make([]movePair, 0, len(moved))
+	for i := len(moved) - 1; i >= 0; i-- {
+		back = append(back, movePair{from: moved[i].to, to: moved[i].from})
+	}
+	done, berr := s.movePairs(p, bucket, back, errSkipOp)
+	if berr != nil {
+		s.logger.Error("file storage: taking back a failed move", "error", berr)
+	}
+	if n := len(moved) - len(done); n > 0 {
+		return fmt.Errorf("%w: %d of the files had been moved to %s and were not moved back", err, n, to)
+	}
+	return err
+}
+
+// movePairs moves files, many to a transaction, returning those it moved: one
+// gone meanwhile is passed over. taken is what a file at the destination
+// does: nil replaces it, errSkipOp leaves both as they are, and any other
+// error stops the move.
+func (s *Store) movePairs(p *Principal, bucket string, pairs []movePair, taken error) ([]movePair, error) {
+	var moved []movePair
+	for len(pairs) > 0 {
+		n := min(len(pairs), writeChunk/2) // each file is two changes, never split
+		done, err := s.moveChunk(p, bucket, pairs[:n], taken, false)
+		if errors.Is(err, errBusyFiles) {
+			done, err = s.moveChunk(p, bucket, pairs[:n], taken, true)
+		}
+		if err != nil {
+			return moved, err
+		}
+		moved = append(moved, done...)
+		pairs = pairs[n:]
+	}
+	return moved, nil
+}
+
+// errBusyFiles is a transaction of many files given up because others keep
+// writing them.
+var errBusyFiles = errors.New("the files are being written")
+
+// moveTries is how often a transaction of many files is tried beside others'
+// writes. Any one write of any of the files has it start again, so it could
+// go on losing to them for as long as they are written.
+const moveTries = 3
+
+// moveChunk is movePairs for the files of one transaction: all or none. With
+// alone, every other change waits for the moment it takes; without, it fails
+// with errBusyFiles if it can't get its turn.
+func (s *Store) moveChunk(p *Principal, bucket string, pairs []movePair, taken error, alone bool) ([]movePair, error) {
+	moved, changed, err := func() ([]movePair, []*Object, error) {
+		if alone {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+		} else {
+			s.mu.RLock()
+			defer s.mu.RUnlock()
+		}
+		return s.moveChunkLocked(p, bucket, pairs, taken, alone)
+	}()
+	if len(changed) > 0 {
+		s.commit(nil, changed)
+	}
+	return moved, err
+}
+
+func (s *Store) moveChunkLocked(p *Principal, bucket string, pairs []movePair, taken error, alone bool) ([]movePair, []*Object, error) {
+	b, err := s.bucketForLocked(p, bucket, AccessWrite)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	// The owner's quota is not looked at: a move stores nothing more.
+	tries := 0
+	moving := make([]bool, len(pairs))
+	ops := make([]objectOp, 0, 2*len(pairs))
+	for i, m := range pairs {
+		o := &Object{BucketId: b.Id, Key: m.to}
+		ops = append(ops, objectOp{
+			obj: o,
+			// The new record is made here, from the old one as it is now.
+			pre: func(txn *badger.Txn, cur *Object) error {
+				moving[i] = false
+				if i == 0 {
+					if tries++; tries > moveTries && !alone {
+						return errBusyFiles
+					}
+				}
+				src, err := getObject(txn, b.Id, m.from)
+				if err != nil {
+					return err
+				}
+				if !s.liveLocked(src) {
+					return errSkipOp
+				}
+				if taken != nil && s.liveLocked(cur) {
+					return taken
+				}
+				missing, err := hasKey(txn, shaKey('m', src.SHA256))
+				if err != nil {
+					return err
+				}
+				if !missing {
+					src.SourceNode = s.nodeId
+				}
+				src.Key = m.to
+				src.Writer = p.Writer
+				src.UpdatedAt = hlc.Now()
+				*o = *src
+				moving[i] = true
+				return nil
+			},
+			// Later than what it replaces whatever the stamps say: were it
+			// dropped as older, the file would be gone from both names.
+			basedOnCur: true,
+		}, s.deleteOp(b.Id, m.from, p.Writer, func(*Object) bool { return moving[i] }))
+	}
+	changed, err := s.applyObjects(ops)
+	if err != nil {
+		return nil, nil, err
+	}
+	var moved []movePair
+	for i, m := range pairs {
+		if moving[i] {
+			moved = append(moved, m)
 		}
 	}
-	return len(keys), nil
+	return moved, changed, nil
 }
 
 // DeleteObject deletes an object.

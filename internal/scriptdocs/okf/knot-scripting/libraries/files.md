@@ -161,7 +161,7 @@ Copy a file within a bucket or to another, on the server: its content is not tra
 
 ### move(bucket, source, dest, overwrite=False)
 
-Rename a file, or a folder and everything in it, within a bucket, on the server: no content is transferred. Every file is copied before any is deleted, so a failure part way leaves files in both places, never in neither.
+Rename a file, or a folder and everything in it, within a bucket, on the server: no content is transferred. Each file goes from its old name to its new one in one step, so it is never in both places nor in neither. A move that fails part way is taken back; if some files can't be, the error says so, and running the move again finishes it. A file written at its old name after it was moved is a new file there.
 
 **Parameters:**
 - `bucket` (string): Bucket name

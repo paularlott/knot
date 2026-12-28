@@ -12,6 +12,7 @@ import (
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
+	"github.com/paularlott/gossip/hlc"
 )
 
 // The change feed lists what changed in a bucket since a cursor, so a client
@@ -657,6 +658,7 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 			if now == nil || corrupt {
 				return ErrContentNotHeld
 			}
+			o.UpdatedAt = hlc.Now() // as in commitContent
 			if !s.liveLocked(cur) {
 				cur = nil
 			}

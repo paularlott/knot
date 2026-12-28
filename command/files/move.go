@@ -2,6 +2,7 @@ package command_files
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"path"
@@ -193,8 +194,9 @@ func runMove(ctx context.Context, client *apiclient.ApiClient, args []string, ov
 }
 
 // moveAcross moves a file or folder to another bucket: every file is copied
-// on the server first, and the sources are removed only once all have been.
-// Its errors name the path they are about.
+// on the server first, and the sources are removed only once all have been,
+// each only if it is still what was copied. Its errors name the path they are
+// about.
 func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, overwrite bool) (int, error) {
 	var keys []string
 	if info, err := statRemote(ctx, client, u.bucket, u.from); err != nil {
@@ -226,19 +228,22 @@ func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, ov
 			}
 		}
 	}
+	etags := make([]string, len(keys))
 	for i, k := range keys {
-		if _, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{
+		copied, err := client.CopyFileObject(ctx, apiclient.FileCopyRequest{
 			SourceBucket: u.bucket, SourceKey: k, DestBucket: u.destBucket, DestKey: dest[i],
-		}); err != nil {
+		})
+		if err != nil {
 			err = copyError(remoteName(u.bucket, k), remoteName(u.destBucket, dest[i]), err)
 			if i > 0 {
 				err = fmt.Errorf("%w: nothing was removed, but %d of %d files had been copied to %s and remain there", err, i, len(keys), u.toDisplay)
 			}
 			return 0, err
 		}
+		etags[i] = copied.ETag
 	}
 	for i, k := range keys {
-		if err := client.DeleteFileObject(ctx, u.bucket, k); err != nil {
+		if err := client.DeleteFileObjectIfMatch(ctx, u.bucket, k, etags[i]); err != nil {
 			// Without the server's answer the file may have been removed.
 			is, are := "is now", "are now"
 			if apiclient.AsHTTPError(err) == nil {
@@ -248,8 +253,12 @@ func moveAcross(ctx context.Context, client *apiclient.ApiClient, u moveUnit, ov
 			if n := len(keys) - i; n > 1 {
 				left = fmt.Sprintf("%d files %s", n, are)
 			}
+			why := apiError(err)
+			if apiclient.IsPreconditionFailed(err) {
+				why = errors.New("changed while it was being moved")
+			}
 			return 0, fmt.Errorf("%s: %w: copied to %s, but the original could not be removed, so %s in both places",
-				remoteName(u.bucket, k), apiError(err), remoteName(u.destBucket, dest[i]), left)
+				remoteName(u.bucket, k), why, remoteName(u.destBucket, dest[i]), left)
 		}
 	}
 	return len(keys), nil

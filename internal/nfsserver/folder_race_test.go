@@ -84,3 +84,54 @@ func TestTransientLookupFailureIsRetried(t *testing.T) {
 		t.Fatalf("not found over a lookup the server could not answer: %v", err)
 	}
 }
+
+// movingBackend runs a function as a move finishes.
+type movingBackend struct {
+	Backend
+	moved func()
+}
+
+func (m *movingBackend) Move(ctx context.Context, bucket, from, to string) error {
+	err := m.Backend.Move(ctx, bucket, from, to)
+	m.moved()
+	return err
+}
+
+// A file written at its old name by another client, once a rename here had
+// moved it, is a new file there: neither lost nor hidden by the rename, though
+// the change is told of before the rename is done.
+func TestFileWrittenBehindARenameIsSeen(t *testing.T) {
+	fsys, _ := newTestFS(t)
+	fsys.writer = "me"
+	fsys.Live(true)
+	writeFile(t, fsys, "data/old/f", "one")
+	if err := fsys.Commit("data/old/f"); err != nil {
+		t.Fatal(err)
+	}
+	b, err := fsys.bucket("data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	names(t, fsys, "data") // the folders there are known
+	mb := &movingBackend{Backend: fsys.backend}
+	mb.moved = func() {
+		if _, err := mb.Backend.Put(context.Background(), "data", "old/f", strings.NewReader("two"), 3, "", nil); err != nil {
+			t.Error(err)
+		}
+		fsys.Changed([]string{b.Id}, []FileChanged{{BucketId: b.Id, Key: "old/f", Writer: "other"}})
+		names(t, fsys, "data")
+	}
+	fsys.backend = mb
+	if err := fsys.Rename("data/old", "data/new"); err != nil {
+		t.Fatal(err)
+	}
+	if got := readFile(t, fsys, "data/new/f"); got != "one" {
+		t.Errorf("the renamed file reads %q", got)
+	}
+	if _, err := fsys.Stat("data/old"); err != nil {
+		t.Errorf("the folder written to since is hidden: %v", err)
+	}
+	if got := readFile(t, fsys, "data/old/f"); got != "two" {
+		t.Errorf("the file written since reads %q", got)
+	}
+}
