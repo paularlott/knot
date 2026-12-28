@@ -54,6 +54,8 @@ type Replicator interface {
 	BroadcastFiles(buckets []*Bucket, objects []*Object)
 	// FileNodes lists the ids of the other alive servers with file storage.
 	FileNodes() []string
+	// SameZone reports whether another server is in this one's zone.
+	SameZone(nodeId string) bool
 	// OpenContent streams a blob from another server, starting at offset.
 	OpenContent(ctx context.Context, nodeId, sha string, offset int64) (io.ReadCloser, error)
 	// OpenContentBatch streams several small blobs from another server over one
@@ -1960,6 +1962,9 @@ func (s *Store) queueMissing(wait bool) {
 	s.missingMu.Unlock()
 
 	for _, o := range todo {
+		if s.fetcher != nil && s.fetcher.known(o.SHA256) {
+			continue // looked at when its turn comes
+		}
 		if s.settleMissing(o.SHA256) && s.fetcher != nil {
 			if wait {
 				s.fetcher.enqueueWait(o.SHA256, o.Size, o.SourceNode)

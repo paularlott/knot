@@ -22,6 +22,9 @@ import (
 // slots that differ, so a small difference in a large bucket moves a small
 // amount of data.
 //
+// Content written in another zone is fetched from it by one server of each
+// zone, and by the others from that one (see filestore/zones.go).
+//
 // Leaf nodes keep their files to themselves. Leaves talk to their origin over
 // the leaf protocol, which carries no file messages, and as a second line of
 // defence each server advertises its files domain — origin or leaf — and only
@@ -200,6 +203,12 @@ func (c *Cluster) FileNodes() []string {
 		ids[i] = n.ID.String()
 	}
 	return ids
+}
+
+// SameZone implements filestore.Replicator.
+func (c *Cluster) SameZone(nodeId string) bool {
+	node := c.gossipCluster.GetNodeByIDString(nodeId)
+	return node != nil && node.Metadata.GetString("zone") == c.gossipCluster.LocalMetadata().GetString("zone")
 }
 
 // OpenContent implements filestore.Replicator: the content is streamed

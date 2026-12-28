@@ -648,6 +648,8 @@ func (r *memReplicator) FileNodes() []string {
 	return ids
 }
 
+func (r *memReplicator) SameZone(string) bool { return true }
+
 func (r *memReplicator) OpenContent(ctx context.Context, nodeId, sha string, offset int64) (io.ReadCloser, error) {
 	r.c.mu.Lock()
 	s := r.c.stores[nodeId]
