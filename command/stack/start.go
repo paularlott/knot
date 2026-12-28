@@ -3,8 +3,10 @@ package command_stack
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/paularlott/cli"
+	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/command/cmdutil"
 )
 
@@ -31,10 +33,24 @@ var StartCmd = &cli.Command{
 
 		_, err = client.StartStack(context.Background(), stackName)
 		if err != nil {
-			return fmt.Errorf("couldn't start stack %q: %w", stackName, err)
+			return startError("start", stackName, err)
 		}
 
 		fmt.Println("Stack started: ", stackName)
 		return nil
 	},
+}
+
+// startError words why a stack was not started or restarted. The quota and the
+// schedule are nothing to look into the server logs for, as for other errors of 500 up.
+func startError(action, stackName string, err error) error {
+	if he := apiclient.AsHTTPError(err); he != nil {
+		if he.StatusCode == 507 {
+			return fmt.Errorf("couldn't %s stack %q: it would exceed your resource quota; stop another space first", action, stackName)
+		}
+		if he.StatusCode == 503 && strings.HasSuffix(he.ServerMessage, "outside of schedule") {
+			return fmt.Errorf("couldn't %s stack %q: %s", action, stackName, he.ServerMessage)
+		}
+	}
+	return fmt.Errorf("couldn't %s stack %q: %w", action, stackName, err)
 }

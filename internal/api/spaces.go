@@ -602,7 +602,6 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 
 	user := r.Context().Value("user").(*model.User)
 	db := database.GetInstance()
-	cfg := config.GetServerConfig()
 
 	// Support lookup by both ID and name
 	if validate.UUID(spaceId) {
@@ -691,13 +690,6 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Is the space has a zone then it must match the server zone
-	if space.Zone != "" && space.Zone != cfg.Zone {
-		rest.WriteResponse(http.StatusNotAcceptable, w, r, ErrorResponse{Error: "space zone does not match server zone"})
-		return
-	}
-
-	// Check the quota if this space is started
 	template, err := db.GetTemplate(space.TemplateId)
 	if err != nil {
 		logger.WithError(err).Error("get template")
@@ -705,39 +697,17 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !cfg.LeafNode {
-		usage, err := database.GetUserUsage(user.Id, "")
-		if err != nil {
-			logger.WithError(err).Error("get user usage failed")
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
-			return
+	// The zone, the quota, the schedule and the address
+	release, err := service.ReserveStart(user, []*model.Space{space})
+	if err != nil {
+		status := stackStartStatus(err)
+		if status == http.StatusInternalServerError {
+			logger.WithError(err).Error("check of a space's start failed", "space_id", spaceId)
 		}
-
-		userQuota, err := database.GetUserQuota(user)
-		if err != nil {
-			logger.WithError(err).Error("get user quota failed")
-			rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
-			return
-		}
-
-		if userQuota.ComputeUnits > 0 && usage.ComputeUnits+template.ComputeUnits > userQuota.ComputeUnits {
-			rest.WriteResponse(http.StatusInsufficientStorage, w, r, ErrorResponse{Error: "compute unit quota exceeded"})
-			return
-		}
-	}
-
-	// Test if the schedule allows the space to be started
-	if !template.AllowedBySchedule() {
-		rest.WriteResponse(http.StatusServiceUnavailable, w, r, ErrorResponse{Error: "outside of schedule"})
+		rest.WriteResponse(status, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-
-	// A bridged KVM space with no IP cannot boot — its network
-	// configuration is generated from the address at start time.
-	if template.IsKvmBridged() && strings.TrimSpace(space.IPAddress) == "" {
-		rest.WriteResponse(http.StatusLocked, w, r, ErrorResponse{Error: "this virtual machine has no IP address set — edit the space to choose one from the template's network range before starting it"})
-		return
-	}
+	defer release()
 
 	spaceService := service.GetSpaceService()
 	if err := spaceService.ValidateDependenciesRunning(space); err != nil {
@@ -1945,31 +1915,40 @@ func stackLockRefusal(space *model.Space, err error) error {
 	return service.LockRefusal(err, "start spaces", fmt.Sprintf("space %q is being started or changed by something else, try again shortly", space.Name))
 }
 
-// checkStackRestart refuses what a start of the stack would, once its spaces have
-// stopped, so that a restart doesn't stop what it then can't start.
-func checkStackRestart(spaces []*model.Space) error {
-	if err := checkStackStartRestrictions(spaces, false); err != nil {
-		return err
-	}
-	for _, space := range spaces {
-		if _, err := checkStackSpace(space); err != nil {
-			return err
-		}
+// reserveStackStart refuses what is known beforehand to keep a space of a stack
+// from starting, so that a start leaves nothing half started, and a restart, for
+// which every space starts, stops nothing that it then can't start. Until release is
+// called the owner's quota has their units taken: see service.ReserveStart.
+func reserveStackStart(spaces []*model.Space, user *model.User, restart bool) (release func(), err error) {
+	if err := checkStackStartRestrictions(spaces, !restart); err != nil {
+		return nil, err
 	}
 	started := make(map[string]bool)
+	for _, space := range spaces {
+		if !restart && (space.IsDeployed || (space.IsPending && !service.SpaceServerLost(space))) {
+			started[space.Id] = true
+		} else if _, err := checkStackSpace(space); err != nil {
+			return nil, err
+		}
+	}
 	for len(started) < len(spaces) {
 		tier, err := nextStackTier(spaces, started, nil)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if len(tier) == 0 {
-			return stackOrderError(spaces[0].Stack)
+			return nil, stackOrderError(spaces[0].Stack)
 		}
 		for _, s := range tier {
 			started[s.Id] = true
 		}
 	}
-	return checkStackLocks(spaces) // last, as each lock is waited for
+	release, err = service.ReserveStart(user, spaces)
+	var rule *service.StartRuleError
+	if errors.As(err, &rule) && rule.Space != "" {
+		return nil, fmt.Errorf("space %q cannot be started: %w", rule.Space, err)
+	}
+	return release, err
 }
 
 // checkStackLocks refuses when a space of the stack can't be locked, as a start
@@ -2000,12 +1979,7 @@ func checkStackSpace(space *model.Space) (*model.Template, error) {
 		return nil, fmt.Errorf("template not found for space %q: %w", space.Name, err)
 	}
 	if service.SpaceServerLost(space) {
-		err = service.SpaceServerLostError(space.NodeId)
-	} else {
-		err = service.CheckStartAddress(space, tmpl)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("failed to start space %q: %w", space.Name, err)
+		return nil, fmt.Errorf("failed to start space %q: %w", space.Name, service.SpaceServerLostError(space.NodeId))
 	}
 	return tmpl, nil
 }
@@ -2154,9 +2128,17 @@ func startStack(stackName string, user *model.User) error {
 	if len(spaces) == 0 {
 		return fmt.Errorf("no spaces found in stack %q", stackName)
 	}
-	if err := checkStackStartRestrictions(spaces, true); err != nil {
+	release, err := reserveStackStart(spaces, user, false)
+	if err != nil {
 		return err
 	}
+	defer release()
+	return startStackSpaces(stackName, spaces, user)
+}
+
+// startStackSpaces starts the spaces of a stack that don't run, each once those that
+// it depends on do.
+func startStackSpaces(stackName string, spaces []*model.Space, user *model.User) error {
 	db := database.GetInstance()
 	started := make(map[string]bool)
 	for len(started) < len(spaces) {
@@ -2332,7 +2314,12 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if err := checkStackRestart(spaces); err != nil {
+	release, err := reserveStackStart(spaces, user, true)
+	if err == nil {
+		defer release()
+		err = checkStackLocks(spaces) // last, as each lock is waited for
+	}
+	if err != nil {
 		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
@@ -2344,7 +2331,7 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusInternalServerError, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if err := startStack(stackName, user); err != nil {
+	if err := startStackSpaces(stackName, spaces, user); err != nil {
 		rest.WriteResponse(stackStartStatus(err), w, r, ErrorResponse{Error: fmt.Sprintf("the stack was stopped, but not all of it was started again: %v", err)})
 		return
 	}
@@ -2360,11 +2347,16 @@ func HandleStackRestart(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusAccepted)
 }
 
-// stackStartStatus is the status for a failed stack start: 400 for a start
+// stackStartStatus is the status for a failed start of a space or a stack: that of
+// the rule it is refused by (service.StartRuleError), 400 for a start
 // refused for what a space's template says, 423 for a space on a server that
 // is offline or gone or that something else has locked, 503 when the zone can't
 // give locks, 500 otherwise.
 func stackStartStatus(err error) int {
+	var rule *service.StartRuleError
+	if errors.As(err, &rule) {
+		return rule.Status
+	}
 	if service.LocksUnavailable(err) {
 		return http.StatusServiceUnavailable
 	}

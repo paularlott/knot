@@ -31,7 +31,7 @@ var RestartCmd = &cli.Command{
 
 		_, err = client.RestartStack(context.Background(), stackName)
 		if err != nil {
-			return fmt.Errorf("couldn't restart stack %q: %w", stackName, err)
+			return startError("restart", stackName, err)
 		}
 
 		fmt.Println("Stack restarted: ", stackName)

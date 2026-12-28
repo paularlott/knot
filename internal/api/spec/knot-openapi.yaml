@@ -5241,12 +5241,18 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "406":
+          $ref: "#/components/responses/not-acceptable"
+        "409":
+          $ref: "#/components/responses/conflict"
         "423":
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
+        "507":
+          $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]
 
   /api/spaces/stacks/{stack_name}/stop:
@@ -5317,12 +5323,18 @@ paths:
           $ref: "#/components/responses/forbidden"
         "404":
           $ref: "#/components/responses/not-found"
+        "406":
+          $ref: "#/components/responses/not-acceptable"
+        "409":
+          $ref: "#/components/responses/conflict"
         "423":
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
         "503":
           $ref: "#/components/responses/service-unavailable"
+        "507":
+          $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]
 
   /api/stacks/{stack_name}:

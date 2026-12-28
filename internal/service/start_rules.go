@@ -1,0 +1,100 @@
+package service
+
+import (
+	"net/http"
+	"sync"
+
+	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/database"
+	"github.com/paularlott/knot/internal/database/model"
+)
+
+// StartRuleError is a start that a rule for its owner or its template refuses
+// for now, with the status that a request for it is answered with.
+type StartRuleError struct {
+	Status int
+	Reason string
+	Space  string // the name of the space; none when it is about all of them
+}
+
+func (e *StartRuleError) Error() string { return e.Reason }
+
+// Spaces that are being started, by ID, until what they use shows on them.
+var (
+	startingMux sync.Mutex
+	starting    = map[string]int{}
+)
+
+// ReserveStart checks that a user's spaces may start together: their zone, the
+// owner's compute units, the schedules and what their servers need. One that runs,
+// as before a restart, keeps its units and isn't held to the schedule. Until release
+// is called the units of all of them count as used, for starts on this server.
+func ReserveStart(user *model.User, spaces []*model.Space) (release func(), err error) {
+	db := database.GetInstance()
+	cfg := config.GetServerConfig()
+
+	templates := make([]*model.Template, len(spaces))
+	stopped := false
+	for i, space := range spaces {
+		if elsewhere, _ := ShouldForwardToNode(space.NodeId); elsewhere {
+			if refusal := SpaceNodeNetRestrictionRefusal(space); refusal != "" {
+				return nil, &StartRuleError{http.StatusConflict, refusal, space.Name}
+			}
+		} else if space.Zone != "" && space.Zone != cfg.Zone {
+			return nil, &StartRuleError{http.StatusNotAcceptable, "space zone does not match server zone", space.Name}
+		}
+		if templates[i], err = db.GetTemplate(space.TemplateId); err != nil {
+			return nil, err
+		}
+		stopped = stopped || !startsAgain(space)
+	}
+
+	startingMux.Lock()
+	defer startingMux.Unlock()
+
+	if !cfg.LeafNode && stopped {
+		counted := make(map[string]bool, len(starting)+len(spaces))
+		for id := range starting {
+			counted[id] = true
+		}
+		for _, space := range spaces {
+			counted[space.Id] = true
+		}
+		usage, err := database.GetUserUsageWith(user.Id, "", counted)
+		if err != nil {
+			return nil, err
+		}
+		quota, err := database.GetUserQuota(user)
+		if err != nil {
+			return nil, err
+		}
+		if quota.ComputeUnits > 0 && usage.ComputeUnits > quota.ComputeUnits {
+			return nil, &StartRuleError{Status: http.StatusInsufficientStorage, Reason: "compute unit quota exceeded"}
+		}
+	}
+
+	for i, space := range spaces {
+		if !startsAgain(space) && !templates[i].AllowedBySchedule() {
+			return nil, &StartRuleError{http.StatusServiceUnavailable, "outside of schedule", space.Name}
+		}
+		if err := CheckStartAddress(space, templates[i]); err != nil {
+			return nil, err
+		}
+	}
+
+	for _, space := range spaces {
+		starting[space.Id]++
+	}
+	return sync.OnceFunc(func() {
+		startingMux.Lock()
+		defer startingMux.Unlock()
+		for _, space := range spaces {
+			if starting[space.Id]--; starting[space.Id] == 0 {
+				delete(starting, space.Id)
+			}
+		}
+	}), nil
+}
+
+// startsAgain reports whether a space has its units already.
+func startsAgain(space *model.Space) bool { return space.IsDeployed || space.IsPending }

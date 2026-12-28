@@ -3,6 +3,7 @@ package service
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/paularlott/knot/internal/database"
@@ -121,10 +122,11 @@ func CheckStartRestrictions(space *model.Space, template *model.Template, user *
 	return nil
 }
 
-// CheckStartAddress refuses to start a bridged KVM space that has no IP address.
+// CheckStartAddress refuses to start a bridged KVM space that has no IP address:
+// its network configuration is generated from the address at start time.
 func CheckStartAddress(space *model.Space, template *model.Template) error {
 	if template.IsKvmBridged() && strings.TrimSpace(space.IPAddress) == "" {
-		return errors.New("space has no IP address set — edit the space to choose one from the template's network range before starting it")
+		return &StartRuleError{http.StatusLocked, "this virtual machine has no IP address set — edit the space to choose one from the template's network range before starting it", space.Name}
 	}
 	return nil
 }

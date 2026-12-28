@@ -61,6 +61,7 @@ type PoolService struct {
 	starting         map[string]bool       // space ID -> start running in the background
 	createMu         sync.Mutex            // serializes member ordinal allocation
 	refusals         StartRefusals         // members whose start was refused (IsStartRefused)
+	ruled            StartRefusals         // members a rule keeps from starting for now (StartRuleError), to log it once
 }
 
 // PoolTemplateFixedMessage refuses a change to an existing pool's template:
@@ -1299,6 +1300,7 @@ func (s *PoolService) SweepOnce() error {
 	// started some other way, or deleted, is forgotten.
 	stopped := make(map[string]bool)
 	defer s.refusals.Retain(stopped)
+	defer s.ruled.Retain(stopped)
 	for _, pool := range pools {
 		// A pool's spaces are managed only by the leader of its owning zone.
 		// 10 zones => 10 leaders, each reconciling the pools created in its
@@ -1701,7 +1703,8 @@ func (s *PoolService) startInBackground(pool *model.PoolDefinition, spaces []*mo
 		go func(space *model.Space) {
 			defer s.setStarting(space.Id, false)
 			// startPoolSpace logs a refused start itself.
-			if err := s.startPoolSpace(&snapshot, space); err != nil && !IsStartRefused(err) {
+			var rule *StartRuleError
+			if err := s.startPoolSpace(&snapshot, space); err != nil && !IsStartRefused(err) && !errors.As(err, &rule) {
 				log.WithError(err).Warn("pool member start failed", "pool", snapshot.Name, "space", space.Name)
 			}
 		}(space)
@@ -1738,6 +1741,20 @@ func (s *PoolService) startPoolSpace(pool *model.PoolDefinition, space *model.Sp
 		return fmt.Errorf("template not found")
 	}
 	s.syncMemberCustomFields(pool, template, space)
+	release, err := ReserveStart(user, []*model.Space{space})
+	if err != nil {
+		// The sweep tries again, as the quota or the time may allow it then.
+		if s.ruled.Record(space, template, err.Error()) {
+			startlog.Begin(space.Id, "Starting %s", space.Name)
+			startlog.Error(space.Id, "The pool %s can't start this space for now: %v", pool.Name, err)
+			log.WithError(err).Warn("pool member not started for now", "pool", pool.Name, "space", space.Name)
+		} else {
+			startlog.Keep(space.Id)
+		}
+		return err
+	}
+	defer release()
+	s.ruled.Forget(space.Id)
 	err = GetContainerService().StartSpace(space, template, user)
 	if IsStartRefused(err) {
 		// The member's start-up log, which its logs page shows, has the

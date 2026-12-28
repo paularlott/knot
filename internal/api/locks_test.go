@@ -122,6 +122,8 @@ func (l *losingTransport) LockResource(id string) (string, error) {
 	return "lock", nil
 }
 
+func (*losingTransport) UnlockResource(string, string) {}
+
 func (*losingTransport) GossipSpaceUsageSample(*model.SpaceUsageSample) {}
 
 // stoppingContainer counts the spaces it is asked to stop, which do.
@@ -231,7 +233,7 @@ func TestStackRestartRefusedAsStart(t *testing.T) {
 		"server gone":         {func(_, s *model.Space) { s.NodeId = "gone" }, 423, "which is no longer in the cluster"},
 		"no template":         {func(_, s *model.Space) { s.TemplateId = uuid.NewString() }, 500, "template not found"},
 		"restrictions":        {func(_, s *model.Space) { s.TemplateId = restricted.Id }, 400, "cannot be started"},
-		"no address":          {func(_, s *model.Space) { s.TemplateId = bridged.Id }, 500, "no IP address"},
+		"no address":          {func(_, s *model.Space) { s.TemplateId = bridged.Id }, 423, "no IP address"},
 		"being deleted":       {func(_, s *model.Space) { s.IsDeleting = true }, 500, "has been deleted"},
 		"outside dependency":  {func(_, s *model.Space) { s.DependsOn = []string{uuid.NewString()} }, 500, "external dependency"},
 		"circular dependency": {func(f, s *model.Space) { f.DependsOn, s.DependsOn = []string{s.Id}, []string{f.Id} }, 500, "possible dependency cycle"},

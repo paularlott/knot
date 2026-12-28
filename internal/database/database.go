@@ -357,6 +357,11 @@ func IsSessionDriverShared() bool {
 }
 
 func GetUserUsage(userId string, inZone string) (*model.Usage, error) {
+	return GetUserUsageWith(userId, inZone, nil)
+}
+
+// GetUserUsageWith is GetUserUsage as if the spaces in starting, by ID, ran too.
+func GetUserUsageWith(userId string, inZone string, starting map[string]bool) (*model.Usage, error) {
 	db := GetInstance()
 
 	// Load the spaces for the user and calculate the quota
@@ -392,7 +397,7 @@ func GetUserUsage(userId string, inZone string) (*model.Usage, error) {
 		// Get the template
 		template, err := db.GetTemplate(space.TemplateId)
 		if err == nil {
-			if space.IsDeployed || space.IsPending {
+			if space.IsDeployed || space.IsPending || starting[space.Id] {
 				usage.ComputeUnits += template.ComputeUnits
 			}
 
