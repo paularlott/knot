@@ -20,6 +20,14 @@ window.clusterInfoComponent = function(canForgetServers) {
       return !!canForgetServers && node.state === 'Dead';
     },
 
+    spacesLeft(node) {
+      const count = Number((node.metadata && node.metadata.allocated_spaces) || 0);
+      if (count === 0) return 'No spaces are left on it.';
+      return count === 1
+        ? '1 space is still on it. Forgetting the server doesn\'t move it: edit it to choose another server before you start it.'
+        : `${count} spaces are still on it. Forgetting the server doesn't move them: edit each one to choose another server before you start it.`;
+    },
+
     confirmForget(node) {
       window.knotConfirm({
         danger: true,
@@ -30,7 +38,7 @@ window.clusterInfoComponent = function(canForgetServers) {
         detail: [
           'The other servers stop counting it, so spaces no longer have to wait for it when one of them restarts. That takes about six minutes from now, so don\'t restart a server before then.',
           'Don\'t do this if it is still running but cut off, or will be back: a space could then run twice.',
-          'Spaces that are still on it are not moved: edit each one to choose another server before you start it.',
+          this.spacesLeft(node),
         ],
         confirmLabel: 'Forget Server',
         cancelLabel: 'Keep Server',
