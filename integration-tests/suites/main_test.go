@@ -58,6 +58,12 @@ func TestMain(m *testing.M) {
 	// precedence. Missing files are ignored.
 	_ = env.Load("../../.env")
 	_ = env.Load(".env")
+
+	// Before anything is touched: the build, or another run's containers.
+	if err := harness.LockRun(); err != nil {
+		fmt.Fprintf(os.Stderr, "ERROR: %v\n", err)
+		os.Exit(1)
+	}
 	cfg = harness.LoadConfig()
 
 	fmt.Printf("integration config: runtime=%s registry=%s image=%s container-host=%s\n",

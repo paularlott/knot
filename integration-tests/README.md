@@ -32,6 +32,7 @@ Copy `.env.example` to `.env`. The knobs:
 | `KNOT_TEST_MYSQL` | the same for MySQL or MariaDB, e.g. `mysql://root:secret@127.0.0.1:3306` |
 | `KNOT_TEST_REDIS` | the same for Redis or Valkey, e.g. `redis://:secret@127.0.0.1:6379/0` (no username or TLS, which knot has no settings for); every server gets its own key prefix, `knot_it_<server>_<random>:`, and only the keys with it are removed at the end |
 | `KNOT_TEST_KEEP` | `1` = keep servers/data dirs for debugging |
+| `KNOT_TEST_WAIT` | `1` = wait for another run on this machine to end instead of refusing to start; the wait counts towards `go test -timeout` |
 | `KNOT_TEST_VERBOSE_SERVER` | `1` = stream server logs into the test output |
 | `KNOT_TEST_NO_BUILD` | `1` = skip `task build`, use existing `bin/knot` |
 | `KNOT_TEST_SPACE_READY_TIMEOUT` | seconds to wait for a space agent (default 600) |
@@ -65,9 +66,7 @@ On Ubuntu 26.04 the cause is the `pasta` AppArmor profile refusing Podman's sign
 KNOT_TEST_KVM_IMAGE=/srv/images/ubuntu-26.04.qcow2 go test -tags integration -count=1 -timeout 30m -v -run '^(TestRestrictedKVMSpace|TestKVMSpacesRestart)$' ./integration-tests/suites
 ```
 
-The image is copied to a folder under `/tmp`, which libvirt's qemu user can reach, and the VMs' disks are kept there too, so `/tmp` needs a few GB free. The image itself only has to be readable by you, and is not changed.
-
-Every run of the suite starts and ends by removing test containers, those of another run on the same host included. While another is running, set `KNOT_TEST_KEEP=1` as well (a value in `.env` wins over the shell's); the VM and its files are still removed.
+The image is copied to a folder under `/tmp`, which libvirt's qemu user can reach, and the VMs' disks are kept there too, so `/tmp` needs a few GB free. The image itself only has to be readable by you, and is not changed. The VMs and their files are removed even with `KNOT_TEST_KEEP=1`.
 
 ## How a run works
 
@@ -84,8 +83,11 @@ inside their tests.
 
 Every container the tests make has `KNOT_INTEGRATION_TEST=1` in its
 environment. A run starts and ends by removing the containers that have it, so
-those of an interrupted run go, and those of another run on the same host too;
-no other container is touched. `KNOT_TEST_KEEP=1` skips this.
+those of an interrupted run go; no other container is touched.
+`KNOT_TEST_KEEP=1` skips this. As that would remove another run's containers
+too, only one run at a time, OSS or Pro and from any checkout, is let start by
+a user on a machine: a second refuses, naming the process and folder of the
+first, or waits for it with `KNOT_TEST_WAIT=1`.
 
 ## What each test proves
 
