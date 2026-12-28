@@ -28,7 +28,7 @@ require (
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/miekg/dns v1.1.74
 	github.com/paularlott/cli v0.10.3
-	github.com/paularlott/gossip v0.32.0
+	github.com/paularlott/gossip v0.32.1
 	github.com/paularlott/jsonrpc v0.4.0
 	github.com/paularlott/lmchatkit v0.14.2
 	github.com/paularlott/logger v0.4.0
@@ -76,7 +76,7 @@ require (
 	github.com/klauspost/compress v1.21.0 // indirect
 	github.com/kr/fs v0.1.0 // indirect
 	github.com/lufia/plan9stats v0.0.0-20261101121723-be84dd9509a0 // indirect
-	github.com/paularlott/gossiper/client v1.0.0 // indirect
+	github.com/paularlott/gossiper/client v1.0.1 // indirect
 	github.com/paularlott/snapshotkv v0.6.0 // indirect
 	github.com/philhofer/fwd v1.2.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
