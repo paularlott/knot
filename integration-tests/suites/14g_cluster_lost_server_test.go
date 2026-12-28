@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -579,6 +580,10 @@ func TestClusterMove(t *testing.T) {
 	port := startNFS(t, A, a, "--uid", "1000", "--gid", "1000")
 	folder := func(server string) string { return filepath.Join(z.store, "folder-"+server) }
 	const server = "${{ .nomad.dc }}"
+	host := "host.docker.internal" // this machine, for Docker Desktop and OrbStack
+	if runtime.GOOS == "linux" {
+		host = "127.0.0.1"
+	}
 	template, err := harness.CreateTemplate(A, a.Client, uniqueName("it_move"), harness.TemplateOptions{
 		Volumes: fmt.Sprintf(`volumes:
   %s:
@@ -586,11 +591,11 @@ func TestClusterMove(t *testing.T) {
     driver: local
     driver_opts:
       type: nfs
-      o: addr=host.docker.internal,port=%d,vers=4.0
+      o: addr=%s,port=%d,vers=4.0
       device: ":/%s"
 paths:
   - %s
-`, volume("home", server), volume("nfs", server), port, bucket, folder(server)),
+`, volume("home", server), volume("nfs", server), host, port, bucket, folder(server)),
 		Mounts:    []string{volume("home", server) + ":/home", volume("nfs", server) + ":/nfs", folder(server) + ":/folder"},
 		AllowMove: true,
 	})
