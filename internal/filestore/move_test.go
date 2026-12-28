@@ -34,6 +34,7 @@ func fill(t *testing.T, s *Store, bucket, prefix string, n int) {
 	for i := range n {
 		data := fmt.Sprintf("content of %s%d", prefix, i)
 		o := s.newObjectLocked(b, fmt.Sprintf("%s%06d", prefix, i), contentSHA(data), "etag", int64(len(data)), PutOptions{})
+		o.UpdatedAt = hlc.Now()
 		ops = append(ops, objectOp{obj: o, content: contentInline, data: []byte(data)})
 	}
 	changed, err := s.applyObjects(ops)

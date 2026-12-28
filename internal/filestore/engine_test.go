@@ -717,10 +717,10 @@ func TestWriteMadeFromANewerStampedRecordApplies(t *testing.T) {
 	}
 }
 
-// A write that loses to a newer record from another server, at the same
-// moment, still succeeds: it happened and was replaced, which is what last
-// writer wins means. It is not an error to the client, and not gossiped.
-func TestWriteOlderThanHeldRecordSucceeds(t *testing.T) {
+// A record from a server whose clock is ahead is stamped later than any change
+// made here would be: a change made here is still the later one, as it was
+// made to what is here.
+func TestChangeToRecordFromAheadIsKept(t *testing.T) {
 	s := newStore(t)
 	mustCreate(t, s, alice, "race")
 	id := bid(s, "race")
@@ -729,23 +729,27 @@ func TestWriteOlderThanHeldRecordSucceeds(t *testing.T) {
 	s.Merge(nil, []*Object{{BucketId: id, Key: "k", Size: 3, SHA256: contentSHA("new"), ETag: "e", UpdatedAt: future}})
 
 	o, err := s.PutObject(alice, "race", "k", strings.NewReader("old"), PutOptions{Size: 3})
-	if err != nil || o == nil || o.Size != 3 {
-		t.Fatalf("a write that lost: %v %v", o, err)
+	if err != nil || !o.UpdatedAt.After(future) {
+		t.Fatalf("a write: %+v %v", o, err)
 	}
-	if head, err := s.HeadObject(alice, "race", "k"); err != nil || head.SHA256 != contentSHA("new") {
-		t.Errorf("the newer record was replaced: %+v %v", head, err)
+	if got := read(t, s, alice, "race", "k"); got != "old" {
+		t.Errorf("after the write it reads %q", got)
 	}
-	if _, err := s.CopyObject(alice, "race", "k", "race", "k", nil); err != nil {
-		t.Errorf("a copy over a newer record: %v", err)
+	c, err := s.CopyObject(alice, "race", "k", "race", "k", &PutOptions{Meta: map[string]string{"mode": "100600"}})
+	if err != nil || !c.UpdatedAt.After(o.UpdatedAt) {
+		t.Errorf("a change of mode: %+v %v", c, err)
 	}
-	if err := s.DeleteObject(alice, "race", "k"); err != nil {
-		t.Errorf("a delete older than the record: %v", err)
-	}
-	if head, _ := s.HeadObject(alice, "race", "k"); head == nil || head.SHA256 != contentSHA("new") {
-		t.Error("the delete removed a newer record")
+	if head, err := s.HeadObject(alice, "race", "k"); err != nil || head.Meta["mode"] != "100600" {
+		t.Errorf("after the change of mode: %+v %v", head, err)
 	}
 	// A conditional write is still refused when its condition fails.
 	if _, err := s.PutObject(alice, "race", "k", strings.NewReader("x"), PutOptions{Size: 1, IfNoneMatch: true}); !errors.Is(err, ErrPrecondition) {
 		t.Errorf("if-none-match over a record: %v", err)
+	}
+	if err := s.DeleteObject(alice, "race", "k"); err != nil {
+		t.Errorf("a delete: %v", err)
+	}
+	if _, err := s.HeadObject(alice, "race", "k"); !errors.Is(err, ErrNoSuchKey) {
+		t.Errorf("after the delete: %v", err)
 	}
 }

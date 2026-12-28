@@ -720,7 +720,7 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 	// lock is let go before the change is committed: committing removes the
 	// content changes left unreferenced, which takes it to write.
 	installed := false
-	changed, err := func() ([]*Object, error) {
+	_, err = func() ([]*Object, error) {
 		if kind == contentFile {
 			s.blobMu.RLock()
 			defer s.blobMu.RUnlock()
@@ -737,27 +737,18 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 		return s.applyObjects([]objectOp{{
 			obj: o,
 			pre: func(txn *badger.Txn, cur *Object) error {
-				// Stamped again here, so it is later than whatever this
-				// server has already made of the file: a move that took the
-				// file away as this write waited its turn would otherwise
-				// have the write dropped as older than the deletion.
-				o.UpdatedAt = hlc.Now()
 				if !s.liveLocked(cur) {
 					cur = nil
 				}
 				return checkPreconditions(cur, opts)
 			},
-			basedOnCur: opts.IfMatch != "",
-			content:    kind,
-			data:       data,
+			content: kind,
+			data:    data,
 		}})
 	}()
-	if (err != nil || len(changed) == 0) && installed {
-		// The write was refused (a precondition failed), or a newer record,
-		// from a write on another server at the same moment, is already held:
-		// this write happened and was replaced at once, which is what last
-		// writer wins means. Either way the content file installed for it goes
-		// unless something else holds the content.
+	if err != nil && installed {
+		// The write was refused (a precondition failed): the content file
+		// installed for it goes unless something else holds the content.
 		s.unlinkMu.Lock()
 		s.unlink = append(s.unlink, sha)
 		s.unlinkMu.Unlock()
@@ -766,9 +757,6 @@ func (s *Store) commitContent(p *Principal, bucket, key string, st *staged, etag
 	}
 	if err != nil {
 		return nil, err
-	}
-	if len(changed) == 0 {
-		return o.clone(), nil // nothing is gossiped
 	}
 
 	s.commit(nil, []*Object{o})
@@ -807,7 +795,6 @@ func (s *Store) newObjectLocked(b *Bucket, key, sha, etag string, size int64, op
 		ModifiedAt:  modified.UTC(),
 		ModifiedBy:  opts.ModifiedBy,
 		SourceNode:  s.nodeId,
-		UpdatedAt:   hlc.Now(),
 	}
 }
 
@@ -862,7 +849,6 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 	o.Writer = p.Writer
 	o.BucketId = b.Id
 	o.Key = dstKey
-	o.UpdatedAt = hlc.Now()
 	if !s.isMissing(src.SHA256) {
 		o.SourceNode = s.nodeId
 	}
@@ -874,7 +860,7 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 		o.ModifiedBy = opts.ModifiedBy
 		o.ModifiedAt = time.Now().UTC()
 	}
-	changed, err := s.applyObjects([]objectOp{{
+	_, err = s.applyObjects([]objectOp{{
 		obj: o,
 		// The source must still be the file that was read, or its content
 		// may have been removed with it.
@@ -886,20 +872,14 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 			if now == nil || now.IsDeleted || now.SHA256 != src.SHA256 {
 				return ErrNoSuchKey
 			}
-			o.UpdatedAt = hlc.Now() // as in commitContent
 			if !s.liveLocked(cur) {
 				cur = nil
 			}
 			return checkPreconditions(cur, cond)
 		},
-		basedOnCur: cond.IfMatch != "",
 	}})
 	if err != nil {
 		return nil, err
-	}
-	if len(changed) == 0 {
-		// Replaced at once by a newer write elsewhere: last writer wins.
-		return o.clone(), nil
 	}
 
 	s.commit(nil, []*Object{o})
@@ -1142,14 +1122,10 @@ func (s *Store) moveChunkLocked(p *Principal, bucket string, pairs []movePair, t
 				}
 				src.Key = m.to
 				src.Writer = p.Writer
-				src.UpdatedAt = hlc.Now()
 				*o = *src
 				moving[i] = true
 				return nil
 			},
-			// Later than what it replaces whatever the stamps say: were it
-			// dropped as older, the file would be gone from both names.
-			basedOnCur: true,
 		}, s.deleteOp(b.Id, m.from, p.Writer, func(*Object) bool { return moving[i] }))
 	}
 	changed, err := s.applyObjects(ops)
@@ -1190,11 +1166,10 @@ func (s *Store) DeleteObjectIf(p *Principal, bucket, key, ifMatch string) error 
 		Key:        key,
 		ModifiedAt: time.Now().UTC(),
 		SourceNode: s.nodeId,
-		UpdatedAt:  hlc.Now(),
 		IsDeleted:  true,
 		Writer:     p.Writer,
 	}
-	changed, err := s.applyObjects([]objectOp{{
+	_, err = s.applyObjects([]objectOp{{
 		obj: o,
 		pre: func(txn *badger.Txn, cur *Object) error {
 			if !s.liveLocked(cur) {
@@ -1205,10 +1180,6 @@ func (s *Store) DeleteObjectIf(p *Principal, bucket, key, ifMatch string) error 
 	}})
 	if err != nil {
 		return err
-	}
-	if len(changed) == 0 {
-		// A newer write elsewhere wins over this delete.
-		return nil
 	}
 
 	s.commit(nil, []*Object{o})

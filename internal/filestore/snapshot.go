@@ -9,7 +9,6 @@ import (
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
-	"github.com/paularlott/gossip/hlc"
 )
 
 // SnapshotManifest is the file a snapshot writes last into the folder it
@@ -190,7 +189,6 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 		if !ValidKey(o.Key) {
 			return nil, nil, nil, fmt.Errorf("%w: the path of %s is too long to copy below %s", ErrInvalidKey, src.Key, to)
 		}
-		o.UpdatedAt = hlc.Now()
 		if !s.isMissing(src.SHA256) {
 			o.SourceNode = s.nodeId
 		}
@@ -306,7 +304,6 @@ func (s *Store) takeBack(written []*Object) {
 					Key:        w.Key,
 					ModifiedAt: time.Now().UTC(),
 					SourceNode: s.nodeId,
-					UpdatedAt:  hlc.Now(),
 					IsDeleted:  true,
 					Writer:     w.Writer,
 				},

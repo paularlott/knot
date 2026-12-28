@@ -12,7 +12,6 @@ import (
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
-	"github.com/paularlott/gossip/hlc"
 )
 
 // The change feed lists what changed in a bucket since a cursor, so a client
@@ -642,7 +641,7 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 		beforeReuse()
 	}
 	o := s.newObjectLocked(b, key, sha, h.etag, h.size, opts)
-	changed, err := s.applyObjects([]objectOp{{
+	_, err = s.applyObjects([]objectOp{{
 		obj: o,
 		pre: func(txn *badger.Txn, cur *Object) error {
 			// Still held: the hold's reference keeps the content until the
@@ -658,7 +657,6 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 			if now == nil || corrupt {
 				return ErrContentNotHeld
 			}
-			o.UpdatedAt = hlc.Now() // as in commitContent
 			if !s.liveLocked(cur) {
 				cur = nil
 			}
@@ -667,9 +665,6 @@ func (s *Store) ReuseObject(p *Principal, bucket, key, sha string, opts PutOptio
 	}})
 	if err != nil {
 		return nil, err
-	}
-	if len(changed) == 0 {
-		return o.clone(), nil
 	}
 	s.commit(nil, []*Object{o})
 	return o.clone(), nil

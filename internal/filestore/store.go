@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1047,12 +1048,12 @@ type objectOp struct {
 	obj *Object
 
 	// pre, for a change made here rather than received, checks the record
-	// being replaced, nil if there is none, inside the transaction.
+	// being replaced, nil if there is none, inside the transaction. Every
+	// change made here has one, and is stamped once it passes, later than
+	// that record (see stampAfter); one without is a record made before, on
+	// another server or in a backup, which keeps its stamp and is dropped if
+	// it is not newer than the record held.
 	pre func(txn *badger.Txn, cur *Object) error
-	// basedOnCur says the change was made from the record it replaces (an
-	// If-Match that pre checks): it is then later than that record whatever
-	// their stamps say.
-	basedOnCur bool
 
 	// content is what is stored with the record: nothing (it arrives by
 	// replication, or is shared with another record), the data to keep in the
@@ -1188,6 +1189,34 @@ func (s *Store) applyChunk(ops []objectOp) ([]*Object, error) {
 	return changed, nil
 }
 
+// errStampLimit is a record stamped at the end of time.
+var errStampLimit = errors.New("the file's last change is dated too far ahead for it to be changed")
+
+// stampAfter is the stamp of a change made here to cur, nil if there is none:
+// now, or if cur was stamped by a clock ahead of this one, just after it. Who
+// makes a change here makes it to what this server holds, so it is the later
+// one whatever the clocks say; taken for older, it would be dropped while
+// reported made.
+//
+// Two servers can each change such a record before hearing of the other's
+// change. Were both given one stamp, their digests would match and each keep
+// its own for good, so just after is up to a millisecond, at random, and the
+// stamp's counter is one that goes with this server.
+func (s *Store) stampAfter(cur *Object) (hlc.Timestamp, error) {
+	now := hlc.Now()
+	if cur == nil || now.After(cur.UpdatedAt) {
+		return now, nil
+	}
+	h := fnv.New32a()
+	h.Write([]byte(s.nodeId))
+	micros := uint64(cur.UpdatedAt)>>hlc.CounterBits + 1 + rand.N(uint64(1024))
+	next := hlc.Timestamp(micros<<hlc.CounterBits | uint64(h.Sum32())%(1<<hlc.CounterBits))
+	if !next.After(cur.UpdatedAt) {
+		return 0, errStampLimit
+	}
+	return next, nil
+}
+
 // applyOne merges one object record in txn.
 func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, error) {
 	o := op.obj
@@ -1205,20 +1234,8 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 		} else if err != nil {
 			return applied{}, err
 		}
-		// A write made from what is here now replaces it. It was stamped as
-		// it began, and what it replaces can have been stamped since: written
-		// meanwhile here (a copy of the file onto itself, which keeps its
-		// ETag, so a write made from the file before still meets its
-		// If-Match), or by another server ahead of this one's clock. Taken
-		// for older, it would be dropped while reported written, though it
-		// holds the change it was made from. (A write not made from what is
-		// here, which loses to a record stamped later, happened and was
-		// replaced at once: last writer wins.)
-		if op.basedOnCur && cur != nil && !objectNewer(o, cur) {
-			o.UpdatedAt = hlc.Now()
-			if !o.UpdatedAt.After(cur.UpdatedAt) {
-				o.UpdatedAt = cur.UpdatedAt + 1
-			}
+		if o.UpdatedAt, err = s.stampAfter(cur); err != nil {
+			return applied{}, err
 		}
 	}
 	if cur != nil && !objectNewer(o, cur) {

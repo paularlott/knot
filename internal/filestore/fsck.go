@@ -598,7 +598,6 @@ func (s *Store) fsckRepairModes(modes []fsckMode) int {
 		}
 		o := cur.clone()
 		o.Meta["mode"] = m.octal
-		o.UpdatedAt = hlc.Now()
 		changed, err := s.applyObjects([]objectOp{{
 			obj: o,
 			pre: func(txn *badger.Txn, cur *Object) error {

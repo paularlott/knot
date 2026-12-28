@@ -1,6 +1,7 @@
 package filestore
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -81,19 +82,45 @@ func TestLargeWriteWithRemovalPending(t *testing.T) {
 	}
 }
 
-// A large write that loses to a newer record from another server leaves no
-// content file behind.
-func TestLosingLargeWriteLeavesNoContent(t *testing.T) {
+// A large write that is refused leaves no content file behind, and one that
+// replaces a record from a clock ahead of this one is kept.
+func TestRefusedLargeWriteLeavesNoContent(t *testing.T) {
 	s := newStore(t)
 	mustCreate(t, s, alice, "race")
 	id := bid(s, "race")
 	s.Merge(nil, []*Object{{BucketId: id, Key: "k", Size: 3, SHA256: contentSHA("new"), ETag: "e", UpdatedAt: hlc.Now() + (1 << 40)}})
 
 	big := strings.Repeat("L", inlineMax+1)
-	if _, err := s.PutObject(alice, "race", "k", strings.NewReader(big), PutOptions{Size: int64(len(big))}); err != nil {
+	if _, err := s.PutObject(alice, "race", "k", strings.NewReader(big), PutOptions{Size: int64(len(big)), IfNoneMatch: true}); !errors.Is(err, ErrPrecondition) {
 		t.Fatal(err)
 	}
 	if s.blobs.has(contentSHA(big)) {
-		t.Error("the losing write's content file was kept")
+		t.Error("the refused write's content file was kept")
 	}
+	put(t, s, alice, "race", "k", big)
+	if got := read(t, s, alice, "race", "k"); got != big {
+		t.Errorf("the file reads %d bytes", len(got))
+	}
+	clean(t, s, "after the write")
+}
+
+// A record from another server that loses to the one held here brings no
+// content with it.
+func TestLosingRecordFromElsewhereLeavesNoContent(t *testing.T) {
+	c, a, b := openPair(t)
+	mustCreate(t, a, alice, "race")
+	c.setDown("node1", true)
+	big := strings.Repeat("L", inlineMax+1)
+	lost := put(t, a, alice, "race", "k", big)
+	put(t, b, alice, "race", "k", "later")
+	c.setDown("node1", false)
+	b.Merge(nil, []*Object{lost})
+	quiesce(t, b)
+	if b.holds(lost.SHA256) || b.isMissing(lost.SHA256) {
+		t.Error("the losing record's content was fetched, or is waited for")
+	}
+	if got := read(t, b, alice, "race", "k"); got != "later" {
+		t.Errorf("the file reads %q", got)
+	}
+	clean(t, b, "after the exchange")
 }

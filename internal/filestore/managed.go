@@ -14,7 +14,6 @@ import (
 	"time"
 
 	badger "github.com/dgraph-io/badger/v4"
-	"github.com/paularlott/gossip/hlc"
 )
 
 // Managed snapshots are kept in a folder of the bucket itself:
@@ -392,8 +391,8 @@ func (s *Store) removeSnapshot(bucketId, id, writer string) (*SnapshotInfo, erro
 	if m := s.liveObjectLocked(bucketId, manifest); m != nil {
 		o := m.clone()
 		delete(o.Meta, snapshotMetaKey)
-		o.UpdatedAt, o.Writer = hlc.Now(), writer
-		if err := s.applyAndCommit([]objectOp{{obj: o, basedOnCur: true, pre: func(txn *badger.Txn, cur *Object) error {
+		o.Writer = writer
+		if err := s.applyAndCommit([]objectOp{{obj: o, pre: func(txn *badger.Txn, cur *Object) error {
 			if !s.liveLocked(cur) {
 				return errSkipOp
 			}
@@ -420,11 +419,9 @@ func (s *Store) deleteOp(bucketId, key, writer string, want func(cur *Object) bo
 			Key:        key,
 			ModifiedAt: time.Now().UTC(),
 			SourceNode: s.nodeId,
-			UpdatedAt:  hlc.Now(),
 			IsDeleted:  true,
 			Writer:     writer,
 		},
-		basedOnCur: true,
 		pre: func(txn *badger.Txn, cur *Object) error {
 			if !want(cur) {
 				return errSkipOp
@@ -609,13 +606,11 @@ func (s *Store) restoreFiles(p *Principal, bucketId string, limit int64, from, b
 		o := src.clone()
 		o.Key = key
 		o.Writer = p.Writer
-		o.UpdatedAt = hlc.Now()
 		if !s.isMissing(src.SHA256) {
 			o.SourceNode = s.nodeId
 		}
 		writes = append(writes, objectOp{
-			obj:        o,
-			basedOnCur: true,
+			obj: o,
 			pre: func(txn *badger.Txn, cur *Object) error {
 				if !unchanged(cur, read) {
 					return errSkipOp
