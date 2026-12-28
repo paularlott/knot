@@ -309,6 +309,7 @@ func NewCluster(
 			cluster.logger.Info("became leader, replaying pending event deliveries")
 			service.GetEventDispatcher().ReplayPending()
 		})
+		cluster.announceLeadership()
 
 		// Distributed resource locks, coordinated by the zone's leader and
 		// replicated across the zone: grants survive leader failover and carry

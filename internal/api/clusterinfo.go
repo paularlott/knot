@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/runtime"
@@ -48,6 +49,7 @@ func HandleGetClusterInfo(w http.ResponseWriter, r *http.Request) {
 	cfg := config.GetServerConfig()
 	db := database.GetInstance()
 	peers := service.GetTransport().Nodes()
+	leaders := service.GetTransport().ZoneLeaders()
 
 	nodeIdCfg, _ := db.GetCfgValue("node_id")
 	localNodeId := ""
@@ -84,10 +86,12 @@ func HandleGetClusterInfo(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		state := p.GetObservedState()
 		response = append(response, apiclient.ClusterNodeInfo{
 			Id:       nodeId,
 			Address:  p.AdvertisedAddr(),
-			State:    p.GetObservedState().String(),
+			State:    state.String(),
+			Leader:   state == gossip.NodeAlive && leaders[p.Metadata.GetString("zone")] == nodeId,
 			Metadata: metadata,
 		})
 	}

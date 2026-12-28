@@ -61,6 +61,7 @@ func (nonLeaderTransport) GetTunnelServers() []string                     { retu
 func (nonLeaderTransport) LockResource(string) string                     { return "" }
 func (nonLeaderTransport) UnlockResource(string, string)                  {}
 func (nonLeaderTransport) Nodes() []*gossip.Node                          { return nil }
+func (nonLeaderTransport) ZoneLeaders() map[string]string                 { return nil }
 func (nonLeaderTransport) GetNodeByIDString(string) *gossip.Node          { return nil }
 func (nonLeaderTransport) EnqueueSpaceCleanup(*model.Space)               {}
 

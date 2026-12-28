@@ -63,4 +63,9 @@ func TestClusterInfo(t *testing.T) {
 	if len(*nodes) == 0 {
 		t.Fatal("no cluster nodes reported (local node never registered)")
 	}
+	for _, n := range *nodes {
+		if n.Leader {
+			t.Errorf("a server that isn't in a cluster leads: %+v", n)
+		}
+	}
 }

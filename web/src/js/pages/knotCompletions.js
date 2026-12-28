@@ -1516,7 +1516,7 @@ export const knotLibraries = [
       {
         "name": "cluster_info",
         "signature": "cluster_info()",
-        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, zone, hostname, allocated_spaces, running_spaces, runtimes, metadata",
+        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, leader, zone, hostname, allocated_spaces, running_spaces, runtimes, metadata. leader is True for its zone's leader",
         "returns": "list of dicts"
       },
       {

@@ -5,6 +5,7 @@ package suites
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -43,6 +44,46 @@ func loggedAt(log, text string, near time.Time) (time.Time, error) {
 		return at, nil
 	}
 	return time.Time{}, fmt.Errorf("%q was never logged", text)
+}
+
+// shownLeaders returns the ids of the servers that u's shows as leaders, by zone.
+func (z *lostZone) shownLeaders(u *harness.User) (map[string]string, error) {
+	nodes, code, err := u.Client.GetClusterInfo(z.ctx)
+	if err != nil {
+		return nil, fmt.Errorf("cluster info: %w (status %d)", err, code)
+	}
+	leaders := map[string]string{}
+	for _, n := range *nodes {
+		if !n.Leader {
+			continue
+		}
+		zone := n.Metadata["zone"]
+		if other := leaders[zone]; other != "" {
+			return nil, fmt.Errorf("%s and %s are both shown as the leader of %s", other, n.Id, zone)
+		}
+		if n.State != "Alive" {
+			return nil, fmt.Errorf("the leader of %s is shown as %s", zone, n.State)
+		}
+		leaders[zone] = n.Id
+	}
+	return leaders, nil
+}
+
+// waitLeaders waits for u's server to show the leaders given, by zone. It never
+// shows two in one zone meanwhile.
+func (z *lostZone) waitLeaders(u *harness.User, want map[string]string) error {
+	for end := time.Now().Add(20 * time.Second); ; time.Sleep(250 * time.Millisecond) {
+		got, err := z.shownLeaders(u)
+		if err != nil {
+			return err
+		}
+		if maps.Equal(got, want) {
+			return nil
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("the leaders shown are %v, want %v", got, want)
+		}
+	}
 }
 
 // waitState waits for a space to run, or to have stopped.
@@ -151,6 +192,9 @@ func testClusterOneServer(t *testing.T, name, peer string, args []string) {
 			t.Errorf("%s, the start was granted at %s, before the zone had a leader at %s", when, answered.Format("15:04:05.000"), led.Format("15:04:05.000"))
 		}
 		t.Logf("%s: asked %v before there was a leader, answered %v after", when, led.Sub(asked).Round(time.Millisecond), answered.Sub(led).Round(time.Millisecond))
+		if err := z.waitLeaders(u, map[string]string{cfg.Zone: z.nodeId(u, port)}); err != nil {
+			fail(when, err)
+		}
 		if code, err := u.Client.StopSpace(z.ctx, space); err != nil {
 			fail(fmt.Sprintf("%s, a stop was refused with status %d", when, code), err)
 		}

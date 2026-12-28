@@ -102,6 +102,7 @@ func (f *fakeTransport) GetTunnelServers() []string                     { return
 func (f *fakeTransport) LockResource(string) string                     { return "lock-token" }
 func (f *fakeTransport) UnlockResource(string, string)                  {}
 func (f *fakeTransport) Nodes() []*gossip.Node                          { return nil }
+func (f *fakeTransport) ZoneLeaders() map[string]string                 { return nil }
 func (f *fakeTransport) GetNodeByIDString(string) *gossip.Node          { return nil }
 func (f *fakeTransport) EnqueueSpaceCleanup(*model.Space)               {}
 

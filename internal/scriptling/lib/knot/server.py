@@ -54,6 +54,8 @@ def cluster_info():
         - id: Node ID
         - address: Advertised cluster address
         - state: Gossip state, e.g. "alive", "suspect", "dead"
+        - leader: True for the leader of its zone; no node has it while the
+          zone has no leader, nor on a server that isn't in a cluster
         - zone: The node's zone
         - hostname: The node's hostname
         - allocated_spaces: Number of spaces assigned to the node
@@ -74,6 +76,7 @@ def cluster_info():
             "id": node.get("id", ""),
             "address": node.get("address", ""),
             "state": node.get("state", ""),
+            "leader": node.get("leader", False),
             "zone": meta.get("zone", ""),
             "hostname": meta.get("hostname", ""),
             "allocated_spaces": int(meta.get("allocated_spaces", "0") or 0),

@@ -41,6 +41,7 @@ type Transport interface {
 	GetAgentEndpoints() []string
 	GetTunnelServers() []string
 	IsLeader() bool
+	ZoneLeaders() map[string]string // by zone, the leader's node id; for display only
 
 	LockResource(resourceId string) string
 	UnlockResource(resourceId, unlockToken string)

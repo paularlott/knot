@@ -263,7 +263,7 @@ func TestKnotTunnelAndServerLib(t *testing.T) {
 		"GET /api/users/whoami":          `{"user_id":"u1","username":"alice"}`,
 		"DELETE /api/tunnels/alice--web": `{"error":"tunnel deleted"}`,
 		"GET /api/ping":                  `{"status":true,"version":"1.2.3","zone":"z1"}`,
-		"GET /api/cluster-info":          `[{"id":"n1","address":"10.0.0.1:12000","state":"alive","metadata":{"zone":"z1","hostname":"h1","allocated_spaces":"3","running_spaces":"2","runtimes":"docker,podman"}}]`,
+		"GET /api/cluster-info":          `[{"id":"n1","address":"10.0.0.1:12000","state":"alive","leader":true,"metadata":{"zone":"z1","hostname":"h1","allocated_spaces":"3","running_spaces":"2","runtimes":"docker,podman"}}]`,
 		"GET /api/search":                `{"query":"web app","spaces":[{"id":"s1","name":"web app"}]}`,
 		"GET /api/plugins":               `{"count":1,"plugins":[{"name":"jira","version":"1.0"}],"failed":[],"warnings":[]}`,
 	}, nil)
@@ -290,7 +290,7 @@ result["plugins"] = server.plugins()
 		t.Fatalf("ping = %v", r["ping"])
 	}
 	node := r["cluster"].([]interface{})[0].(map[string]interface{})
-	if node["running_spaces"] != int64(2) || len(node["runtimes"].([]interface{})) != 2 || node["hostname"] != "h1" {
+	if node["running_spaces"] != int64(2) || len(node["runtimes"].([]interface{})) != 2 || node["hostname"] != "h1" || node["leader"] != true {
 		t.Fatalf("cluster node = %v", node)
 	}
 	if c := fake.find("GET /api/search"); len(c) != 1 || c[0].URI != "/api/search?q=web%20app" {
