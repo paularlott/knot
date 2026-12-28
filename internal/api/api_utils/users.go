@@ -1,6 +1,7 @@
 package api_utils
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -323,8 +324,15 @@ func (auu *ApiUtilsUsers) UpdateUserSpaces(user *model.User) {
 
 	// If the user is disabled then stop all spaces
 	if !user.Active {
+		if service.CheckStartOwner(user.Id) == nil {
+			return // enabled again since
+		}
+
 		spaceconn.UserChanged(user.Id)
 		tunnel_server.CloseUserTunnels(user.Id)
+
+		// Kill the sessions to logout the user, but leave the tokens there until they expire
+		auu.RemoveUsersSessions(user)
 
 		spaces, err := database.GetInstance().GetSpacesForUser(user.Id)
 		if err != nil {
@@ -338,12 +346,14 @@ func (auu *ApiUtilsUsers) UpdateUserSpaces(user *model.User) {
 				if elsewhere, nodeId := service.ShouldForwardToNode(space.NodeId); elsewhere && !service.NodeOffline(nodeId) {
 					continue
 				}
+				// Those before it may have taken minutes to stop
+				var disabled *service.StartRuleError
+				if !errors.As(service.CheckStartOwner(user.Id), &disabled) {
+					return
+				}
 				service.GetContainerService().StopSpace(space)
 			}
 		}
-
-		// Kill the sessions to logout the user, but leave the tokens there until they expire
-		auu.RemoveUsersSessions(user)
 	} else {
 		// Update the SSH key on the agents
 		auu.UpdateSpacesSSHKey(user)

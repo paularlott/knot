@@ -133,3 +133,102 @@ func TestPoolRequestsTellShortfall(t *testing.T) {
 		})
 	}
 }
+
+// A start of a stack is held to the rules for the spaces it starts, not for those that
+// run already, whose units count all the same.
+func TestStackStartLeavesRunningSpaces(t *testing.T) {
+	for name, tt := range map[string]struct {
+		quota uint32
+		edit  func(f *rulesFixture, running *model.Space)
+		want  int
+	}{
+		"in another zone": {5, func(_ *rulesFixture, s *model.Space) { s.Zone = "elsewhere" }, 202},
+		"restricted, on a server that is gone": {5, func(f *rulesFixture, s *model.Space) {
+			restricted := &model.Template{Id: uuid.NewString(), Name: "restricted", Platform: model.PlatformDocker, Job: "image: x\nrestrictions: {}\n", Active: true}
+			f.save(database.GetInstance().SaveTemplate(restricted, nil))
+			s.TemplateId, s.NodeId = restricted.Id, "asgard"
+		}, 202},
+		"address taken away": {5, func(f *rulesFixture, s *model.Space) {
+			bridged := &model.Template{Id: uuid.NewString(), Name: "bridged", Platform: model.PlatformKvm, Active: true}
+			f.save(database.GetInstance().SaveTemplate(bridged, nil))
+			s.TemplateId = bridged.Id
+		}, 202},
+		"no room beside it": {3, func(*rulesFixture, *model.Space) {}, 507},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRulesFixture(t)
+			f.units(tt.quota)
+			db := database.GetInstance()
+			prev, _ := db.GetCfgValue("node_id")
+			f.save(db.SaveCfgValue(&model.CfgValue{Name: "node_id", Value: "sakura"}))
+			t.Cleanup(func() {
+				if prev != nil {
+					db.SaveCfgValue(prev)
+				}
+			})
+			service.SetTransport(awayTransport{&losingTransport{give: 1000}}) // put back by the fixture
+			running := f.space("shop", true, f.open)
+			tt.edit(f, running)
+			f.save(db.SaveSpace(running, nil))
+			f.space("shop", false, f.open, running)
+			code, text := f.ask(HandleStackStart, "stack_name", "shop")
+			if started := f.starts.Load() == 1; code != tt.want || started != (tt.want == 202) {
+				t.Errorf("%d %q, started %d, want %d", code, text, f.starts.Load(), tt.want)
+			}
+		})
+	}
+}
+
+// A space given to someone else while the stack starts isn't started from the units of
+// the one who had it.
+func TestStackStartAfterTransfer(t *testing.T) {
+	f := newRulesFixture(t)
+	db := database.GetInstance()
+	first := f.space("shop", false, f.open)
+	second := f.space("shop", false, f.open, first)
+	f.before = func() {
+		now, err := db.GetSpace(second.Id)
+		f.save(err)
+		now.UserId = uuid.NewString()
+		f.save(db.SaveSpace(now, nil))
+	}
+	code, text := f.ask(HandleStackStart, "stack_name", "shop")
+	if code != http.StatusConflict || !strings.Contains(text, second.Name) || !strings.Contains(text, "transferred") || f.starts.Load() != 1 {
+		t.Errorf("%d %q, started %d", code, text, f.starts.Load())
+	}
+}
+
+// A stack waits for a space that something else is starting only so long, says which,
+// and gives its units back.
+func TestStackStartWaitsNotForEver(t *testing.T) {
+	prevTimeout, prevPoll := stackStartTimeout, stackPollInterval
+	stackStartTimeout, stackPollInterval = 200*time.Millisecond, 10*time.Millisecond
+	t.Cleanup(func() { stackStartTimeout, stackPollInterval = prevTimeout, prevPoll })
+	f := newRulesFixture(t)
+	f.units(4)
+	stuck := f.space("shop", false, f.open)
+	stuck.IsPending = true
+	f.save(database.GetInstance().SaveSpace(stuck, nil))
+	f.space("shop", false, f.open, stuck)
+
+	type answer struct {
+		code int
+		text string
+	}
+	answered := make(chan answer, 1)
+	go func() {
+		code, text := f.ask(HandleStackStart, "stack_name", "shop")
+		answered <- answer{code, text}
+	}()
+	select {
+	case got := <-answered:
+		if got.code != http.StatusInternalServerError || !strings.Contains(got.text, "timed out waiting for space \""+stuck.Name) || f.starts.Load() != 0 {
+			t.Errorf("%d %q, started %d", got.code, got.text, f.starts.Load())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("still waiting")
+	}
+	if code, text := f.ask(HandleSpaceStart, "space_id", f.space("", false, f.open).Id); code != http.StatusOK {
+		t.Errorf("another space after it: %d %q", code, text)
+	}
+}

@@ -32,6 +32,15 @@ func CheckStartOwner(userId string) error {
 	return nil
 }
 
+// CheckStartOwnedBy refuses to start a space that isn't, or is no longer, that of the
+// user whose compute units its start was reserved from.
+func CheckStartOwnedBy(space *model.Space, userId string) error {
+	if space.UserId != userId {
+		return &StartRuleError{http.StatusConflict, "the space has been transferred to another user", space.Name}
+	}
+	return nil
+}
+
 // CheckStart refuses a start for what holds whenever a space is started, however
 // that is asked for: its template's restrictions block, its owner and its address.
 func CheckStart(space *model.Space, template *model.Template, user *model.User) error {

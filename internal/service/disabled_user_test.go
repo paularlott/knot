@@ -2,6 +2,7 @@ package service
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/google/uuid"
@@ -140,5 +141,35 @@ func TestSinksOfDisabledUser(t *testing.T) {
 		if !d.isVisible(global, event) {
 			t.Errorf("active %v: a global sink misses the event", active)
 		}
+	}
+}
+
+// A member given to someone else isn't started from its pool's owner's units, also when
+// that happens after the sweep read it, and doesn't hold up the others.
+func TestPoolLeavesTransferredMember(t *testing.T) {
+	f := newReconcileFixture(t, "given")
+	db := database.GetInstance()
+	pool := f.pool("given", true, 2)
+	if err := db.SavePoolDefinition(pool, nil); err != nil {
+		t.Fatal(err)
+	}
+	given, kept := f.member(t, pool, false, false, false), f.member(t, pool, false, false, false)
+	asRead := *given
+	given.UserId = uuid.NewString()
+	if err := db.SaveSpace(given, nil); err != nil {
+		t.Fatal(err)
+	}
+	var rule *StartRuleError
+	if err := f.svc.startPoolSpace(pool, &asRead); !errors.As(err, &rule) || rule.Status != 409 {
+		t.Errorf("as read before: %v", err)
+	}
+	for range 2 {
+		if err := f.svc.SweepOnce(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The sweep sees the pools of other tests too
+	if slices.Contains(f.fc.started, given.Id) || !slices.Contains(f.fc.started, kept.Id) {
+		t.Errorf("started %v, want %s and not %s", f.fc.started, kept.Id, given.Id)
 	}
 }

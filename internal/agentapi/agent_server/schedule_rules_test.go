@@ -113,3 +113,17 @@ func TestScheduleComputeUnits(t *testing.T) {
 		})
 	}
 }
+
+// Stops are made one after the other. Those left once the owner is enabled again
+// aren't made.
+func TestEnabledAgainWhileStopping(t *testing.T) {
+	spaces, containers, check := scheduleFixture(t)
+	service.SetContainerService(&slowStops{containers, func(*model.Space) { // put back by the fixture
+		ownerOf(t, spaces[0], func(u *model.User) { u.Active = true })
+	}})
+	ownerOf(t, spaces[0], func(u *model.User) { u.Active = false })
+	check(false)
+	if len(containers.calls) != 1 {
+		t.Errorf("asked to %v, want one stop", containers.calls)
+	}
+}

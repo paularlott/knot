@@ -129,3 +129,60 @@ func TestDisablingClosesTunnels(t *testing.T) {
 		}
 	}
 }
+
+// slowStops has something happen while a space stops.
+type slowStops struct {
+	service.Container
+	stops     int
+	meanwhile func()
+}
+
+func (s *slowStops) StopSpace(*model.Space) error {
+	s.stops++
+	s.meanwhile()
+	return nil
+}
+
+// A user enabled again while their spaces are being stopped keeps those left, and one
+// enabled before that began keeps all.
+func TestEnabledAgainWhileDisabling(t *testing.T) {
+	prevConfig, prevTransport, prevContainers := config.GetServerConfig(), service.GetTransport(), service.GetContainerService()
+	config.SetServerConfig(&config.ServerConfig{Zone: "here", BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}})
+	service.SetTransport(&deleteTransport{})
+	t.Cleanup(func() {
+		config.SetServerConfig(prevConfig)
+		service.SetTransport(prevTransport)
+		service.SetContainerService(prevContainers)
+	})
+	db := database.GetInstance()
+	user := &model.User{Id: "fern", Username: "fern", Email: "fern"}
+	save := func(active bool) {
+		t.Helper()
+		now := *user
+		now.Active = active
+		if err := db.SaveUser(&now, nil); err != nil {
+			t.Error(err)
+		}
+	}
+	t.Cleanup(func() { db.DeleteUser(user) })
+	for _, name := range []string{"one", "two", "three"} {
+		space := &model.Space{Id: "fern-" + name, Name: name, UserId: user.Id, Zone: "here", TemplateId: "none", IsDeployed: true}
+		if err := db.SaveSpace(space, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DeleteSpace(space) })
+	}
+	for name, tt := range map[string]struct {
+		before bool // enabled before the spaces are looked at
+		during bool // or while the first stops
+		stops  int
+	}{"disabled": {false, false, 3}, "during": {false, true, 1}, "before": {true, true, 0}} {
+		containers := &slowStops{meanwhile: func() { save(tt.during) }}
+		service.SetContainerService(containers)
+		save(tt.before)
+		NewApiUtilsUsers().UpdateUserSpaces(user)
+		if containers.stops != tt.stops {
+			t.Errorf("%s: %d stopped, want %d", name, containers.stops, tt.stops)
+		}
+	}
+}

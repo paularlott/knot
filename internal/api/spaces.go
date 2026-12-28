@@ -1861,8 +1861,10 @@ func HandleSpaceRemoveShare(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 }
 
-const stackStartTimeout = 120 * time.Second
-const stackPollInterval = 2 * time.Second
+var ( // variables for the tests
+	stackStartTimeout = 120 * time.Second
+	stackPollInterval = 2 * time.Second
+)
 
 func resolveStackRequest(w http.ResponseWriter, r *http.Request) (*model.User, string, error) {
 	stackName := r.PathValue("stack_name")
@@ -1918,7 +1920,12 @@ func reserveStackStart(spaces []*model.Space, user *model.User, restart bool) (r
 		return nil, err
 	}
 	started := make(map[string]bool)
+	var toStart []*model.Space // the quota counts what runs too, which is held to nothing else
 	for _, space := range spaces {
+		// One that is being stopped is started once it has
+		if restart || !space.IsDeployed || space.IsPending {
+			toStart = append(toStart, space)
+		}
 		if !restart && (space.IsDeployed || (space.IsPending && !service.SpaceServerLost(space))) {
 			started[space.Id] = true
 		} else if _, err := checkStackSpace(space); err != nil {
@@ -1937,7 +1944,7 @@ func reserveStackStart(spaces []*model.Space, user *model.User, restart bool) (r
 			started[s.Id] = true
 		}
 	}
-	release, err = service.ReserveStart(user, spaces)
+	release, err = service.ReserveStart(user, toStart)
 	var rule *service.StartRuleError
 	if errors.As(err, &rule) && rule.Space != "" {
 		return nil, fmt.Errorf("space %q cannot be started: %w", rule.Space, err)
@@ -1993,6 +2000,9 @@ func startStackSpace(space *model.Space, user *model.User) error {
 	now, err := db.GetSpace(space.Id)
 	if err != nil {
 		return fmt.Errorf("failed to refresh space %q: %w", space.Name, err)
+	}
+	if err := service.CheckStartOwnedBy(now, user.Id); err != nil {
+		return fmt.Errorf("space %q cannot be started: %w", space.Name, err)
 	}
 	if !now.IsDeleted && !now.IsDeleting && (now.IsDeployed || (now.IsPending && !service.SpaceServerLost(now))) {
 		return nil
@@ -2135,6 +2145,7 @@ func startStack(stackName string, user *model.User) error {
 func startStackSpaces(stackName string, spaces []*model.Space, user *model.User) error {
 	db := database.GetInstance()
 	started := make(map[string]bool)
+	var deadline time.Time // for what something else is starting or stopping
 	for len(started) < len(spaces) {
 		pending := make(map[string]bool)
 		fresh := make(map[string]*model.Space, len(spaces))
@@ -2161,12 +2172,22 @@ func startStackSpaces(stackName string, spaces []*model.Space, user *model.User)
 			return err
 		}
 		if len(tier) == 0 {
-			if len(pending) > 0 {
-				time.Sleep(stackPollInterval)
-				continue
+			if len(pending) == 0 {
+				return stackOrderError(stackName)
 			}
-			return stackOrderError(stackName)
+			if deadline.IsZero() {
+				deadline = time.Now().Add(stackStartTimeout)
+			} else if time.Now().After(deadline) {
+				for _, s := range spaces {
+					if pending[s.Id] {
+						return fmt.Errorf("timed out waiting for space %q, which something else is starting or stopping", s.Name)
+					}
+				}
+			}
+			time.Sleep(stackPollInterval)
+			continue
 		}
+		deadline = time.Time{}
 		if err := startStackTier(tier, user); err != nil {
 			return err
 		}

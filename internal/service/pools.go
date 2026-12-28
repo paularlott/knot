@@ -1508,7 +1508,7 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 	}
 	version := ""
 	for _, sp := range members {
-		if sp.IsDeployed {
+		if sp.IsDeployed || CheckStartOwnedBy(sp, pool.CreatedUserId) != nil {
 			continue
 		}
 		// One on a server that is down waits for it
@@ -1809,6 +1809,12 @@ func (s *PoolService) startPoolSpace(pool *model.PoolDefinition, space *model.Sp
 	template, err := db.GetTemplate(pool.TemplateId)
 	if err != nil || template == nil {
 		return fmt.Errorf("template not found")
+	}
+	// The sweep may have read it a while ago
+	if now, err := db.GetSpace(space.Id); err != nil {
+		return err
+	} else if err := CheckStartOwnedBy(now, user.Id); err != nil {
+		return err
 	}
 	s.syncMemberCustomFields(pool, template, space)
 	release, err := ReserveStart(user, []*model.Space{space})

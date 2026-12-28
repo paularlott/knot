@@ -276,6 +276,15 @@ func checkSchedules(ticks <-chan time.Time) {
 
 			db := database.GetInstance()
 
+			// This server's ID, read once rather than for each space
+			nodeId := ""
+			if node, err := db.GetCfgValue("node_id"); err == nil && node != nil {
+				nodeId = node.Value
+			}
+			elsewhere := func(space *model.Space) bool {
+				return nodeId != "" && space.NodeId != "" && space.NodeId != nodeId
+			}
+
 			sessionStopList := make([]*stopListItem, 0)
 			sessionMutex.RLock()
 			for _, session := range sessions {
@@ -283,7 +292,7 @@ func checkSchedules(ticks <-chan time.Time) {
 				if err != nil {
 					continue
 				}
-				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+				if elsewhere(space) {
 					continue
 				}
 
@@ -312,13 +321,19 @@ func checkSchedules(ticks <-chan time.Time) {
 			}
 			sessionMutex.RUnlock()
 
-			sessionStopList = append(sessionStopList, disabledOwnersSpaces(sessionStopList)...)
+			sessionStopList = append(sessionStopList, disabledOwnersSpaces(sessionStopList, elsewhere)...)
 
 			// Stop sessions that need to be stopped
 			for _, item := range sessionStopList {
 				// Those before it may have taken minutes to stop
 				if now, err := db.GetSpace(item.space.Id); err != nil || now.UpdatedAt != item.space.UpdatedAt {
 					continue // the next check sees it as it is then
+				}
+				if item.reason == disabledOwner {
+					var disabled *service.StartRuleError
+					if !errors.As(service.CheckStartOwner(item.space.UserId), &disabled) {
+						continue // enabled again
+					}
 				}
 				logger.Info("stopping session due to policy", "session_id", item.space.Id, "reason", item.reason)
 				if err := service.GetContainerService().StopSpace(item.space); err != nil {
@@ -355,7 +370,7 @@ func checkSchedules(ticks <-chan time.Time) {
 			varsVersion := ""
 			locksOut := false // the zone gives no locks, which each space would wait for
 			for _, space := range spaces {
-				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere || (space.Zone != "" && space.Zone != cfg.Zone) {
+				if elsewhere(space) || (space.Zone != "" && space.Zone != cfg.Zone) {
 					continue
 				}
 				if !space.IsDeleted && !space.IsDeployed {
@@ -416,10 +431,13 @@ func checkSchedules(ticks <-chan time.Time) {
 	}()
 }
 
+// disabledOwner is the reason for stopping the spaces of disabledOwnersSpaces.
+const disabledOwner = "disabled owner"
+
 // disabledOwnersSpaces lists the spaces that run here though their owner is disabled
 // or deleted, beside those in listed: one that was starting at that moment, or that
 // this server was cut off or down for.
-func disabledOwnersSpaces(listed []*stopListItem) []*stopListItem {
+func disabledOwnersSpaces(listed []*stopListItem, elsewhere func(*model.Space) bool) []*stopListItem {
 	db := database.GetInstance()
 	spaces, err := db.GetSpaces()
 	if err != nil {
@@ -431,11 +449,8 @@ func disabledOwnersSpaces(listed []*stopListItem) []*stopListItem {
 	disabled := map[string]bool{} // by owner
 	for _, space := range spaces {
 		if !space.IsDeployed || space.IsPending || space.IsDeleting || space.IsDeleted ||
-			(space.Zone != "" && space.Zone != config.GetServerConfig().Zone) ||
+			(space.Zone != "" && space.Zone != config.GetServerConfig().Zone) || elsewhere(space) ||
 			slices.ContainsFunc(listed, func(item *stopListItem) bool { return item.space.Id == space.Id }) {
-			continue
-		}
-		if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
 			continue
 		}
 		if _, known := disabled[space.UserId]; !known {
@@ -446,7 +461,7 @@ func disabledOwnersSpaces(listed []*stopListItem) []*stopListItem {
 			continue
 		}
 		if template, err := db.GetTemplate(space.TemplateId); err == nil && !template.IsManual() {
-			stop = append(stop, &stopListItem{space: space, reason: "disabled owner", templateName: template.Name})
+			stop = append(stop, &stopListItem{space: space, reason: disabledOwner, templateName: template.Name})
 		}
 	}
 	return stop

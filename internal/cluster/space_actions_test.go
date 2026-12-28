@@ -486,6 +486,9 @@ func TestCallersOnAnotherServer(t *testing.T) {
 	z.asked("start", "start")
 	disabled := *z.user
 	disabled.Active = false
+	if err := database.GetInstance().SaveUser(&disabled, nil); err != nil {
+		t.Fatal(err)
+	}
 	z.mu.Lock() // sakura
 	service.GetUserService().UpdateUserSpaces(&disabled)
 	z.mu.Unlock()
@@ -498,6 +501,9 @@ func TestCallersOnAnotherServer(t *testing.T) {
 	z.become(z.sakura)
 	z.has("user disabled, at asgard", 0, 1)
 	z.asked("user disabled, at asgard")
+	if err := database.GetInstance().SaveUser(z.user, nil); err != nil {
+		t.Fatal(err)
+	}
 
 	call(api.HandleStackDelete, "stack_name", "dev")
 	z.wait("the stack to go", func() bool { return z.stored(space.Id).IsDeleted })
@@ -588,6 +594,60 @@ func TestSpaceOnAnotherServerFails(t *testing.T) {
 		if len(own.calls) != 3 {
 			t.Errorf("asgard did %v", own.calls)
 		}
+	}
+}
+
+// A start that a rule refuses at asgard is refused at sakura with the same status and
+// words. A server that knows no status reads the words.
+func TestRuleRefusalOnAnotherServer(t *testing.T) {
+	z := newZone(t, model.PlatformDocker)
+	id := z.space().Id
+	own := &recorder{err: &service.StartRuleError{Status: http.StatusLocked, Reason: "the owner's account is disabled"}}
+	z.atAsgard = own
+	for _, action := range []string{"start", "restart"} {
+		err := z.doing(id)[action]()
+		var rule *service.StartRuleError
+		if !errors.As(err, &rule) || rule.Status != http.StatusLocked || err.Error() != own.err.Error() {
+			t.Errorf("%s: got %#v", action, err)
+		}
+	}
+
+	req := httptest.NewRequest("POST", "/", nil)
+	req = req.WithContext(context.WithValue(req.Context(), "user", z.user))
+	req.SetPathValue("stack_name", "far")
+	space := z.stored(id)
+	space.Stack = "far"
+	if err := database.GetInstance().SaveSpace(space, nil); err != nil {
+		t.Fatal(err)
+	}
+	rr := httptest.NewRecorder()
+	api.HandleStackStart(rr, req)
+	if rr.Code != http.StatusLocked || !strings.Contains(rr.Body.String(), own.err.Error()) {
+		t.Errorf("the stack: %d %s", rr.Code, rr.Body.String())
+	}
+
+	sent := *space
+	var body strings.Builder
+	if err := rest.EncodeMsgPack(&body, &sent); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := http.NewRequest("POST", z.server.URL+"/cluster/spaces/"+id+"/start", strings.NewReader(body.String()))
+	r.Header.Set("Content-Type", rest.ContentTypeMsgPack)
+	r.Header.Set("Accept", rest.ContentTypeMsgPack)
+	r.Header.Set("X-Cluster-Key", "cluster-key")
+	r.Header.Set(service.ForwardedHeader, z.asgardId)
+	answer, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	var old struct {
+		Space   *model.Space `msgpack:"space"`
+		Error   string       `msgpack:"error"`
+		Refused bool         `msgpack:"refused"`
+	}
+	if err := rest.DecodeMsgPack(answer.Body, &old); err != nil || old.Error != own.err.Error() || old.Refused || old.Space == nil {
+		t.Errorf("without the status: %+v (%v)", old, err)
 	}
 }
 

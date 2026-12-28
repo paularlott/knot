@@ -28,7 +28,8 @@ type nodeSpaces struct {
 type spaceActionReply struct {
 	Space   *model.Space `json:"space" msgpack:"space"` // as it is now
 	Error   string       `json:"error" msgpack:"error"`
-	Refused bool         `json:"refused" msgpack:"refused"` // Error is a service.StartRefusedError
+	Refused bool         `json:"refused" msgpack:"refused"`                   // Error is a service.StartRefusedError
+	Status  int          `json:"status,omitempty" msgpack:"status,omitempty"` // that of the service.StartRuleError that Error is, if it is one
 }
 
 const (
@@ -110,7 +111,8 @@ func (n *nodeSpaces) DeleteSpace(space *model.Space) {
 // with what that server made of it.
 func (n *nodeSpaces) ask(nodeId, action string, space *model.Space) error {
 	err := n.call(nodeId, action, space)
-	if err != nil && !service.IsStartRefused(err) {
+	var rule *service.StartRuleError
+	if err != nil && !service.IsStartRefused(err) && !errors.As(err, &rule) {
 		n.cluster.logger.WithError(err).Warn("the server a space is on did not do as asked", "action", action, "space_id", space.Id, "space_name", space.Name, "node_id", nodeId)
 	}
 	return err
@@ -135,6 +137,9 @@ func (n *nodeSpaces) call(nodeId, action string, space *model.Space) error {
 	}
 	if reply.Refused {
 		return &service.StartRefusedError{Reason: reply.Error}
+	}
+	if reply.Status != 0 {
+		return &service.StartRuleError{Status: reply.Status, Reason: reply.Error, Space: space.Name}
 	}
 	if reply.Error != "" {
 		return errors.New(reply.Error)
@@ -211,6 +216,10 @@ func (n *nodeSpaces) handleAction(w http.ResponseWriter, r *http.Request) {
 	reply := spaceActionReply{Refused: service.IsStartRefused(err)}
 	if err != nil {
 		reply.Error = err.Error()
+	}
+	var rule *service.StartRuleError
+	if errors.As(err, &rule) {
+		reply.Status = rule.Status
 	}
 	// Read again: the runtime is still at work on space
 	if now, err := db.GetSpace(id); err == nil {
