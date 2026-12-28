@@ -313,6 +313,10 @@ func checkSchedules(ticks <-chan time.Time) {
 
 			// Stop sessions that need to be stopped
 			for _, item := range sessionStopList {
+				// Those before it may have taken minutes to stop
+				if now, err := db.GetSpace(item.space.Id); err != nil || now.UpdatedAt != item.space.UpdatedAt {
+					continue // the next check sees it as it is then
+				}
 				logger.Info("stopping session due to policy", "session_id", item.session.Id, "reason", item.reason)
 				if err := service.GetContainerService().StopSpace(item.space); err != nil {
 					logger.WithError(err).Error("failed to stop space", "space_id", item.space.Id)
@@ -346,7 +350,7 @@ func checkSchedules(ticks <-chan time.Time) {
 				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
 					continue
 				}
-				if !space.IsDeleted && !space.IsDeployed && !space.IsPending {
+				if !space.IsDeleted && !space.IsDeleting && !space.IsDeployed && !space.IsPending {
 					template, err := db.GetTemplate(space.TemplateId)
 					if err != nil {
 						continue
@@ -381,19 +385,30 @@ func checkSchedules(ticks <-chan time.Time) {
 							}
 						}
 
-						transport := service.GetTransport()
-						unlockToken := transport.LockResource(space.Id)
-						if unlockToken == "" {
-							logger.Error("failed to lock space")
-							continue
-						}
-						service.GetContainerService().StartSpace(space, template, user)
-						transport.UnlockResource(space.Id, unlockToken)
+						startScheduledSpace(space, template, user, logger)
 					}
 				}
 			}
 		}
 	}()
+}
+
+// startScheduledSpace starts a space, unless it was changed since it was read:
+// someone else may have started, moved or deleted it. The next check sees it as
+// it is then.
+func startScheduledSpace(space *model.Space, template *model.Template, user *model.User, logger logger.Logger) {
+	transport := service.GetTransport()
+	unlockToken := transport.LockResource(space.Id)
+	if unlockToken == "" {
+		logger.Error("failed to lock space")
+		return
+	}
+	defer transport.UnlockResource(space.Id, unlockToken)
+
+	if now, err := database.GetInstance().GetSpace(space.Id); err != nil || now.UpdatedAt != space.UpdatedAt {
+		return
+	}
+	service.GetContainerService().StartSpace(space, template, user)
 }
 
 func QueueSpaceReconcile(spaceId string) {

@@ -593,9 +593,16 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 		}
 		defer transport.UnlockResource(spaceId, unlockToken)
 	}
+
+	// Read again: it may have been started, moved or deleted during the wait
+	space, err = db.GetSpace(spaceId)
 	if err != nil {
 		logger.WithError(err).Error("get space failed")
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
+		return
+	}
+	if space.IsDeleted {
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
 		return
 	}
 
@@ -618,6 +625,12 @@ func HandleSpaceStart(w http.ResponseWriter, r *http.Request) {
 	// If the space is already running or changing state then fail
 	if space.IsDeployed || space.IsPending || space.IsDeleting {
 		rest.WriteResponse(http.StatusLocked, w, r, ErrorResponse{Error: "space cannot be started"})
+		return
+	}
+
+	// Not forwarded from here, as its new server would wait for this lock
+	if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+		rest.WriteResponse(http.StatusConflict, w, r, ErrorResponse{Error: "the space has just moved to another server, try again"})
 		return
 	}
 
@@ -1834,6 +1847,39 @@ func stackSpaces(stackName, userId string) ([]*model.Space, error) {
 	return result, nil
 }
 
+// startStackSpace starts a space of a stack as it is by now, which may be a
+// while after the stack was read, unless something else has started it.
+func startStackSpace(space *model.Space, user *model.User) error {
+	if transport := service.GetTransport(); transport != nil {
+		unlockToken := transport.LockResource(space.Id)
+		if unlockToken == "" {
+			return fmt.Errorf("failed to lock space %q", space.Name)
+		}
+		defer transport.UnlockResource(space.Id, unlockToken)
+	}
+
+	db := database.GetInstance()
+	now, err := db.GetSpace(space.Id)
+	if err != nil {
+		return fmt.Errorf("failed to refresh space %q: %w", space.Name, err)
+	}
+	if now.IsDeleted || now.IsDeleting {
+		return fmt.Errorf("space %q has been deleted", space.Name)
+	}
+	if now.IsDeployed || (now.IsPending && !service.SpaceServerLost(now)) {
+		return nil
+	}
+
+	tmpl, err := db.GetTemplate(now.TemplateId)
+	if err != nil {
+		return fmt.Errorf("template not found for space %q: %w", space.Name, err)
+	}
+	if err := service.GetContainerService().StartSpace(now, tmpl, user); err != nil {
+		return fmt.Errorf("failed to start space %q: %w", space.Name, err)
+	}
+	return nil
+}
+
 func startStackTier(tier []*model.Space, user *model.User) error {
 	db := database.GetInstance()
 	type result struct {
@@ -1843,13 +1889,8 @@ func startStackTier(tier []*model.Space, user *model.User) error {
 	results := make(chan result, len(tier))
 	for _, s := range tier {
 		go func(space *model.Space) {
-			tmpl, err := db.GetTemplate(space.TemplateId)
-			if err != nil {
-				results <- result{space.Name, fmt.Errorf("template not found for space %q: %w", space.Name, err)}
-				return
-			}
-			if err := service.GetContainerService().StartSpace(space, tmpl, user); err != nil {
-				results <- result{space.Name, fmt.Errorf("failed to start space %q: %w", space.Name, err)}
+			if err := startStackSpace(space, user); err != nil {
+				results <- result{space.Name, err}
 				return
 			}
 			deadline := time.Now().Add(stackStartTimeout)

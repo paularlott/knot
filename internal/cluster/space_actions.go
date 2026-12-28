@@ -200,7 +200,10 @@ func (n *nodeSpaces) handleAction(w http.ResponseWriter, r *http.Request) {
 
 	switch r.PathValue("action") {
 	case "start":
-		err = n.Container.StartSpace(space, template, user)
+		// The one asking may not have heard yet that it was started
+		if !space.IsDeployed && !space.IsPending {
+			err = n.Container.StartSpace(space, template, user)
+		}
 	case "stop":
 		err = n.Container.StopSpace(space)
 	case "restart":
