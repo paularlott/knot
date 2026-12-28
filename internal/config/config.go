@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -162,6 +163,15 @@ type ClusterConfig struct {
 	// again soon after a restart while another server is down. 0 is not set:
 	// the servers go by how many they have seen.
 	ExpectedClusterSize int
+}
+
+// ValidateLeaf checks that a leaf node isn't given an address in a cluster, as a
+// server that has one never connects to its origin server.
+func (c *ServerConfig) ValidateLeaf() error {
+	if c.LeafNode && c.Cluster.AdvertiseAddr != "" {
+		return errors.New("server.origin.server and server.cluster.advertise_addr are both set, but a server is either a leaf of its origin server or a member of a cluster: remove one of them")
+	}
+	return nil
 }
 
 // ValidateSizes checks the numbers of servers.

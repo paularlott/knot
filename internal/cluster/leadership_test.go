@@ -80,8 +80,7 @@ func sizedServer(t *testing.T, minSize, expected int, clustered bool) (*Cluster,
 	return c, addr
 }
 
-// startServer starts a server, which has to be given a peer: without one it is
-// a server that is down.
+// startServer starts a server. Given no peer, it has one that is down.
 func startServer(t *testing.T, c *Cluster, peers ...string) {
 	t.Helper()
 	if len(peers) == 0 {
@@ -170,6 +169,26 @@ func TestLeaderAlone(t *testing.T) {
 	refused(t, c, "held")
 	c.UnlockResource("held", token)
 	c.UnlockResource("held", waitLock(t, c, "held"))
+}
+
+// A server whose peers are none, or only itself, is a cluster of one.
+func TestLeaderWithoutPeers(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
+	for _, listed := range []bool{false, true} {
+		c, addr := zoneServer(t, 1, true)
+		var peers []string
+		if listed {
+			peers = []string{addr}
+		}
+		if err := c.Start(peers, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(c.Stop)
+		waitFor(t, "a leader", c.IsLeader)
+		lockTurns(t, c)
+	}
 }
 
 func TestLeaderWithoutClustering(t *testing.T) {

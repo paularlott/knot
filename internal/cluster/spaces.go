@@ -184,7 +184,11 @@ func hasOtherPeers(peers []string, advertiseAddr string) bool {
 		self = u.Host
 	}
 	return slices.ContainsFunc(peers, func(peer string) bool {
-		if u, err := url.Parse(peer); web && err == nil {
+		if web {
+			u, err := url.Parse(peer)
+			if err != nil {
+				return true // for Join to refuse, saying why
+			}
 			peer = u.Host
 		}
 		return peer != self
