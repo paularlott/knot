@@ -26,6 +26,13 @@ type Server struct {
 	// EnabledNFSVersions limits the NFS program versions served (3, 4).
 	// Empty serves every registered version.
 	EnabledNFSVersions []uint32
+	// knot: Authorize says whether a call is served, by the RPC credential it
+	// came with: its flavor and undecoded body. It is asked of every call but
+	// a program's NULL procedure, and one it refuses is answered with an
+	// access error, on a connection that stays open: a client sends all its
+	// users' calls on one. Nil serves every call. It must be safe for
+	// concurrent use.
+	Authorize func(flavor uint32, body []byte) bool
 	context.Context
 
 	// NFSv4Locker holds the byte ranges behind NFSv4 LOCK, LOCKT and LOCKU.

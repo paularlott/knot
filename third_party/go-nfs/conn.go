@@ -323,6 +323,9 @@ func (c *conn) handle(ctx context.Context, w *response) error {
 		}
 		return c.err(ctx, w, rpcErr)
 	}
+	if !w.authorized() { // knot: see Server.Authorize
+		handler = onRefused
+	}
 	appError := c.callHandler(ctx, w, handler)
 	if drainErr := w.drain(ctx); drainErr != nil {
 		return drainErr
@@ -413,6 +416,7 @@ type response struct {
 	errorFmt  func(error) RPCError
 	req       *request
 	seq       uint64 // knot: the order the request was read in, see waitEarlier
+	refused   bool   // knot: set for a COMPOUND that Server.Authorize refuses
 }
 
 func (w *response) writeXdrHeader() error {
@@ -453,6 +457,14 @@ func (w *response) writeHeader(code ResponseCode) error {
 		if err != nil {
 			return err
 		}
+	} else {
+		// knot: a denied call is answered with a reject_stat, which
+		// ResponseCode numbers differently. Upstream wrote the code.
+		rejectStat := uint32(0) // RPC_MISMATCH
+		if code == ResponseCodeAuthError {
+			rejectStat = 1 // AUTH_ERROR
+		}
+		return xdr.Write(w.writer, rejectStat)
 	}
 
 	return xdr.Write(w.writer, &code)
