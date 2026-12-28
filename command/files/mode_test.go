@@ -283,3 +283,28 @@ func TestSyncBucketsMode(t *testing.T) {
 	}
 	expectObjectMode(t, store, "sync-copy", "bb/run.sh", 0700)
 }
+
+// A mode sent, its answer lost, and undone here: the undoing is the later one
+// (see syncsent_test.go).
+func TestLostAnswerMode(t *testing.T) {
+	eachWay(t, func(t *testing.T, r *lossyRig, next func()) {
+		r.write("f", "zero")
+		r.start()
+		chmod := func(mode os.FileMode) {
+			if err := os.Chmod(filepath.Join(r.dir, "f"), mode); err != nil {
+				t.Fatal(err)
+			}
+			r.dirty["f"] = "f"
+		}
+		chmod(0o600)
+		r.losing(func() { r.pass(false) })
+		chmod(0o644)
+		next()
+		r.want("zero")
+		expectLocalMode(t, filepath.Join(r.dir, "f"), 0o644)
+		info, err := r.other.HeadFileObject(context.Background(), "sync-test", "l/f")
+		if err != nil || remoteMode(info.Meta) != 0o644 {
+			t.Errorf("mode in the bucket %v, %v", info, err)
+		}
+	})
+}

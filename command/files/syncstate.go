@@ -262,5 +262,9 @@ func (s *syncer) saveBase() error {
 		s.baseDirt = false
 	}
 	s.mu.Unlock()
-	return s.baseFile.save()
+	if err := s.baseFile.save(); err != nil {
+		return err
+	}
+	s.saveSent()
+	return nil
 }

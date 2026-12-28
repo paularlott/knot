@@ -129,6 +129,11 @@ type syncer struct {
 	twins    map[string]bool // identities of which the bucket has another file or folder, skipped
 	baseDirt bool
 
+	// Changes sent and not known to be made, by identity (see syncsent.go).
+	sent     map[string]*sentChanges
+	sentFile *recordFile[*sentChanges] // where they are kept, nil for memory only
+	looks    int                       // times the bucket's changes were read in full
+
 	hashFile  *recordFile[hashCacheEntry] // where hashes are kept
 	hashDirt  bool                        // hashes changed since the cache was written
 	hashSaved time.Time                   // when it was
@@ -183,6 +188,7 @@ func newSyncer(client *apiclient.ApiClient, opt syncOptions) *syncer {
 		dirs:    make(map[string]*localDir),
 		markers: make(map[string]*remoteFile),
 		base:    make(map[string]*baseEntry),
+		sent:    make(map[string]*sentChanges),
 		hashes:  make(map[string]hashed),
 		recent:  make(map[string]recentContent),
 		warned:  make(map[string]string),
@@ -286,6 +292,7 @@ func (s *syncer) prepare(ctx context.Context) error {
 		if err := s.loadBase(b.Name); err != nil {
 			return err
 		}
+		s.loadSent(b.Name)
 	}
 	if err := s.loadHashes(); err != nil {
 		return err
@@ -387,6 +394,7 @@ func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	}
 	s.changedAt = time.Now() // what changed is not known
 	s.askedAt = s.changedAt
+	s.looks++
 	sort.Slice(files, func(i, j int) bool { return files[i].key < files[j].key })
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -565,6 +573,7 @@ func (s *syncer) pullChanges(ctx context.Context) (ids []string, reset bool, err
 		}
 		if !page.More {
 			s.askedAt = asked
+			s.looks++
 			return ids, false, nil
 		}
 	}
@@ -873,6 +882,9 @@ func (s *syncer) plan(ids []string) []action {
 			if a.kind == actAgree {
 				a.setMode = planModeTwoWay(l, r, b)
 			}
+			if a.kind == actNone && l == nil && r == nil && s.sent[id] != nil {
+				a.kind = actForget
+			}
 		}
 		if a.kind != actNone {
 			out = append(out, a)
@@ -1073,12 +1085,16 @@ func (s *syncer) pass(ctx context.Context, ids []string) error {
 		for id := range s.markers {
 			seen[id] = true
 		}
+		for id := range s.sent {
+			seen[id] = true
+		}
 		for id := range seen {
 			ids = append(ids, id)
 		}
 	}
 	sort.Strings(ids)
 	clear(s.named)
+	s.settleSent(ids)
 	s.noteRefill(&s.heldSide)
 	s.noteRefill(&s.there)
 	if !s.begun {
@@ -1216,6 +1232,9 @@ func (s *syncer) apply(ctx context.Context, a action) error {
 		s.mu.Lock()
 		delete(s.base, a.id)
 		s.baseDirt = true
+		if s.seenSince(a.id) {
+			delete(s.sent, a.id)
+		}
 		s.mu.Unlock()
 		return nil
 	case actUpload:
@@ -1241,6 +1260,9 @@ func (s *syncer) agree(id string, l *localFile, r *remoteFile) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.seenSince(id) {
+		delete(s.sent, id)
+	}
 	filled := s.filling
 	if b := s.base[id]; b != nil && b.SHA == r.sha {
 		filled = b.Filled
@@ -1289,6 +1311,7 @@ func (s *syncer) copyMode(ctx context.Context, a action) error {
 		meta[k] = v
 	}
 	meta[apiclient.FileModeMeta] = apiclient.FormatFileMode(l.mode)
+	s.sending(a.id, sentChange{key: r.key, sha: r.sha, mtime: r.modified.UnixNano(), mode: sentMode(l.mode)})
 	info, err := s.client.CopyFileObject(ctx, apiclient.FileCopyRequest{
 		SourceBucket: s.opt.bucket, SourceKey: r.key, DestBucket: s.opt.bucket, DestKey: r.key,
 		IfMatch: r.etag, Meta: meta,
@@ -1307,6 +1330,7 @@ func (s *syncer) copyMode(ctx context.Context, a action) error {
 	}
 	s.mu.Lock()
 	s.remote[a.id] = nr
+	delete(s.sent, a.id)
 	s.counts.modes++
 	s.mu.Unlock()
 	s.agree(a.id, l, nr)
@@ -1339,7 +1363,13 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 			ifAbsent = true
 		}
 	}
-	info, how, err := s.send(ctx, local, key, l, sha, ifMatch, ifAbsent)
+	change := sentChange{key: key, sha: sha, mtime: l.mtime.UnixNano(), mode: sentMode(l.mode)}
+	s.sending(a.id, change)
+	info, how, err := s.send(ctx, local, key, l, sha, ifMatch, ifAbsent, func(sha, from string) {
+		other := change
+		other.sha, other.from = sha, from
+		s.sending(a.id, other)
+	})
 	if err != nil {
 		if apiclient.IsPreconditionFailed(err) {
 			s.mu.Lock()
@@ -1366,6 +1396,7 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 	}
 	s.mu.Lock()
 	s.remote[a.id] = r
+	delete(s.sent, a.id)
 	s.counts.uploaded++
 	s.noteContent(r)
 	s.mu.Unlock()
@@ -1375,8 +1406,10 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 
 // send writes a local file to the bucket, without sending its content when
 // the bucket has it: as a copy of a file that holds it, or by reusing content
-// the bucket held until moments ago (a rename, or a change undone).
-func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha, ifMatch string, ifAbsent bool) (*apiclient.FileObjectInfo, string, error) {
+// the bucket held until moments ago (a rename, or a change undone). note is
+// told the checksum of any other content it stored, or may have, and the key
+// of a file it is about to copy.
+func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha, ifMatch string, ifAbsent bool, note func(sha, from string)) (info *apiclient.FileObjectInfo, how string, err error) {
 	// The bucket file to copy is the one last seen holding the content,
 	// if it still does: looked up, not searched for, as a first sync of a
 	// large tree would otherwise look through every file for each it sends.
@@ -1384,11 +1417,22 @@ func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha,
 	var source string
 	rc, recent := s.recent[sha]
 	if recent && rc.key != key {
-		if r := s.remote[s.identity(strings.TrimPrefix(rc.key, s.opt.prefix))]; r != nil && r.key == rc.key && r.sha == sha {
+		// Not one being changed itself, or that may have been.
+		id := s.identity(strings.TrimPrefix(rc.key, s.opt.prefix))
+		if r := s.remote[id]; r != nil && r.key == rc.key && r.sha == sha && s.sent[id] == nil {
 			source = r.key
 		}
 	}
 	s.mu.Unlock()
+
+	// A copy that may have been made: a refusal of what is sent after it is not
+	// known to be someone else's doing, so the file is not done.
+	var lost error
+	defer func() {
+		if lost != nil && apiclient.IsPreconditionFailed(err) {
+			err = lost
+		}
+	}()
 
 	attrs := apiclient.FileAttrs{Mtime: l.mtime, Mode: l.mode}
 	if l.link {
@@ -1400,15 +1444,28 @@ func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha,
 		if attrs.Mode != 0 {
 			meta[apiclient.FileModeMeta] = apiclient.FormatFileMode(attrs.Mode)
 		}
+		note(sha, source)
 		info, err := s.client.CopyFileObject(ctx, apiclient.FileCopyRequest{
 			SourceBucket: s.opt.bucket, SourceKey: source, DestBucket: s.opt.bucket, DestKey: key,
 			IfMatch: ifMatch, IfNoneMatch: ifAbsent, Meta: meta,
 		})
-		if err == nil {
+		switch {
+		case err == nil && (info.SHA256 == "" || info.SHA256 == sha):
 			return info, "copied in the bucket", nil
-		}
-		if apiclient.IsPreconditionFailed(err) {
+		case err == nil:
+			// The source changed meanwhile and its new content was copied: the
+			// file's own goes over it.
+			note(info.SHA256, "")
+			if ifMatch != "" || ifAbsent {
+				ifMatch, ifAbsent = info.ETag, false
+			}
+		case apiclient.IsPreconditionFailed(err) || ctx.Err() != nil:
 			return nil, "", err
+		case unanswered(err):
+			// The content is sent, for a server that cannot copy. If the copy
+			// was made after all that is refused, two ways, and the next look
+			// at the bucket finds it.
+			lost = err
 		}
 		// The source went meanwhile: reuse or send the content instead.
 	}
@@ -1444,8 +1501,10 @@ func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha,
 			return out, how, err
 		}
 	}
-	var info *apiclient.FileObjectInfo
-	var err error
+	var sum sentSum
+	if s.opt.mode == modeTwoWay {
+		body = sum.reader(body, l.size)
+	}
 	switch {
 	case ifMatch != "":
 		info, err = s.client.PutFileObjectIfMatch(ctx, s.opt.bucket, key, body, l.size, ctype, attrs, ifMatch)
@@ -1453,6 +1512,10 @@ func (s *syncer) send(ctx context.Context, local, key string, l *localFile, sha,
 		info, err = s.client.PutFileObjectIfAbsent(ctx, s.opt.bucket, key, body, l.size, ctype, attrs)
 	default:
 		info, err = s.client.PutFileObject(ctx, s.opt.bucket, key, body, l.size, ctype, attrs)
+	}
+	// The file can have been written to since its checksum was taken.
+	if was := sum.all(); err != nil && was != "" && was != sha {
+		note(was, "")
 	}
 	return info, "", err
 }
@@ -1572,6 +1635,7 @@ func (s *syncer) deleteRemote(ctx context.Context, a action) error {
 	}
 	// Only the version the pass looked at is deleted: one changed in the
 	// bucket since is left for the next pass, where the change wins.
+	s.sending(a.id, sentChange{key: a.r.key, deleted: true})
 	var err error
 	if a.r.etag != "" {
 		err = s.client.DeleteFileObjectIfMatch(ctx, s.opt.bucket, a.r.key, a.r.etag)
@@ -1592,6 +1656,7 @@ func (s *syncer) deleteRemote(ctx context.Context, a action) error {
 	s.mu.Lock()
 	s.noteContent(a.r)
 	delete(s.remote, a.id)
+	delete(s.sent, a.id)
 	if s.opt.mode == modeTwoWay {
 		delete(s.base, a.id)
 		s.baseDirt = true

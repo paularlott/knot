@@ -217,22 +217,10 @@ func (f *recordFile[T]) update(each func(yield func(string, T) bool), get func(s
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	before := len(f.pending)
-	var scratch []byte
 	for p, v := range each {
-		old, ok := f.held[p]
-		if ok && old == v {
-			continue
-		}
-		if ok {
-			scratch = f.record(scratch[:0], recSet, p, old)
-			f.live -= int64(len(scratch))
-		}
-		n := len(f.pending)
-		f.pending = f.record(f.pending, recSet, p, v)
-		f.size += int64(len(f.pending) - n)
-		f.live += int64(len(f.pending) - n)
-		f.held[p] = v
+		f.put(p, v)
 	}
+	var scratch []byte
 	for p, old := range f.held {
 		if _, ok := get(p); ok {
 			continue
@@ -246,6 +234,30 @@ func (f *recordFile[T]) update(each func(yield func(string, T) bool), get func(s
 		delete(f.held, p)
 	}
 	return len(f.pending) != before
+}
+
+// put is set for a caller that holds f.mu.
+func (f *recordFile[T]) put(p string, v T) {
+	old, ok := f.held[p]
+	if ok && old == v {
+		return
+	}
+	if ok {
+		f.live -= int64(len(f.record(nil, recSet, p, old)))
+	}
+	n := len(f.pending)
+	f.pending = f.record(f.pending, recSet, p, v)
+	f.size += int64(len(f.pending) - n)
+	f.live += int64(len(f.pending) - n)
+	f.held[p] = v
+}
+
+// set changes one entry, as a record pending for the next save, for a map too
+// large to go through for each.
+func (f *recordFile[T]) set(path string, v T) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.put(path, v)
 }
 
 // garbage is the bytes of records that later ones replaced.
