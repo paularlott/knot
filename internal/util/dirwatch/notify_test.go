@@ -3,6 +3,7 @@ package dirwatch
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -58,6 +59,65 @@ func TestNotifyEvents(t *testing.T) {
 			}
 		case <-deadline:
 			t.Fatal("no event for a file in an added folder")
+		}
+	}
+}
+
+// Folders added while fsnotify is still reporting them are all watched: a file
+// written in each later is reported. Each is made in a folder of its own, where
+// the two cross most often.
+func TestNotifyEveryNewFolderWatched(t *testing.T) {
+	const folders = 500
+	dir := t.TempDir()
+	for i := range folders {
+		if err := os.Mkdir(filepath.Join(dir, strconv.Itoa(i)), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w, err := NewNotify(Options{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	w.Add(dir)
+
+	waiting := map[string]bool{}
+	for i := range folders {
+		sub := filepath.Join(dir, strconv.Itoa(i), "sub")
+		if err := os.Mkdir(sub, 0755); err != nil {
+			t.Fatal(err)
+		}
+		w.Add(sub)
+		waiting[filepath.Join(sub, "f.txt")] = true
+		for more := true; more; {
+			select {
+			case <-w.Events():
+			default:
+				more = false
+			}
+		}
+	}
+	// Every folder is reported and watched before the files are written.
+	for quiet := false; !quiet; {
+		select {
+		case <-w.Events():
+		case <-time.After(300 * time.Millisecond):
+			quiet = true
+		}
+	}
+
+	for f := range waiting {
+		if err := os.WriteFile(f, []byte("x"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.After(5 * time.Second)
+	for len(waiting) > 0 {
+		select {
+		case ev := <-w.Events():
+			delete(waiting, ev.Path)
+		case <-deadline:
+			t.Fatalf("no event for a file in %d of %d added folders", len(waiting), folders)
 		}
 	}
 }
