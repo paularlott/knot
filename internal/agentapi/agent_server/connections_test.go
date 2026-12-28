@@ -39,6 +39,8 @@ type connTransport struct {
 
 func (c connTransport) Nodes() []*gossip.Node             { return []*gossip.Node{c.node} }
 func (connTransport) GossipAuditLog(*model.AuditLogEntry) {}
+func (connTransport) LockResource(string) (string, error) { return "lock", nil }
+func (connTransport) UnlockResource(string, string)       {}
 
 // connFixture is a space with an agent, shared with ann and ben, and a server
 // people connect to it through.

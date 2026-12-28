@@ -1423,6 +1423,37 @@ func HandleGetSpace(w http.ResponseWriter, r *http.Request) {
 	rest.WriteResponse(http.StatusOK, w, r, data)
 }
 
+// transferRefusal says why a user can't transfer a space to another as it is now, with
+// the status to answer; 0 if they can.
+func transferRefusal(space *model.Space, user *model.User, targetUserId string) (int, string) {
+	// The route asks for the transfer permission; another user's space also
+	// needs the manage permission, else 404
+	if space.IsDeleted || (space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces)) {
+		return http.StatusNotFound, "space not found"
+	}
+
+	// If space isn't on this server then fail
+	if space.Zone != "" && space.Zone != config.GetServerConfig().Zone {
+		return http.StatusNotAcceptable, "space not on this server"
+	}
+
+	// It is its pool's, whose owner's units it runs on
+	if space.PoolId != "" {
+		return http.StatusConflict, "the space belongs to a pool, so it cannot be transferred"
+	}
+
+	// If the space is running or changing state then fail
+	if space.IsDeployed || space.IsPending || space.IsDeleting {
+		return http.StatusLocked, "space cannot be transferred at this time"
+	}
+
+	// If the user is transferring to themselves then fail
+	if space.UserId == targetUserId {
+		return http.StatusBadRequest, "cannot transfer to yourself"
+	}
+	return 0, ""
+}
+
 func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 	var err error
 	var space *model.Space
@@ -1463,35 +1494,36 @@ func HandleSpaceTransfer(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	if space.IsDeleted {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
-		return
-	}
 	spaceId = space.Id // Use the resolved ID for subsequent operations
 
-	// The route asks for the transfer permission; another user's space also
-	// needs the manage permission, else 404
-	if space.UserId != user.Id && !user.HasPermission(model.PermissionManageSpaces) {
-		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "space not found"})
+	refused := func() bool {
+		status, reason := transferRefusal(space, user, targetUserId)
+		if status != 0 {
+			rest.WriteResponse(status, w, r, ErrorResponse{Error: reason})
+		}
+		return status != 0
+	}
+	if refused() {
 		return
 	}
 
-	// If space isn't on this server then fail
-	cfg := config.GetServerConfig()
-	if space.Zone != "" && space.Zone != cfg.Zone {
-		rest.WriteResponse(http.StatusNotAcceptable, w, r, ErrorResponse{Error: "space not on this server"})
-		return
+	// Not while the space is being started
+	if transport := service.GetTransport(); transport != nil {
+		unlockToken, err := transport.LockResource(spaceId)
+		if err != nil {
+			writeLockError(w, r, err, "transfer spaces", http.StatusLocked, spaceLockHeld)
+			return
+		}
+		defer transport.UnlockResource(spaceId, unlockToken)
 	}
 
-	// If the space is running or changing state then fail
-	if space.IsDeployed || space.IsPending || space.IsDeleting {
-		rest.WriteResponse(http.StatusLocked, w, r, ErrorResponse{Error: "space cannot be transferred at this time"})
+	// Read again: it may have been started, moved or deleted during the wait
+	if space, err = db.GetSpace(spaceId); err != nil {
+		log.WithError(err).Error("HandleSpaceTransfer:")
+		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-
-	// If the user is transferring to themselves then fail
-	if space.UserId == targetUserId {
-		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: "cannot transfer to yourself"})
+	if refused() {
 		return
 	}
 

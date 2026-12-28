@@ -4878,7 +4878,7 @@ paths:
   /api/spaces/{space_id}/transfer:
     post:
       summary: Transfer a Space
-      description: Transfer a space to another user. Needs the Transfer Spaces permission, and also Manage Spaces for a space that is not the caller's own.
+      description: Transfer a space to another user. Needs the Transfer Spaces permission, and also Manage Spaces for a space that is not the caller's own. The space must be stopped, and not a member of a pool.
       operationId: transferSpace
       tags:
         - Spaces
@@ -4915,6 +4915,8 @@ paths:
           $ref: "#/components/responses/locked"
         "500":
           $ref: "#/components/responses/internal-server-error"
+        "503":
+          $ref: "#/components/responses/service-unavailable"
         "507":
           $ref: "#/components/responses/insufficient-storage"
       security: [BearerAuth: []]

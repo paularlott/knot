@@ -33,6 +33,8 @@ func TestLockRefused(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	other := &model.User{Id: uuid.NewString(), Username: "other" + uuid.NewString()[:6], Email: uuid.NewString() + "@test.local", Active: true}
+	save(db.SaveUser(other, nil))
 	space.Stack = "shop"
 	save(db.SaveSpace(space, nil))
 	stopped := model.NewVolume("stopped", "volumes:\n  a:\n", user.Id, model.PlatformNomad)
@@ -71,6 +73,7 @@ func TestLockRefused(t *testing.T) {
 		{"restart a stack", HandleStackRestart, "stack_name", "shop", "", "start spaces", 423, "space \"" + space.Name + "\" is being started or changed by something else, try again shortly"},
 		{"restrict a space", HandleRestrictSpace, "space_id", space.Id, `{"files":"ro"}`, "change a space's restrictions", 423, spaceHeld},
 		{"lift restrictions", HandleClearSpaceRestrictions, "space_id", space.Id, "", "change a space's restrictions", 423, spaceHeld},
+		{"transfer a space", HandleSpaceTransfer, "space_id", space.Id, `{"user_id":"` + other.Id + `"}`, "transfer spaces", 423, spaceHeld},
 		{"start a volume", HandleVolumeStart, "volume_id", stopped.Id, "", "start volumes", 423, volumeHeld},
 		{"stop a volume", HandleVolumeStop, "volume_id", running.Id, "", "stop volumes", 423, volumeHeld},
 		{"restore a snapshot", HandleRestoreFileSnapshot, "bucket", "a", string(restore), "restore snapshots", 409, "another restore in this bucket is running: try again"},

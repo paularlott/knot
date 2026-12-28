@@ -26,6 +26,8 @@ func (accessTransport) GossipRole(*model.Role)                       {}
 func (accessTransport) BroadcastEvent(*service.EventEnvelope)        {}
 func (accessTransport) IsLeader() bool                               { return false }
 func (accessTransport) GossipSpace(*model.Space)                     {}
+func (accessTransport) LockResource(string) (string, error)          { return "lock", nil }
+func (accessTransport) UnlockResource(string, string)                {}
 func (accessTransport) GossipMCPServer(*model.MCPServer)             {}
 func (accessTransport) GossipEventSink(*model.EventSink)             {}
 func (accessTransport) GossipStackDefinition(*model.StackDefinition) {}
