@@ -18,9 +18,7 @@ import (
 // followed by that many bytes of junk.
 func writeOversized(t *testing.T, session *Session, cmd msg.CmdType, size uint32) net.Conn {
 	t.Helper()
-	client, server := net.Pipe()
-	go handleAgentSession(server, session)
-	t.Cleanup(func() { client.Close() })
+	client := AgentStream(t, session)
 	client.SetDeadline(time.Now().Add(10 * time.Second))
 	if err := msg.WriteCommand(client, cmd); err != nil {
 		t.Fatal(err)
@@ -126,9 +124,7 @@ func TestOversizedLogWarningRateLimited(t *testing.T) {
 		t.Cleanup(func() { config.SetServerConfig(nil) })
 	}
 	session := NewSession("oversized-log-test", "")
-	client, server := net.Pipe()
-	defer client.Close()
-	go handleAgentSession(server, session)
+	client := AgentStream(t, session)
 	client.SetDeadline(time.Now().Add(20 * time.Second))
 	for i := 0; i < 3; i++ {
 		if err := msg.WriteCommand(client, msg.CmdLogMessage); err != nil {

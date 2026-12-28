@@ -68,8 +68,7 @@ func TestRefusalWarningsRateLimited(t *testing.T) {
 
 	if got := suppressedSince(t, "refused event", space.Id, func() {
 		for i := 0; i < n; i++ {
-			client, server := net.Pipe()
-			go handleAgentSession(server, session)
+			client := AgentStream(t, session)
 			client.SetDeadline(time.Now().Add(5 * time.Second))
 			if err := msg.SendEvent(client, &msg.Event{EventId: uuid.NewString(), EventType: "t"}); err == nil {
 				t.Fatal("event not refused")

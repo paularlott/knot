@@ -81,9 +81,7 @@ func restrictedFixture(t *testing.T, job string) *model.Space {
 // returns the client end once the command is written.
 func agentCall(t *testing.T, session *Session, cmd msg.CmdType, payload any) net.Conn {
 	t.Helper()
-	client, server := net.Pipe()
-	go handleAgentSession(server, session)
-	t.Cleanup(func() { client.Close() })
+	client := AgentStream(t, session)
 	client.SetDeadline(time.Now().Add(5 * time.Second))
 	if err := msg.WriteCommand(client, cmd); err != nil {
 		t.Fatal(err)
@@ -194,9 +192,7 @@ func TestRestrictedSessionEvents(t *testing.T) {
 			raised := make(chan string, 1)
 			service.SetTransport(eventTransport{raised: raised})
 
-			client, server := net.Pipe()
-			go handleAgentSession(server, &Session{Id: space.Id, ViaRelay: tc.relayed})
-			defer client.Close()
+			client := AgentStream(t, &Session{Id: space.Id, ViaRelay: tc.relayed})
 			client.SetDeadline(time.Now().Add(5 * time.Second))
 			err := msg.SendEvent(client, &msg.Event{EventId: uuid.NewString(), EventType: "t.done"})
 
