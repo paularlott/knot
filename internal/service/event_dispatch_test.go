@@ -236,6 +236,26 @@ func TestMergeInFlightOlderVersionIgnored(t *testing.T) {
 	}
 }
 
+// An event told of by a server whose clock is ahead and dealt with here stays
+// so when that server tells of it again, or a new leader would deliver it twice.
+func TestMergeInFlightFromAhead(t *testing.T) {
+	d := newTestDispatcher()
+	pending := InFlightEntry{EventId: "e1", SinkId: "sink", Status: "pending", Version: hlc.FromTime(time.Now().Add(time.Minute))}
+	for name, change := range map[string]func(){
+		"done":  func() { d.MarkEventDone("e1") },
+		"retry": func() { d.markRetry("e1", "sink", 1, "error") },
+	} {
+		d.inFlight = map[string]*InFlightEntry{}
+		first, again := pending, pending
+		d.MergeInFlight([]*InFlightEntry{&first})
+		change()
+		d.MergeInFlight([]*InFlightEntry{&again})
+		if got := d.entry("e1", "sink").Status; got != name {
+			t.Errorf("%s, then told of again: status = %q", name, got)
+		}
+	}
+}
+
 func TestMergeInFlightAddsUnknownTombstone(t *testing.T) {
 	d := newTestDispatcher()
 	// A node that never saw the event still accepts a gossiped tombstone so it

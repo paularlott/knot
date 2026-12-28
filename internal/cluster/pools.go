@@ -90,7 +90,7 @@ func (c *Cluster) mergePoolDefinitions(pools []*model.PoolDefinition) error {
 	c.poolMergeMux.Lock()
 	defer c.poolMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localPools, err := db.GetPoolDefinitions()
 	if err != nil {
 		return err
@@ -105,7 +105,7 @@ func (c *Cluster) mergePoolDefinitions(pools []*model.PoolDefinition) error {
 		if localPool, ok := local[pool.Id]; ok {
 			if pool.UpdatedAt.After(localPool.UpdatedAt) {
 				if err := db.SavePoolDefinition(pool, nil); err != nil {
-					c.logger.Error("failed to update pool definition", "error", err, "name", pool.Name)
+					c.mergeFailed(err, "failed to update pool definition", "name", pool.Name)
 					continue
 				}
 				if pool.IsDeleted {
@@ -116,7 +116,7 @@ func (c *Cluster) mergePoolDefinitions(pools []*model.PoolDefinition) error {
 			}
 		} else {
 			if err := db.SavePoolDefinition(pool, nil); err != nil {
-				c.logger.Error("failed to save pool definition", "error", err, "name", pool.Name)
+				c.mergeFailed(err, "failed to save pool definition", "name", pool.Name)
 				continue
 			}
 			if pool.IsDeleted {

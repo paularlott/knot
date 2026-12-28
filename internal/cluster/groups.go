@@ -108,7 +108,7 @@ func (c *Cluster) mergeGroups(groups []*model.Group) error {
 	database.GroupsChanged()
 
 	// Get the list of groups in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localGroups, err := db.GetGroups()
 	if err != nil {
 		return err
@@ -126,7 +126,8 @@ func (c *Cluster) mergeGroups(groups []*model.Group) error {
 			// If the remote group is newer than the local group then use it's data
 			if supersedes(group.UpdatedAt, localGroup.UpdatedAt, group.IsDeleted, localGroup.IsDeleted) {
 				if err := db.SaveGroup(group); err != nil {
-					c.logger.Error("Failed to update group", "error", err, "name", group.Name)
+					c.mergeFailed(err, "Failed to update group", "name", group.Name)
+					continue
 				}
 
 				if group.IsDeleted {
@@ -138,7 +139,7 @@ func (c *Cluster) mergeGroups(groups []*model.Group) error {
 		} else {
 			// If the group doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveGroup(group); err != nil {
-				c.logger.Error("Failed to save group", "error", err, "name", group.Name, "is_deleted", group.IsDeleted)
+				c.mergeFailed(err, "Failed to save group", "name", group.Name, "is_deleted", group.IsDeleted)
 			}
 
 			if !group.IsDeleted {

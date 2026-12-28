@@ -154,7 +154,7 @@ func HandleSwitchUserPage(w http.ResponseWriter, r *http.Request) {
 	if session.OriginalUserId == "" {
 		session.OriginalUserId = user.Id
 	}
-	session.UpdatedAt = hlc.Now()
+	session.UpdatedAt = database.StampAfter(session.UpdatedAt)
 	database.GetSessionStorage().SaveSession(session)
 	service.GetTransport().GossipSession(session)
 	// Drop the SSE streams bound to the old identity so they reconnect as

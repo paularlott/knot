@@ -170,7 +170,7 @@ func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 	defer c.templateVarMergeMux.Unlock()
 
 	// Get the list of templates in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localTemplateVars, err := db.GetTemplateVars()
 	if err != nil {
 		return err
@@ -187,7 +187,8 @@ func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 		if localTemplateVar, ok := localTemplateVarsMap[templateVar.Id]; ok {
 			if templateVarSupersedes(templateVar, localTemplateVar) {
 				if err := db.SaveTemplateVar(templateVar); err != nil {
-					c.logger.Error("Failed to update template var", "error", err, "name", templateVar.Name)
+					c.mergeFailed(err, "Failed to update template var", "name", templateVar.Name)
+					continue
 				}
 
 				if templateVar.IsDeleted {
@@ -199,7 +200,7 @@ func (c *Cluster) mergeTemplateVars(templateVars []*model.TemplateVar) error {
 		} else {
 			// If the template var doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveTemplateVar(templateVar); err != nil {
-				c.logger.Error("Failed to save template var", "error", err, "name", templateVar.Name, "is_deleted", templateVar.IsDeleted)
+				c.mergeFailed(err, "Failed to save template var", "name", templateVar.Name, "is_deleted", templateVar.IsDeleted)
 			}
 
 			if !templateVar.IsDeleted {

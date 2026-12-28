@@ -93,7 +93,7 @@ func (c *Cluster) mergeConversations(incoming []*model.Conversation) error {
 	c.conversationMergeMux.Lock()
 	defer c.conversationMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	local, err := db.GetConversations()
 	if err != nil {
 		return err
@@ -111,13 +111,14 @@ func (c *Cluster) mergeConversations(incoming []*model.Conversation) error {
 		if localConv, ok := localMap[key]; ok {
 			if conv.UpdatedAt.After(localConv.UpdatedAt) {
 				if err := db.SaveConversation(conv); err != nil {
-					c.logger.Error("Failed to update conversation", "error", err, "id", conv.Id)
+					c.mergeFailed(err, "Failed to update conversation", "id", conv.Id)
+					continue
 				}
 				c.notifyConversationChanged(conv)
 			}
 		} else {
 			if err := db.SaveConversation(conv); err != nil {
-				c.logger.Error("Failed to save conversation", "error", err, "id", conv.Id, "is_deleted", conv.IsDeleted)
+				c.mergeFailed(err, "Failed to save conversation", "id", conv.Id, "is_deleted", conv.IsDeleted)
 			}
 			if !conv.IsDeleted {
 				c.notifyConversationChanged(conv)

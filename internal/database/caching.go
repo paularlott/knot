@@ -817,14 +817,14 @@ func (d *cachingDriver) InvalidateGroups() {
 // may already be in the database and so never saved, and so never seen,
 // here.
 func TokensChanged(userId string) {
-	if d, ok := GetInstance().(*cachingDriver); ok {
+	if d, ok := GetInstance().(*stampingDriver); ok {
 		d.InvalidateTokens(userId)
 	}
 }
 
 // GroupsChanged drops the cached group list, for the same reason.
 func GroupsChanged() {
-	if d, ok := GetInstance().(*cachingDriver); ok {
+	if d, ok := GetInstance().(*stampingDriver); ok {
 		d.InvalidateGroups()
 	}
 }

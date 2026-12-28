@@ -22,9 +22,18 @@ func numberedSpaceName(name string, n int) string {
 }
 
 // nextUpdatedAt returns the current time for a changed record, or just after
-// the time it has should that be ahead of this server's clock.
-func nextUpdatedAt(updatedAt hlc.Timestamp) hlc.Timestamp {
-	return max(hlc.Now(), updatedAt+1)
+// the time it has should that be ahead of this server's clock, and unlike what
+// another server repairing the same record gives it: see model.StampAfter.
+func (db *PostgresDriver) nextUpdatedAt(updatedAt hlc.Timestamp) hlc.Timestamp {
+	serverId := ""
+	if nodeId, err := db.GetCfgValue("node_id"); err == nil {
+		serverId = nodeId.Value
+	}
+	at, err := model.StampAfter(serverId, updatedAt)
+	if err != nil {
+		return hlc.Now()
+	}
+	return at
 }
 
 // spaceRenameBlocked returns why a space can't be renamed without its user, ""
@@ -149,7 +158,7 @@ func (db *PostgresDriver) repairSpaceName(userId, name string) error {
 			if _, err := tx.Exec("DELETE FROM spaces WHERE space_id = ?", row.Id); err != nil {
 				return err
 			}
-			if _, err := tx.Exec("UPDATE spaces SET updated_at = ? WHERE space_id = ?", nextUpdatedAt(space.UpdatedAt), space.Id); err != nil {
+			if _, err := tx.Exec("UPDATE spaces SET updated_at = ? WHERE space_id = ?", db.nextUpdatedAt(space.UpdatedAt), space.Id); err != nil {
 				return err
 			}
 			logs = append(logs, func() {
@@ -177,7 +186,7 @@ func (db *PostgresDriver) repairSpaceName(userId, name string) error {
 				return err
 			}
 		}
-		if _, err := tx.Exec("UPDATE spaces SET name = ?, updated_at = ? WHERE space_id = ?", newName, nextUpdatedAt(space.UpdatedAt), row.Id); err != nil {
+		if _, err := tx.Exec("UPDATE spaces SET name = ?, updated_at = ? WHERE space_id = ?", newName, db.nextUpdatedAt(space.UpdatedAt), row.Id); err != nil {
 			return err
 		}
 		logs = append(logs, func() {

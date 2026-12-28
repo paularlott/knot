@@ -252,7 +252,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	defer unlock()
 
 	// Get the list of spaces in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localSpaces, err := db.GetSpaces()
 	if err != nil {
 		return err
@@ -303,7 +303,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 				}
 
 				if err := db.SaveSpace(space, []string{}); err != nil {
-					c.logger.Error("Failed to update space", "error", err, "name", space.Name)
+					c.mergeFailed(err, "Failed to update space", "name", space.Name)
 					continue
 				}
 
@@ -372,7 +372,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 		} else {
 			// If the space doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveSpace(space, []string{}); err != nil {
-				c.logger.Error("Failed to save space", "error", err, "name", space.Name, "is_deleted", space.IsDeleted)
+				c.mergeFailed(err, "Failed to save space", "name", space.Name, "is_deleted", space.IsDeleted)
 			} else {
 				service.GetPoolService().SyncSpaceLease(space)
 			}

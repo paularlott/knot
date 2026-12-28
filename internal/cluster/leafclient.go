@@ -327,7 +327,7 @@ func (c *Cluster) handleLeafGossipUser(msg *leafmsg.Message) {
 		return
 	}
 
-	db := database.GetInstance()
+	db := database.GetAsIsInstance() // the origin's word goes
 	for _, user := range users {
 		if err := db.SaveUser(user, nil); err != nil {
 			c.logger.WithError(err).Error("error while updating user from leaf", "username", user.Username)

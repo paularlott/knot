@@ -349,7 +349,7 @@ func ApiAuth(next http.HandlerFunc) http.HandlerFunc {
 				userId = session.UserId
 
 				// Save the session to extend its life
-				session.UpdatedAt = hlc.Now()
+				session.UpdatedAt = database.StampAfter(session.UpdatedAt)
 				session.ExpiresAfter = time.Now().Add(model.SessionExpiryDuration).UTC()
 				if err := store.SaveSession(session); err != nil {
 					logger.Error("failed to save session", "error", err, "session_id", session.Id)
@@ -902,7 +902,7 @@ func WebAuth(next http.HandlerFunc) http.HandlerFunc {
 		}
 
 		// Save the session to update its life
-		session.UpdatedAt = hlc.Now()
+		session.UpdatedAt = database.StampAfter(session.UpdatedAt)
 		session.ExpiresAfter = time.Now().Add(model.SessionExpiryDuration).UTC()
 		if err := database.GetSessionStorage().SaveSession(session); err != nil {
 			logger.Error("failed to save session", "error", err, "session_id", session.Id)

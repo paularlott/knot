@@ -102,7 +102,7 @@ func (c *Cluster) mergeSpaceUsageSample(sample *model.SpaceUsageSample) {
 	spaceusage.StoredMux.Lock()
 	defer spaceusage.StoredMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	existing, err := db.GetSpaceUsageSample(sample.Id)
 	if err == nil && existing != nil {
 		if existing.UpdatedAt.After(sample.UpdatedAt) {
@@ -119,7 +119,7 @@ func (c *Cluster) mergeSpaceUsageSample(sample *model.SpaceUsageSample) {
 	}
 
 	if err := db.SaveSpaceUsageSample(sample); err != nil {
-		c.logger.WithError(err).Error("Failed to save space usage sample", "space_usage_id", sample.Id)
+		c.mergeFailed(err, "Failed to save space usage sample", "space_usage_id", sample.Id)
 	}
 }
 

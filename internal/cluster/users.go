@@ -105,7 +105,7 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 	defer unlock()
 
 	// Get the list of users in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localUsers, err := db.GetUsers()
 	if err != nil {
 		return err
@@ -124,7 +124,8 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 			// If the remote user is newer than the local user then use its data
 			if user.UpdatedAt.After(localUser.UpdatedAt) {
 				if err := db.SaveUser(user, nil); err != nil {
-					c.logger.Error("Failed to update user", "error", err, "name", user.Username)
+					c.mergeFailed(err, "Failed to update user", "name", user.Username)
+					continue
 				}
 
 				if user.IsDeleted && !localUser.IsDeleted {
@@ -142,7 +143,7 @@ func (c *Cluster) mergeUsers(users []*model.User) error {
 		} else {
 			// If the user doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveUser(user, []string{}); err != nil {
-				c.logger.Error("Failed to save user", "error", err, "name", user.Username, "is_deleted", user.IsDeleted)
+				c.mergeFailed(err, "Failed to save user", "name", user.Username, "is_deleted", user.IsDeleted)
 			} else if !user.IsDeleted {
 				// Make sure we move to has users mode only if user is not deleted
 				middleware.HasUsers = true

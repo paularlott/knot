@@ -107,7 +107,7 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 	defer c.templateMergeMux.Unlock()
 
 	// Get the list of templates in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localTemplates, err := db.GetTemplates()
 	if err != nil {
 		return err
@@ -146,6 +146,22 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 					// If we have spaces using the template then we refute the template delete
 					if activeSpaces > 0 {
 						c.logger.Error("Template is in use by spaces, cannot delete")
+						// The other servers have it deleted, and take it back
+						// only if this copy is the later one. A leaf's is still
+						// the origin's to change, so it keeps its stamp.
+						if !cfg.LeafNode {
+							kept := *localTemplate
+							kept.UpdatedAt = database.StampAfter(template.UpdatedAt)
+							if err := database.GetInstance().SaveTemplate(&kept, []string{"UpdatedAt"}); err != nil {
+								c.logger.Error("Failed to keep template", "error", err, "name", localTemplate.Name)
+								continue
+							}
+							if localTemplate, err = db.GetTemplate(template.Id); err != nil {
+								c.logger.Error("Failed to get template", "error", err, "template_id", template.Id)
+								continue
+							}
+						}
+
 						// The delete a leaf is sent has none of the template's
 						// content, so keep the local copy.
 						*template = *localTemplate
@@ -163,7 +179,8 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 				}
 
 				if err := db.SaveTemplate(template, nil); err != nil {
-					c.logger.Error("Failed to update template", "error", err, "name", template.Name)
+					c.mergeFailed(err, "Failed to update template", "name", template.Name)
+					continue
 				}
 
 				if refuteDelete {
@@ -180,7 +197,7 @@ func (c *Cluster) mergeTemplates(templates []*model.Template) error {
 		} else {
 			// If the template doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveTemplate(template, nil); err != nil {
-				c.logger.Error("Failed to save template", "error", err, "name", template.Name, "is_deleted", template.IsDeleted)
+				c.mergeFailed(err, "Failed to save template", "name", template.Name, "is_deleted", template.IsDeleted)
 			}
 
 			if !template.IsDeleted {

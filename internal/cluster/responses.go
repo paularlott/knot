@@ -106,7 +106,7 @@ func (c *Cluster) mergeResponses(responses []*model.Response) error {
 	defer unlock()
 
 	// Get the list of responses in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localResponses, err := db.GetResponses()
 	if err != nil {
 		return err
@@ -125,7 +125,7 @@ func (c *Cluster) mergeResponses(responses []*model.Response) error {
 			// If the remote response supersedes the local response then use it's data
 			if response.Supersedes(localResponse) {
 				if err := db.SaveResponse(response); err != nil {
-					c.logger.Error("Failed to update response", "error", err, "id", response.Id)
+					c.mergeFailed(err, "Failed to update response", "id", response.Id)
 				} else if response.IsDeleted || response.Status == model.StatusCancelled {
 					ended = append(ended, response.Id)
 				}
@@ -139,7 +139,7 @@ func (c *Cluster) mergeResponses(responses []*model.Response) error {
 		} else {
 			// If the response doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveResponse(response); err != nil {
-				c.logger.Error("Failed to save response", "error", err, "id", response.Id, "is_deleted", response.IsDeleted)
+				c.mergeFailed(err, "Failed to save response", "id", response.Id, "is_deleted", response.IsDeleted)
 			}
 
 			if !response.IsDeleted {

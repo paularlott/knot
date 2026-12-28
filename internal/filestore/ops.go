@@ -12,6 +12,7 @@ import (
 
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/database/model"
 )
 
 // BucketInfo is a bucket with its usage.
@@ -93,8 +94,7 @@ func (s *Store) DeleteBucket(p *Principal, name string, force bool) error {
 	}
 	nb := b.clone()
 	nb.IsDeleted = true
-	nb.UpdatedAt = changeStamp(b)
-	if _, _, err := s.applyBucketLocked(nb); err != nil {
+	if _, _, err := s.changeBucketLocked(b, nb); err != nil {
 		s.mu.Unlock()
 		return err
 	}
@@ -165,10 +165,20 @@ func (s *Store) ListBuckets(p *Principal, all bool) []*BucketInfo {
 // clash: a microsecond's worth.
 const derivedRoom = 1 << hlc.CounterBits
 
-// changeStamp is the stamp of a change someone makes to b: now, or if b was
-// stamped by a clock ahead of this one, after b and all derived from it.
-func changeStamp(b *Bucket) hlc.Timestamp {
-	return max(hlc.Now(), b.UpdatedAt+derivedRoom)
+// changeBucketLocked stores nb, a change someone makes to b, as
+// applyBucketLocked does. It is stamped now, or if b was stamped by a clock
+// ahead of this one, after b and all derived from it, and unlike the change
+// another server makes to b meanwhile: see model.StampAfter.
+func (s *Store) changeBucketLocked(b, nb *Bucket) (*Bucket, []*Bucket, error) {
+	at, err := model.StampAfter(s.nodeId, b.UpdatedAt+derivedRoom-1)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !at.After(b.UpdatedAt) { // the room is past the end of time
+		return nil, nil, model.ErrStampLimit
+	}
+	nb.UpdatedAt = at
+	return s.applyBucketLocked(nb)
 }
 
 func (s *Store) updateBucket(p *Principal, name string, need int, fn func(b *Bucket) error) (*Bucket, error) {
@@ -183,8 +193,7 @@ func (s *Store) updateBucket(p *Principal, name string, need int, fn func(b *Buc
 		s.mu.Unlock()
 		return nil, err
 	}
-	nb.UpdatedAt = changeStamp(b)
-	if _, _, err := s.applyBucketLocked(nb); err != nil {
+	if _, _, err := s.changeBucketLocked(b, nb); err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
@@ -290,9 +299,8 @@ func (s *Store) TransferBucket(p *Principal, name, newOwnerId, newOwnerUsername 
 	nb := b.clone()
 	nb.Name = newName
 	nb.OwnerId = newOwnerId
-	nb.UpdatedAt = changeStamp(b)
 	nb.Grants = withoutGrant(nb.Grants, GrantUser, newOwnerId)
-	if _, _, err := s.applyBucketLocked(nb); err != nil {
+	if _, _, err := s.changeBucketLocked(b, nb); err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
@@ -340,8 +348,7 @@ func (s *Store) RenameOwnerBuckets(userId, username string) ([]BucketRename, err
 		}
 		nb := b.clone()
 		nb.Name = want
-		nb.UpdatedAt = changeStamp(b)
-		stored, _, err := s.applyBucketLocked(nb)
+		stored, _, err := s.changeBucketLocked(b, nb)
 		if err != nil {
 			if firstErr == nil {
 				firstErr = err

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/database/model"
 )
 
 // ahead gives a file the stamp of a server whose clock is that much ahead.
@@ -208,11 +209,100 @@ func TestChangeAtTheEndOfTimeIsRefused(t *testing.T) {
 	o := put(t, s, alice, "clocks", "k", "one")
 	o.UpdatedAt = math.MaxUint64
 	s.Merge(nil, []*Object{o})
-	if _, err := s.PutObject(alice, "clocks", "k", strings.NewReader("two"), PutOptions{Size: 3}); !errors.Is(err, errStampLimit) {
+	if _, err := s.PutObject(alice, "clocks", "k", strings.NewReader("two"), PutOptions{Size: 3}); !errors.Is(err, model.ErrStampLimit) {
 		t.Errorf("write: %v", err)
 	}
-	if err := s.DeleteObject(alice, "clocks", "k"); !errors.Is(err, errStampLimit) {
+	if err := s.DeleteObject(alice, "clocks", "k"); !errors.Is(err, model.ErrStampLimit) {
 		t.Errorf("delete: %v", err)
 	}
 	clean(t, s, "after them")
+}
+
+// aheadBucket stores a bucket of alice's from a clock ahead on the stores.
+func aheadBucket(name string, by time.Duration, stores ...*Store) *Bucket {
+	b := &Bucket{Id: NewBucketId(), Name: name, OwnerId: "alice", UpdatedAt: hlc.FromTime(time.Now().Add(by))}
+	for _, s := range stores {
+		s.Merge([]*Bucket{b}, nil)
+	}
+	return b
+}
+
+func bucketNow(s *Store, id string) *Bucket {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.buckets[id].clone()
+}
+
+// Every way of changing a bucket from a clock ahead of this server's changes
+// it: the old version, arriving again, doesn't undo it.
+func TestEveryBucketChangeIsLater(t *testing.T) {
+	for what, change := range map[string]func(s *Store, name string) error{
+		"share": func(s *Store, name string) error {
+			_, err := s.SetGrant(alice, name, Grant{Type: GrantUser, Id: "bob", Access: GrantRead})
+			return err
+		},
+		"transfer": func(s *Store, name string) error {
+			_, err := s.TransferBucket(alice, name, "bob", "bob", false)
+			return err
+		},
+		"rename": func(s *Store, name string) error {
+			_, err := s.RenameOwnerBuckets("alice", "alicia")
+			return err
+		},
+		"delete": func(s *Store, name string) error { return s.DeleteBucket(alice, name, false) },
+		"owner deleted": func(s *Store, name string) error {
+			s.DeleteUser("alice")
+			return nil
+		},
+	} {
+		for _, by := range []time.Duration{3 * time.Second, 50 * 365 * 24 * time.Hour} {
+			s := openFast(t, nil)
+			old := aheadBucket("alice--bucket", by, s)
+			if err := change(s, "alice--bucket"); err != nil {
+				t.Fatalf("%s: %v", what, err)
+			}
+			changed := bucketNow(s, old.Id)
+			s.Merge([]*Bucket{old}, nil)
+			if got := bucketNow(s, old.Id); !changed.UpdatedAt.After(old.UpdatedAt) || got.UpdatedAt != changed.UpdatedAt {
+				t.Errorf("%s, %v ahead: stamped %v, then %v, over %v", what, by, changed.UpdatedAt, got.UpdatedAt, old.UpdatedAt)
+			}
+		}
+	}
+}
+
+// Two servers cut off from each other share buckets from a clock ahead of
+// both, each with someone else: they agree once they have heard of each other.
+func TestBucketChangesApartConverge(t *testing.T) {
+	_, a, b := openPair(t)
+	a.SetReplicator(nil)
+	b.SetReplicator(nil)
+	var ids []string
+	for i := range 50 {
+		name := fmt.Sprintf("alice--b%02d", i)
+		ids = append(ids, aheadBucket(name, time.Hour, a, b).Id)
+		for s, with := range map[*Store]string{a: "bob", b: "carol"} {
+			if _, err := s.SetGrant(alice, name, Grant{Type: GrantUser, Id: with, Access: GrantRead}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	antiEntropy(a, b)
+	antiEntropy(b, a)
+	for i, id := range ids {
+		if x, y := bucketNow(a, id), bucketNow(b, id); x.UpdatedAt != y.UpdatedAt || x.Grants[0] != y.Grants[0] {
+			t.Errorf("bucket %d differs: %+v and %+v", i, x, y)
+		}
+	}
+}
+
+// Nor can a bucket at the end of time be followed.
+func TestBucketChangeAtTheEndOfTimeIsRefused(t *testing.T) {
+	for _, left := range []hlc.Timestamp{0, 1, derivedRoom} {
+		s := openFast(t, nil)
+		b := &Bucket{Id: NewBucketId(), Name: "alice--bucket", OwnerId: "alice", UpdatedAt: math.MaxUint64 - left}
+		s.Merge([]*Bucket{b}, nil)
+		if err := s.DeleteBucket(alice, "alice--bucket", false); !errors.Is(err, model.ErrStampLimit) || bucketNow(s, b.Id).IsDeleted {
+			t.Errorf("%d stamps left: %v", left, err)
+		}
+	}
 }

@@ -93,7 +93,7 @@ func (c *Cluster) mergeSkills(skills []*model.Skill) error {
 	c.skillMergeMux.Lock()
 	defer c.skillMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localSkills, err := db.GetSkills()
 	if err != nil {
 		return err
@@ -108,7 +108,8 @@ func (c *Cluster) mergeSkills(skills []*model.Skill) error {
 		if localSkill, ok := localSkillsMap[skill.Id]; ok {
 			if supersedes(skill.UpdatedAt, localSkill.UpdatedAt, skill.IsDeleted, localSkill.IsDeleted) {
 				if err := db.SaveSkill(skill, nil); err != nil {
-					c.logger.Error("Failed to update skill", "error", err, "name", skill.Name)
+					c.mergeFailed(err, "Failed to update skill", "name", skill.Name)
+					continue
 				}
 
 				if skill.IsDeleted {
@@ -119,7 +120,7 @@ func (c *Cluster) mergeSkills(skills []*model.Skill) error {
 			}
 		} else {
 			if err := db.SaveSkill(skill, nil); err != nil {
-				c.logger.Error("Failed to save skill", "error", err, "name", skill.Name, "is_deleted", skill.IsDeleted)
+				c.mergeFailed(err, "Failed to save skill", "name", skill.Name, "is_deleted", skill.IsDeleted)
 			}
 
 			if !skill.IsDeleted {

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"io"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sort"
@@ -1189,32 +1188,13 @@ func (s *Store) applyChunk(ops []objectOp) ([]*Object, error) {
 	return changed, nil
 }
 
-// errStampLimit is a record stamped at the end of time.
-var errStampLimit = errors.New("the file's last change is dated too far ahead for it to be changed")
-
 // stampAfter is the stamp of a change made here to cur, nil if there is none:
-// now, or if cur was stamped by a clock ahead of this one, just after it. Who
-// makes a change here makes it to what this server holds, so it is the later
-// one whatever the clocks say; taken for older, it would be dropped while
-// reported made.
-//
-// Two servers can each change such a record before hearing of the other's
-// change. Were both given one stamp, their digests would match and each keep
-// its own for good, so just after is up to a millisecond, at random, and the
-// stamp's counter is one that goes with this server.
+// later than cur's, see model.StampAfter.
 func (s *Store) stampAfter(cur *Object) (hlc.Timestamp, error) {
-	now := hlc.Now()
-	if cur == nil || now.After(cur.UpdatedAt) {
-		return now, nil
+	if cur == nil {
+		return hlc.Now(), nil
 	}
-	h := fnv.New32a()
-	h.Write([]byte(s.nodeId))
-	micros := uint64(cur.UpdatedAt)>>hlc.CounterBits + 1 + rand.N(uint64(1024))
-	next := hlc.Timestamp(micros<<hlc.CounterBits | uint64(h.Sum32())%(1<<hlc.CounterBits))
-	if !next.After(cur.UpdatedAt) {
-		return 0, errStampLimit
-	}
-	return next, nil
+	return model.StampAfter(s.nodeId, cur.UpdatedAt)
 }
 
 // applyOne merges one object record in txn.

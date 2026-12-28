@@ -529,7 +529,7 @@ func (d *EventDispatcher) markDone(eventId, sinkId string) {
 	if entry, ok := d.inFlight[key]; ok {
 		entry.Status = "done"
 		entry.TombstonedAt = time.Now().UTC()
-		entry.Version = hlc.Now()
+		entry.Version = database.StampAfter(entry.Version)
 	}
 	d.mu.Unlock()
 	d.decrementPending(eventId)
@@ -543,7 +543,7 @@ func (d *EventDispatcher) markRetry(eventId, sinkId string, attempt uint32, last
 		entry.Status = "retry"
 		entry.Attempts = attempt
 		entry.LastError = lastError
-		entry.Version = hlc.Now()
+		entry.Version = database.StampAfter(entry.Version)
 	}
 }
 
@@ -553,7 +553,7 @@ func (d *EventDispatcher) markGivenUp(eventId, sinkId string, task *deliveryTask
 	if entry, ok := d.inFlight[key]; ok {
 		entry.Status = "given_up"
 		entry.TombstonedAt = time.Now().UTC()
-		entry.Version = hlc.Now()
+		entry.Version = database.StampAfter(entry.Version)
 	}
 	d.mu.Unlock()
 
@@ -594,7 +594,7 @@ func (d *EventDispatcher) cleanupTombstoned() {
 			if !eventTime.IsZero() && now.Sub(eventTime) > MaxPendingAge {
 				entry.TombstonedAt = now
 				entry.Status = "expired"
-				entry.Version = hlc.Now()
+				entry.Version = database.StampAfter(entry.Version)
 			}
 		}
 	}
@@ -650,7 +650,7 @@ func (d *EventDispatcher) MarkEventDone(eventId string) {
 			if entry.TombstonedAt.IsZero() {
 				entry.TombstonedAt = now
 				entry.Status = "done"
-				entry.Version = hlc.Now()
+				entry.Version = database.StampAfter(entry.Version)
 			}
 		}
 	}

@@ -122,7 +122,7 @@ func (c *Cluster) mergeEventSinks(sinks []*model.EventSink) error {
 	c.eventSinkMergeMux.Lock()
 	defer c.eventSinkMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localSinks, err := db.GetEventSinks()
 	if err != nil {
 		return err
@@ -137,7 +137,8 @@ func (c *Cluster) mergeEventSinks(sinks []*model.EventSink) error {
 		if local, ok := localMap[sink.Id]; ok {
 			if supersedes(sink.UpdatedAt, local.UpdatedAt, sink.IsDeleted, local.IsDeleted) {
 				if err := db.SaveEventSink(sink, nil); err != nil {
-					c.logger.Error("Failed to update event sink", "error", err, "name", sink.Name)
+					c.mergeFailed(err, "Failed to update event sink", "name", sink.Name)
+					continue
 				}
 
 				if sink.IsDeleted {
@@ -148,7 +149,7 @@ func (c *Cluster) mergeEventSinks(sinks []*model.EventSink) error {
 			}
 		} else {
 			if err := db.SaveEventSink(sink, nil); err != nil {
-				c.logger.Error("Failed to save event sink", "error", err, "name", sink.Name, "is_deleted", sink.IsDeleted)
+				c.mergeFailed(err, "Failed to save event sink", "name", sink.Name, "is_deleted", sink.IsDeleted)
 			}
 
 			if !sink.IsDeleted {

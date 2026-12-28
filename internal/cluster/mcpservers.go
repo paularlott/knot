@@ -86,7 +86,7 @@ func (c *Cluster) mergeMCPServers(servers []*model.MCPServer) error {
 	c.mcpServerMergeMux.Lock()
 	defer c.mcpServerMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localServers, err := db.GetMCPServers()
 	if err != nil {
 		return err
@@ -101,7 +101,8 @@ func (c *Cluster) mergeMCPServers(servers []*model.MCPServer) error {
 		if localServer, ok := localServersMap[server.Id]; ok {
 			if server.UpdatedAt.After(localServer.UpdatedAt) {
 				if err := db.SaveMCPServer(server, nil); err != nil {
-					c.logger.Error("Failed to update MCP server", "error", err, "namespace", server.Namespace)
+					c.mergeFailed(err, "Failed to update MCP server", "namespace", server.Namespace)
+					continue
 				}
 
 				if server.IsDeleted {
@@ -112,7 +113,7 @@ func (c *Cluster) mergeMCPServers(servers []*model.MCPServer) error {
 			}
 		} else {
 			if err := db.SaveMCPServer(server, nil); err != nil {
-				c.logger.Error("Failed to save MCP server", "error", err, "namespace", server.Namespace, "is_deleted", server.IsDeleted)
+				c.mergeFailed(err, "Failed to save MCP server", "namespace", server.Namespace, "is_deleted", server.IsDeleted)
 			}
 
 			if !server.IsDeleted {

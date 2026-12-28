@@ -20,6 +20,8 @@ import (
 var (
 	once              sync.Once
 	dbInstance        DbDriver
+	dbMergeInstance   DbDriver
+	dbAsIsInstance    DbDriver
 	dbSessionInstance SessionStorage
 	dbSessionShared   bool
 	ErrTemplateInUse  = errors.New("template in use")
@@ -282,7 +284,8 @@ func initDrivers() {
 		// Wrap the driver with the in-memory caches for the hot read paths
 		// (templates, pool membership, pool definitions). Invalidation rides
 		// the driver seam, so gossip-applied writes stay coherent too.
-		dbInstance = newCachingDriver(dbInstance)
+		cached := newCachingDriver(dbInstance)
+		dbInstance = cached
 
 		// Generate a node ID if it doesn't exist
 		nodeId, err := dbInstance.GetCfgValue("node_id")
@@ -301,7 +304,17 @@ func initDrivers() {
 			if err != nil {
 				logger.Fatal("failed to save node_id", "error", err)
 			}
+			serverId = u.String()
+		} else {
+			serverId = nodeId.Value
 		}
+
+		// Changes made here are stamped later than what they replace, those
+		// from elsewhere keep their stamp.
+		locks := &recordLocks{}
+		dbInstance = &stampingDriver{cachingDriver: cached, locks: locks}
+		dbMergeInstance = &stampingDriver{cachingDriver: cached, locks: locks, mode: saveMerged}
+		dbAsIsInstance = &stampingDriver{cachingDriver: cached, locks: locks, mode: saveAsIs}
 
 		runDataMigrations(dbInstance)
 	})
@@ -311,6 +324,22 @@ func initDrivers() {
 func GetInstance() DbDriver {
 	initDrivers()
 	return dbInstance
+}
+
+// GetMergeInstance returns the database for merging records received from
+// another server: they keep the stamp they came with, and one older than the
+// version held by the time it is saved isn't saved, which is ErrNewerHeld. A
+// change made here is saved through GetInstance.
+func GetMergeInstance() DbDriver {
+	initDrivers()
+	return dbMergeInstance
+}
+
+// GetAsIsInstance returns the database for saving records just as they are,
+// whatever version is held: those restored from a backup, for one.
+func GetAsIsInstance() DbDriver {
+	initDrivers()
+	return dbAsIsInstance
 }
 
 // Returns the caching database driver and on first call initializes it

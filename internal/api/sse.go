@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
@@ -128,7 +127,7 @@ func HandleSSE(w http.ResponseWriter, r *http.Request) {
 				store := database.GetSessionStorage()
 				current, err := store.GetSession(refreshSession.Id)
 				if err == nil && current != nil && !current.IsDeleted {
-					current.UpdatedAt = hlc.Now()
+					current.UpdatedAt = database.StampAfter(current.UpdatedAt)
 					current.ExpiresAfter = time.Now().Add(model.SessionExpiryDuration).UTC()
 					if err := store.SaveSession(current); err != nil {
 						logger.Error("failed to refresh session", "error", err, "session_id", current.Id)

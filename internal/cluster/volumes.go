@@ -90,7 +90,7 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 	defer unlock()
 
 	// Get the list of volumes in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localVolumes, err := db.GetVolumes()
 	if err != nil {
 		return err
@@ -108,14 +108,14 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 		if localVolume, ok := localVolumesMap[volume.Id]; ok {
 			// If the remote volume is newer than the local volume then use its data
 			if volume.UpdatedAt.After(localVolume.UpdatedAt) {
+				if err := db.SaveVolume(volume, nil); err != nil {
+					c.mergeFailed(err, "Failed to update volume", "name", volume.Name)
+					continue
+				}
 
 				// If the volume is deleted on the remote but not local then we need to stop it
 				if volume.IsDeleted && !localVolume.IsDeleted && localVolume.Active {
 					deleted = append(deleted, localVolume)
-				}
-
-				if err := db.SaveVolume(volume, nil); err != nil {
-					c.logger.Error("Failed to update volume", "error", err, "name", volume.Name)
 				}
 
 				if volume.IsDeleted {
@@ -127,7 +127,7 @@ func (c *Cluster) mergeVolumes(volumes []*model.Volume) error {
 		} else {
 			// If the volume doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveVolume(volume, nil); err != nil {
-				c.logger.Error("Failed to save volume", "error", err, "name", volume.Name, "is_deleted", volume.IsDeleted)
+				c.mergeFailed(err, "Failed to save volume", "name", volume.Name, "is_deleted", volume.IsDeleted)
 			}
 
 			if !volume.IsDeleted {

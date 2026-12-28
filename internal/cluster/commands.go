@@ -93,7 +93,7 @@ func (c *Cluster) mergeCommands(commands []*model.Command) error {
 	c.commandMergeMux.Lock()
 	defer c.commandMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localCommands, err := db.GetCommands()
 	if err != nil {
 		return err
@@ -108,7 +108,8 @@ func (c *Cluster) mergeCommands(commands []*model.Command) error {
 		if localCommand, ok := localCommandsMap[command.Id]; ok {
 			if supersedes(command.UpdatedAt, localCommand.UpdatedAt, command.IsDeleted, localCommand.IsDeleted) {
 				if err := db.SaveCommand(command, nil); err != nil {
-					c.logger.Error("Failed to update command", "error", err, "name", command.Name)
+					c.mergeFailed(err, "Failed to update command", "name", command.Name)
+					continue
 				}
 
 				if command.IsDeleted {
@@ -119,7 +120,7 @@ func (c *Cluster) mergeCommands(commands []*model.Command) error {
 			}
 		} else {
 			if err := db.SaveCommand(command, nil); err != nil {
-				c.logger.Error("Failed to save command", "error", err, "name", command.Name, "is_deleted", command.IsDeleted)
+				c.mergeFailed(err, "Failed to save command", "name", command.Name, "is_deleted", command.IsDeleted)
 			}
 
 			if !command.IsDeleted {

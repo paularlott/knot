@@ -35,9 +35,6 @@ const (
 	// spaceTemplateWait is how long a space's template and owner, made just
 	// now on another server, are waited for.
 	spaceTemplateWait = 10 * time.Second
-	// maxClockWait is the most a server waits for its clock to pass that of
-	// the one asking.
-	maxClockWait = 5 * time.Second
 )
 
 // ContainerService returns the container service to use on this server: local,
@@ -172,10 +169,6 @@ func (n *nodeSpaces) handleAction(w http.ResponseWriter, r *http.Request) {
 	if err := n.cluster.mergeSpaces([]*model.Space{sent}); err != nil {
 		refuse(http.StatusInternalServerError, "%v", err)
 		return
-	}
-	// What is recorded here from now on must be newer than what was sent
-	if ahead := sent.UpdatedAt.Ahead(time.Now()); ahead > 0 {
-		time.Sleep(min(ahead, maxClockWait))
 	}
 
 	db := database.GetInstance()

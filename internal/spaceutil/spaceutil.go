@@ -116,7 +116,7 @@ func ListRunningRuntimeRefs(template *model.Template, spaces []*model.Space) (ma
 }
 
 func MarkSpaceStopped(space *model.Space) error {
-	return markSpaceStopped(space, hlc.Now())
+	return markSpaceStopped(database.GetInstance(), space, hlc.Now())
 }
 
 // MarkOldSpaceStopped is MarkSpaceStopped for a record that may be out of
@@ -124,12 +124,10 @@ func MarkSpaceStopped(space *model.Space) error {
 // than the record, so servers that have the same one take it, while whatever
 // was recorded elsewhere since, a deletion for one, still wins.
 func MarkOldSpaceStopped(space *model.Space) error {
-	return markSpaceStopped(space, space.UpdatedAt+1)
+	return markSpaceStopped(database.GetAsIsInstance(), space, space.UpdatedAt+1) // keeps that stamp
 }
 
-func markSpaceStopped(space *model.Space, updatedAt hlc.Timestamp) error {
-	db := database.GetInstance()
-
+func markSpaceStopped(db database.DbDriver, space *model.Space, updatedAt hlc.Timestamp) error {
 	oldSpace := *space
 	space.IsPending = false
 	space.IsDeployed = false

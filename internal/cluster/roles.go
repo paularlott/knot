@@ -104,7 +104,7 @@ func (c *Cluster) mergeRoles(roles []*model.Role) error {
 	defer c.roleMergeMux.Unlock()
 
 	// Get the list of roles in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localRoles, err := db.GetRoles()
 	if err != nil {
 		return err
@@ -122,7 +122,8 @@ func (c *Cluster) mergeRoles(roles []*model.Role) error {
 			// If the remote role is newer than the local role then use it's data
 			if supersedes(role.UpdatedAt, localRole.UpdatedAt, role.IsDeleted, localRole.IsDeleted) {
 				if err := db.SaveRole(role); err != nil {
-					c.logger.Error("Failed to update role", "error", err, "name", role.Name)
+					c.mergeFailed(err, "Failed to update role", "name", role.Name)
+					continue
 				}
 
 				if role.IsDeleted {
@@ -136,7 +137,7 @@ func (c *Cluster) mergeRoles(roles []*model.Role) error {
 		} else {
 			// If the role doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveRole(role); err != nil {
-				c.logger.Error("Failed to save role", "error", err, "name", role.Name, "is_deleted", role.IsDeleted)
+				c.mergeFailed(err, "Failed to save role", "name", role.Name, "is_deleted", role.IsDeleted)
 			} else if !role.IsDeleted {
 				model.SaveRoleToCache(role)
 			}

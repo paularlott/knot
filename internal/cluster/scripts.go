@@ -94,7 +94,7 @@ func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 	c.scriptMergeMux.Lock()
 	defer c.scriptMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localScripts, err := db.GetScripts()
 	if err != nil {
 		return err
@@ -111,7 +111,8 @@ func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 			renamed := config.GetServerConfig().LeafNode && script.UpdatedAt == localScript.UpdatedAt && script.Name != localScript.Name
 			if renamed || supersedes(script.UpdatedAt, localScript.UpdatedAt, script.IsDeleted, localScript.IsDeleted) {
 				if err := db.SaveScript(script, nil); err != nil {
-					c.logger.Error("Failed to update script", "error", err, "name", script.Name)
+					c.mergeFailed(err, "Failed to update script", "name", script.Name)
+					continue
 				}
 
 				if script.IsDeleted {
@@ -122,7 +123,7 @@ func (c *Cluster) mergeScripts(scripts []*model.Script) error {
 			}
 		} else {
 			if err := db.SaveScript(script, nil); err != nil {
-				c.logger.Error("Failed to save script", "error", err, "name", script.Name, "is_deleted", script.IsDeleted)
+				c.mergeFailed(err, "Failed to save script", "name", script.Name, "is_deleted", script.IsDeleted)
 			}
 
 			if !script.IsDeleted {

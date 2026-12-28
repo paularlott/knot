@@ -93,7 +93,7 @@ func (c *Cluster) mergeStackDefinitions(defs []*model.StackDefinition) error {
 	c.stackDefinitionMergeMux.Lock()
 	defer c.stackDefinitionMergeMux.Unlock()
 
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localDefs, err := db.GetStackDefinitionsWithDeleted()
 	if err != nil {
 		return err
@@ -108,7 +108,8 @@ func (c *Cluster) mergeStackDefinitions(defs []*model.StackDefinition) error {
 		if localDef, ok := localDefsMap[def.Id]; ok {
 			if supersedes(def.UpdatedAt, localDef.UpdatedAt, def.IsDeleted, localDef.IsDeleted) {
 				if err := db.SaveStackDefinition(def, nil); err != nil {
-					c.logger.Error("Failed to update stack definition", "error", err, "name", def.Name)
+					c.mergeFailed(err, "Failed to update stack definition", "name", def.Name)
+					continue
 				}
 
 				if def.IsDeleted {
@@ -119,7 +120,7 @@ func (c *Cluster) mergeStackDefinitions(defs []*model.StackDefinition) error {
 			}
 		} else {
 			if err := db.SaveStackDefinition(def, nil); err != nil {
-				c.logger.Error("Failed to save stack definition", "error", err, "name", def.Name, "is_deleted", def.IsDeleted)
+				c.mergeFailed(err, "Failed to save stack definition", "name", def.Name, "is_deleted", def.IsDeleted)
 			}
 
 			if !def.IsDeleted {

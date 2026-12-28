@@ -1,10 +1,12 @@
 package cluster
 
 import (
+	"errors"
 	"slices"
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 )
 
@@ -200,4 +202,15 @@ func leafResponse(user *model.User, response *model.Response) *model.Response {
 // a record that didn't itself change, as when its user joins or leaves a group.
 func supersedes(at, localAt hlc.Timestamp, deleted, localDeleted bool) bool {
 	return at.After(localAt) || (at == localAt && deleted != localDeleted && config.GetServerConfig().LeafNode)
+}
+
+// mergeFailed logs that a received record wasn't stored. That a later version
+// had been by then is no fault.
+func (c *Cluster) mergeFailed(err error, message string, keysAndValues ...any) {
+	logger := c.logger.WithError(err)
+	if errors.Is(err, database.ErrNewerHeld) {
+		logger.Debug(message, keysAndValues...)
+	} else {
+		logger.Error(message, keysAndValues...)
+	}
 }

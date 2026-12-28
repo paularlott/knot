@@ -418,7 +418,7 @@ var (
 )
 
 func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error, int)) (func(json.RawMessage, int), func()) {
-	db := database.GetInstance()
+	db := database.GetAsIsInstance() // as they were, so with the stamp they had
 
 	// plain decodes a record into a model and saves it.
 	plain := func(into func() any, save func(v any) error) (func(json.RawMessage, int), func()) {

@@ -307,3 +307,28 @@ func TestSaveSpaceDropsLostAltName(t *testing.T) {
 		}
 	}
 }
+
+// Two servers repairing the same record from a clock ahead of both don't give
+// it one stamp: with different names, each would keep its own for good.
+func TestRepairOnTwoServersStampsApart(t *testing.T) {
+	ahead := hlc.FromTime(time.Now().Add(24 * time.Hour))
+	var stamps []hlc.Timestamp
+	for _, nodeId := range []string{"node a", "node b"} {
+		db := newNameTestDriver(t)
+		if err := db.SaveCfgValue(&model.CfgValue{Name: "node_id", Value: nodeId}); err != nil {
+			t.Fatal(err)
+		}
+		s1, s2 := oldSpace("s1", "u1", "app", 1), oldSpace("s2", "u1", "App", 2)
+		s2.UpdatedAt = ahead
+		putSpaces(t, db, s1, s2)
+		db = runRepair(t, db)
+		space, err := db.GetSpace("s2")
+		if err != nil || !space.UpdatedAt.After(ahead) {
+			t.Fatalf("not repaired: %+v, %v", space, err)
+		}
+		stamps = append(stamps, space.UpdatedAt)
+	}
+	if stamps[0] == stamps[1] {
+		t.Error("both gave it the same stamp")
+	}
+}

@@ -86,7 +86,7 @@ func (c *Cluster) mergeTokens(tokens []*model.Token) error {
 	defer c.tokenMergeMux.Unlock()
 
 	// Get the list of tokens in the system
-	db := database.GetInstance()
+	db := database.GetMergeInstance()
 	localTokens, err := db.GetTokens()
 	if err != nil {
 		return err
@@ -108,7 +108,8 @@ func (c *Cluster) mergeTokens(tokens []*model.Token) error {
 			// If the remote token is newer than the local token then use it's data
 			if token.UpdatedAt.After(localToken.UpdatedAt) {
 				if err := db.SaveToken(token); err != nil {
-					c.logger.Error("Failed to update token", "error", err, "name", token.Name)
+					c.mergeFailed(err, "Failed to update token", "name", token.Name)
+					continue
 				}
 
 				if token.IsDeleted {
@@ -120,7 +121,7 @@ func (c *Cluster) mergeTokens(tokens []*model.Token) error {
 		} else {
 			// If the token doesn't exist locally, create it (even if deleted) to prevent resurrection
 			if err := db.SaveToken(token); err != nil {
-				c.logger.Error("Failed to save token", "error", err, "name", token.Name, "is_deleted", token.IsDeleted)
+				c.mergeFailed(err, "Failed to save token", "name", token.Name, "is_deleted", token.IsDeleted)
 			}
 
 			if !token.IsDeleted {

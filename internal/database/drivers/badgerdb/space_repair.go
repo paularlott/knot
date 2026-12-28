@@ -27,9 +27,18 @@ func numberedSpaceName(name string, n int) string {
 }
 
 // nextUpdatedAt returns the current time for a changed record, or just after
-// the time it has should that be ahead of this server's clock.
-func nextUpdatedAt(updatedAt hlc.Timestamp) hlc.Timestamp {
-	return max(hlc.Now(), updatedAt+1)
+// the time it has should that be ahead of this server's clock, and unlike what
+// another server repairing the same record gives it: see model.StampAfter.
+func (db *BadgerDbDriver) nextUpdatedAt(updatedAt hlc.Timestamp) hlc.Timestamp {
+	serverId := ""
+	if nodeId, err := db.GetCfgValue("node_id"); err == nil {
+		serverId = nodeId.Value
+	}
+	at, err := model.StampAfter(serverId, updatedAt)
+	if err != nil {
+		return hlc.Now()
+	}
+	return at
 }
 
 // spaceRenameBlocked returns why a space can't be renamed without its user, ""
@@ -241,7 +250,7 @@ func (db *BadgerDbDriver) repairSpace(id string, used map[spaceNameKey]string) e
 	}
 
 	space.AltNames = kept
-	space.UpdatedAt = nextUpdatedAt(space.UpdatedAt)
+	space.UpdatedAt = db.nextUpdatedAt(space.UpdatedAt)
 	if err := db.SaveSpace(space, []string{"Name", "AltNames", "UpdatedAt"}); err != nil {
 		return err
 	}
