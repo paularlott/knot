@@ -107,8 +107,8 @@ github.com/paularlott/logger v0.4.0 h1:nETpi8oXNRBl0U9f2BgO5VMyprF1k2lvOom9EuTX5
 github.com/paularlott/logger v0.4.0/go.mod h1:vjAOY1vUvYigmJxxQ0eMclryIjDS6VWNK6FprtTMce0=
 github.com/paularlott/mcp v0.42.0 h1:8BO6r4MNN9x/awGCQ6vqZdM7y7Qv+TdqCTy0vJODkmw=
 github.com/paularlott/mcp v0.42.0/go.mod h1:xf5quKoG0/xFcrWMrTGzphKpBwzGDeCz1RqRf2x/MZw=
-github.com/paularlott/scriptling v0.46.2 h1:s3fMt7ZDnSYwx85OJXvUPDODP+VdOHNlJw/WS/qxens=
-github.com/paularlott/scriptling v0.46.2/go.mod h1:Hy7mM4MSc5kZQmSycnEdKNxeDqCTnOSSqNhLJfWyGiQ=
+github.com/paularlott/scriptling v0.47.0 h1:BF+APVEbTeDZBCHErSPz4jtPQvrKP0t5KIjWlDzi/Ic=
+github.com/paularlott/scriptling v0.47.0/go.mod h1:PA9d89Q/wHwD4CJCG6Tk9rgEcZCqgAJAzc+bcxFDdg4=
 github.com/paularlott/snapshotkv v0.6.0 h1:bGUVANfPg7+2fsVnnnCWQvkuDrBWPg3mchGoEgel28Q=
 github.com/paularlott/snapshotkv v0.6.0/go.mod h1:TAiDx8gWhRS5cy1i8iKpxCQsWWpmQ0zA4IBEwLX58Ow=
 github.com/philhofer/fwd v1.2.1 h1:UtpS73q8bFgy/yH3gCq8LSNvj5gv/FowNOiWZa7uKwQ=

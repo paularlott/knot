@@ -943,6 +943,12 @@ const scriptlingLibraries = [
             returns: "None",
           },
           {
+            name: "add_mcp_tools",
+            signature: "add_mcp_tools()",
+            description: "Add the tools this script defines with @mcp.tool, so an agent can call them.",
+            returns: "int - The number of tools added",
+          },
+          {
             name: "build",
             signature: "build()",
             description: "Build OpenAI-compatible tool schemas.",
@@ -3763,19 +3769,19 @@ const scriptlingLibraries = [
           {
             name: "start",
             signature: "start()",
-            description: "Start the leader election process.",
+            description: "Start voting.",
             returns: "None",
           },
           {
             name: "stop",
             signature: "stop()",
-            description: "Stop the leader election process.",
+            description: "Stop voting. A leader gives up leadership, so another can be elected.",
             returns: "None",
           },
           {
             name: "is_leader",
             signature: "is_leader()",
-            description: "Check if this node is the current leader.",
+            description: "Check if this node is the leader at this moment.",
             returns: "bool - True if this node is the leader",
           },
           {
