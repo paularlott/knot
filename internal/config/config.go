@@ -1,6 +1,7 @@
 package config
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 
@@ -145,12 +146,32 @@ type ClusterConfig struct {
 	AllowLeafNodes bool
 	Compression    bool
 	TCPOnly        bool
-	// MinClusterSize is the leader-election quorum floor: the fewest nodes
-	// that must be visible before a zone leader can be elected or kept.
-	// Set it to the majority of the smallest zone you will run — 2 for
-	// two- or three-server production zones. The default of 1 suits
-	// single-machine testing, where a lone server must elect itself.
+	// MinClusterSize is the fewest servers of a zone, this one included, that
+	// must see each other for the zone to have a leader, and so to give locks.
+	// It must be more than half of the largest number of servers the zone
+	// will have, or the two sides of a network split could each have a
+	// leader: 2 for up to three servers, 3 for four or five. The default of 1
+	// is only for a single server.
 	MinClusterSize int
+	// ExpectedClusterSize is how many servers the zone has when all are up. It
+	// must be the same on each of them. With it a server that has just started
+	// knows how many there should be, and with MinClusterSize locks are given
+	// again soon after a restart while another server is down. 0 is not set:
+	// the servers go by how many they have seen.
+	ExpectedClusterSize int
+}
+
+// ValidateSizes checks the numbers of servers.
+func (c *ClusterConfig) ValidateSizes() error {
+	switch {
+	case c.MinClusterSize < 0:
+		return fmt.Errorf("server.cluster.min_cluster_size can't be %d, less than 0", c.MinClusterSize)
+	case c.ExpectedClusterSize < 0:
+		return fmt.Errorf("server.cluster.expected_cluster_size can't be %d, less than 0", c.ExpectedClusterSize)
+	case c.ExpectedClusterSize > 0 && c.MinClusterSize > c.ExpectedClusterSize:
+		return fmt.Errorf("server.cluster.min_cluster_size is %d, more than the %d servers of server.cluster.expected_cluster_size, so the zone could never have a leader", c.MinClusterSize, c.ExpectedClusterSize)
+	}
+	return nil
 }
 
 type TLSConfig struct {

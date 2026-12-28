@@ -25,17 +25,17 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/gorilla/websocket v1.5.4-0.20250319132907-e064f32e3674
 	github.com/hashicorp/yamux v0.1.2
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	github.com/miekg/dns v1.1.74
 	github.com/paularlott/cli v0.10.3
-	github.com/paularlott/gossip v0.31.1
+	github.com/paularlott/gossip v0.32.0
 	github.com/paularlott/jsonrpc v0.4.0
 	github.com/paularlott/lmchatkit v0.14.2
 	github.com/paularlott/logger v0.4.0
 	github.com/paularlott/mcp v0.42.0
 	github.com/paularlott/scriptling v0.46.2
 	github.com/pkg/sftp v1.13.13
-	github.com/shamaton/msgpack/v3 v3.3.0
+	github.com/shamaton/msgpack/v3 v3.3.1
 	github.com/shirou/gopsutil/v3 v3.24.5
 	github.com/valkey-io/valkey-go v1.0.81
 	github.com/willscott/go-nfs v0.1.1

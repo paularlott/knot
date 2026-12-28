@@ -30,7 +30,7 @@ github.com/gorilla/websocket,https://github.com/gorilla/websocket/blob/e064f32e3
 github.com/hashicorp/yamux,https://github.com/hashicorp/yamux/blob/v0.1.2/LICENSE,MPL-2.0
 github.com/jackc/pgpassfile,https://github.com/jackc/pgpassfile/blob/v1.0.0/LICENSE,MIT
 github.com/jackc/pgservicefile,https://github.com/jackc/pgservicefile/blob/5a60cdf6a761/LICENSE,MIT
-github.com/jackc/pgx/v5,https://github.com/jackc/pgx/blob/v5.13.0/LICENSE,MIT
+github.com/jackc/pgx/v5,https://github.com/jackc/pgx/blob/v5.14.1/LICENSE,MIT
 github.com/jackc/puddle/v2,https://github.com/jackc/puddle/blob/v2.2.4/LICENSE,MIT
 github.com/klauspost/compress,https://github.com/klauspost/compress/blob/v1.21.0/LICENSE,MIT
 github.com/klauspost/compress,https://github.com/klauspost/compress/blob/v1.21.0/LICENSE,Apache-2.0
@@ -42,7 +42,7 @@ github.com/klauspost/compress/zstd/internal/xxhash,https://github.com/klauspost/
 github.com/kr/fs,https://github.com/kr/fs/blob/v0.1.0/LICENSE,BSD-3-Clause
 github.com/miekg/dns,https://github.com/miekg/dns/blob/v1.1.74/LICENSE,BSD-3-Clause
 github.com/paularlott/cli,https://github.com/paularlott/cli/blob/v0.10.3/LICENSE.txt,MIT
-github.com/paularlott/gossip,https://github.com/paularlott/gossip/blob/v0.31.1/LICENSE.txt,MIT
+github.com/paularlott/gossip,https://github.com/paularlott/gossip/blob/v0.32.0/LICENSE.txt,MIT
 github.com/paularlott/gossiper/client,Unknown,Unknown
 github.com/paularlott/jsonrpc,https://github.com/paularlott/jsonrpc/blob/v0.4.0/LICENSE.txt,MIT
 github.com/paularlott/lmchatkit,https://github.com/paularlott/lmchatkit/blob/v0.14.2/LICENSE.txt,MIT
@@ -54,7 +54,7 @@ github.com/philhofer/fwd,https://github.com/philhofer/fwd/blob/v1.2.1/LICENSE.md
 github.com/pkg/errors,https://github.com/pkg/errors/blob/v0.9.1/LICENSE,BSD-2-Clause
 github.com/pkg/sftp,https://github.com/pkg/sftp/blob/v1.13.13/LICENSE,BSD-2-Clause
 github.com/rasky/go-xdr/xdr2,https://github.com/rasky/go-xdr/blob/1a41d1a06c93/LICENSE,ISC
-github.com/shamaton/msgpack/v3,https://github.com/shamaton/msgpack/blob/v3.3.0/LICENSE,MIT
+github.com/shamaton/msgpack/v3,https://github.com/shamaton/msgpack/blob/v3.3.1/LICENSE,MIT
 github.com/shirou/gopsutil/v3,https://github.com/shirou/gopsutil/blob/v3.24.5/LICENSE,BSD-3-Clause
 github.com/shoenig/go-m1cpu,https://github.com/shoenig/go-m1cpu/blob/v0.2.4/LICENSE,MPL-2.0
 github.com/tinylib/msgp/msgp,https://github.com/tinylib/msgp/blob/v1.6.5/LICENSE,MIT

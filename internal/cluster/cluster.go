@@ -2,7 +2,6 @@ package cluster
 
 import (
 	"context"
-	"errors"
 	"math"
 	"net/http"
 	"net/url"
@@ -49,7 +48,7 @@ type Cluster struct {
 	hasPeers         bool // the peers list has another server than this one
 	election         *leader.LeaderElection
 	resourceLocksMux sync.RWMutex
-	resourceLocks    map[string]*ResourceLock
+	resourceLocks    map[string]*ResourceLock // used without lockPool only
 	// lockPool coordinates distributed resource locks through the zone
 	// leader; heldLocks maps the opaque unlock tokens handed to callers back
 	// to their lock handles.
@@ -303,6 +302,7 @@ func NewCluster(
 			"zone": cfg.Zone,
 		}
 		electionCfg.MinClusterSize = cfg.Cluster.MinClusterSize
+		electionCfg.ExpectedClusterSize = cfg.Cluster.ExpectedClusterSize
 		cluster.election = leader.NewLeaderElection(cluster.gossipCluster, electionCfg)
 
 		cluster.election.HandleEventFunc(leader.BecameLeaderEvent, func(_ leader.EventType, _ gossip.NodeID) {
@@ -317,7 +317,7 @@ func NewCluster(
 		cluster.lockPool = lock.NewPool(cluster.gossipCluster, cluster.election, &lock.Config{
 			Name:          "resources-" + cfg.Zone,
 			MinTTL:        time.Second,
-			MaxTTL:        10 * time.Minute,
+			MaxTTL:        ResourceLockTTL, // also bounds how long a new leader may wait before it grants locks
 			RetryInterval: resourceLockRetry,
 		})
 	}
@@ -619,6 +619,9 @@ var resourceLockWait = 15 * time.Second
 // no leader. A server that sees fewer servers than server.cluster.min_cluster_size
 // has none, so it gets no locks.
 //
+// A lock belongs to the call that got it. One that asks again for a resource it
+// has already locked waits for itself, and is refused.
+//
 // Outside cluster mode (leaf nodes, and servers without a cluster address) the
 // lock is local to this process, which is sufficient because no other process
 // contends for it, and a held lock is refused at once.
@@ -630,46 +633,22 @@ func (c *Cluster) LockResource(resourceId string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), resourceLockWait)
 	defer cancel()
 
-	// The pool gives a lock again to the server that holds it, so what keeps
-	// this server's own operations apart is the local lock.
-	token := c.lockResourceLocally(resourceId)
-	for token == "" {
-		select {
-		case <-ctx.Done():
-			return ""
-		case <-time.After(resourceLockRetry):
-		}
-		token = c.lockResourceLocally(resourceId)
-	}
-
 	lk, err := c.lockPool.Acquire(ctx, resourceId, ResourceLockTTL)
 	if err != nil {
 		c.logger.WithError(err).Debug("failed to lock resource", "resource_id", resourceId)
-		c.unlockResourceLocally(resourceId, token)
 		return ""
 	}
 
-	// The local lock must not expire before the pool's.
-	c.resourceLocksMux.Lock()
-	if rl := c.resourceLocks[resourceId]; rl != nil && rl.UnlockToken == token {
-		rl.ExpiresAfter = time.Now().UTC().Add(ResourceLockTTL)
-	}
-	c.resourceLocksMux.Unlock()
-
+	token := crypt.CreateKey()
 	c.heldLocksMu.Lock()
 	c.heldLocks[token] = lk
 	c.heldLocksMu.Unlock()
 	return token
 }
 
-// resourceUnlockWait is how long a release that failed is retried for. It
-// covers the zone electing a leader and the leader finding out what is locked.
-// Tests change it.
-var resourceUnlockWait = 30 * time.Second
-
 // UnlockResource releases a lock previously granted by LockResource. If the
-// zone can't be told at once, as when its leader has just gone, it is retried
-// in the background, as the zone would otherwise hold the lock until it expires.
+// zone can't be told at once, as when its leader has just gone, the pool goes on
+// trying in the background until the lock would have expired.
 func (c *Cluster) UnlockResource(resourceId, unlockToken string) {
 	if c.lockPool == nil {
 		c.unlockResourceLocally(resourceId, unlockToken)
@@ -681,35 +660,12 @@ func (c *Cluster) UnlockResource(resourceId, unlockToken string) {
 	delete(c.heldLocks, unlockToken)
 	c.heldLocksMu.Unlock()
 	if !ok {
-		return // not a lock given out, or one already released or being released
+		return // not a lock given out, or one already released
 	}
 
-	release := func() (done bool) {
-		l := *lk // a copy, as a Lock does nothing after its first release, even a failed one
-		err := l.Release()
-		if err != nil {
-			c.logger.WithError(err).Debug("failed to release resource lock", "resource_id", resourceId)
-		}
-		return err == nil || errors.Is(err, lock.ErrPoolClosed)
+	if err := lk.Release(); err != nil {
+		c.logger.WithError(err).Debug("failed to release resource lock at once", "resource_id", resourceId)
 	}
-	if release() {
-		c.unlockResourceLocally(resourceId, unlockToken)
-		return
-	}
-
-	// The local lock is kept until this is over. The pool gives a lock again,
-	// with the same token, to the server that has it, so a release made after
-	// another operation here got the lock would take it from that operation.
-	end := time.Now().Add(resourceUnlockWait)
-	go func() {
-		defer c.unlockResourceLocally(resourceId, unlockToken)
-		for time.Now().Before(end) {
-			time.Sleep(resourceLockRetry)
-			if release() {
-				return
-			}
-		}
-	}()
 }
 
 func (c *Cluster) lockResourceLocally(resourceId string) string {

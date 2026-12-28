@@ -440,10 +440,17 @@ var ServerCmd = &cli.Command{
 		},
 		&cli.IntFlag{
 			Name:         "min-cluster-size",
-			Usage:        "Minimum nodes required for leader election quorum; set to the majority of the smallest zone (2 for production, 1 for single-machine testing).",
+			Usage:        "The fewest servers of the zone that must be up and see each other for it to have a leader and start spaces. It must be more than half of the largest number of servers the zone will have: 2 for up to three, 3 for four or five; 1 only for a single server.",
 			ConfigPath:   []string{"server.cluster.min_cluster_size"},
 			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_MIN_CLUSTER_SIZE"},
 			DefaultValue: 1,
+		},
+		&cli.IntFlag{
+			Name:         "expected-cluster-size",
+			Usage:        "The number of servers the zone has when all are up, the same on every one of them; 0 to go by the servers seen.",
+			ConfigPath:   []string{"server.cluster.expected_cluster_size"},
+			EnvVars:      []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_EXPECTED_CLUSTER_SIZE"},
+			DefaultValue: 0,
 		},
 		&cli.BoolFlag{
 			Name:         "cluster-compression",
@@ -1877,15 +1884,16 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 			Icons:              cmd.GetStringSlice("icons"),
 		},
 		Cluster: config.ClusterConfig{
-			Key:            cmd.GetString("cluster-key"),
-			AdvertiseAddr:  cmd.GetString("cluster-advertise-addr"),
-			BindAddr:       cmd.GetString("cluster-bind-addr"),
-			DirectURL:      cmd.GetString("cluster-direct-url"),
-			Peers:          cmd.GetStringSlice("cluster-peer"),
-			AllowLeafNodes: cmd.GetBool("allow-leaf-nodes"),
-			MinClusterSize: cmd.GetInt("min-cluster-size"),
-			Compression:    cmd.GetBool("cluster-compression"),
-			TCPOnly:        cmd.GetBool("cluster-tcp-only"),
+			Key:                 cmd.GetString("cluster-key"),
+			AdvertiseAddr:       cmd.GetString("cluster-advertise-addr"),
+			BindAddr:            cmd.GetString("cluster-bind-addr"),
+			DirectURL:           cmd.GetString("cluster-direct-url"),
+			Peers:               cmd.GetStringSlice("cluster-peer"),
+			AllowLeafNodes:      cmd.GetBool("allow-leaf-nodes"),
+			MinClusterSize:      cmd.GetInt("min-cluster-size"),
+			ExpectedClusterSize: cmd.GetInt("expected-cluster-size"),
+			Compression:         cmd.GetBool("cluster-compression"),
+			TCPOnly:             cmd.GetBool("cluster-tcp-only"),
 		},
 		MySQL: config.MySQLConfig{
 			Enabled:               cmd.GetBool("mysql-enabled"),
@@ -2144,6 +2152,10 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 	// with the same key.
 	if serverCfg.EncryptionKey == "" {
 		log.Fatal("an encryption key is required (server.encrypt / --encrypt); all members of a zone must use the same encryption key")
+	}
+
+	if err := serverCfg.Cluster.ValidateSizes(); err != nil {
+		log.Fatal(err.Error())
 	}
 
 	return serverCfg

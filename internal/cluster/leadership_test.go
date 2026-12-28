@@ -50,8 +50,15 @@ func ownProcess(t *testing.T) bool {
 // address. Without clustered it has none, as a leaf node.
 func zoneServer(t *testing.T, minSize int, clustered bool) (*Cluster, string) {
 	t.Helper()
+	return sizedServer(t, minSize, 0, clustered)
+}
+
+// sizedServer is zoneServer for a zone with an expected number of servers.
+func sizedServer(t *testing.T, minSize, expected int, clustered bool) (*Cluster, string) {
+	t.Helper()
 	localVarCluster(t) // the test's configuration
 	config.GetServerConfig().Cluster.MinClusterSize = minSize
+	config.GetServerConfig().Cluster.ExpectedClusterSize = expected
 
 	prev := resourceLockWait
 	resourceLockWait = 500 * time.Millisecond
@@ -137,7 +144,7 @@ func TestLeaderAloneBelowMinSize(t *testing.T) {
 		t.Error("leader without the servers it needs")
 	}
 	refused(t, c, "a")
-	time.Sleep(1500 * time.Millisecond) // past the election's next check
+	time.Sleep(5 * time.Second) // past the 3 seconds in which no server leads after its start
 	if c.IsLeader() {
 		t.Error("leader after a while without the servers it needs")
 	}
@@ -255,16 +262,11 @@ func waitLock(t *testing.T, c *Cluster, id string) string {
 	return token
 }
 
-// lockedHere reports whether a server's local lock on an id is held, and how
-// many locks of the pool the server has.
-func lockedHere(c *Cluster, id string) (bool, int) {
-	c.resourceLocksMux.Lock()
-	rl := c.resourceLocks[id]
-	held := rl != nil && !rl.IsDeleted && rl.ExpiresAfter.After(time.Now())
-	c.resourceLocksMux.Unlock()
+// locksHere returns how many locks of the pool a server has.
+func locksHere(c *Cluster) int {
 	c.heldLocksMu.Lock()
 	defer c.heldLocksMu.Unlock()
-	return held, len(c.heldLocks)
+	return len(c.heldLocks)
 }
 
 // Of the operations on one server that want a lock at once, one gets it.
@@ -296,48 +298,11 @@ func TestLockOnceOnOneServer(t *testing.T) {
 	token := waitLock(t, c, "id")
 	c.UnlockResource("id", got[0]) // released before, and not this lock
 	refused(t, c, "id")
-	if held, pool := lockedHere(c, "id"); !held || pool != 1 {
-		t.Errorf("after a stale unlock: held here %v, %d of the pool's", held, pool)
+	if n := locksHere(c); n != 1 {
+		t.Errorf("%d locks after a stale unlock, want 1", n)
 	}
 	c.UnlockResource("id", token)
 	c.UnlockResource("id", waitLock(t, c, "id"))
-}
-
-// A lock the zone doesn't give is not left held on this server.
-func TestLockNotGivenLeavesNothing(t *testing.T) {
-	if !ownProcess(t) {
-		return
-	}
-	c, _ := zoneServer(t, 3, true)
-	startServer(t, c)
-	refused(t, c, "id")
-	if held, pool := lockedHere(c, "id"); held || pool != 0 {
-		t.Errorf("held here %v, %d of the pool's", held, pool)
-	}
-}
-
-// Nor is one that the zone can't be told is released.
-func TestUnlockWithoutThePool(t *testing.T) {
-	if !ownProcess(t) {
-		return
-	}
-	c, _ := zoneServer(t, 1, true)
-	startServer(t, c)
-	token := waitLock(t, c, "id")
-	if held, pool := lockedHere(c, "id"); !held || pool != 1 {
-		t.Fatalf("locked: held here %v, %d of the pool's", held, pool)
-	}
-	c.heldLocksMu.Lock()
-	lk := *c.heldLocks[token] // a copy, as a lock is released once
-	c.heldLocksMu.Unlock()
-	c.lockPool.Close()
-	if lk.Release() == nil {
-		t.Fatal("the pool still takes a release")
-	}
-	c.UnlockResource("id", token)
-	if held, pool := lockedHere(c, "id"); held || pool != 0 {
-		t.Errorf("held here %v, %d of the pool's", held, pool)
-	}
 }
 
 // poolToken returns the pool's own token for a lock a server holds.
@@ -347,33 +312,22 @@ func poolToken(c *Cluster, token string) lock.Token {
 	return c.heldLocks[token].Token()
 }
 
-// A lock released while the zone has no leader is released once it has one,
-// and not from under the operation that has it next.
+// A lock released while the zone has no leader is released once it has one, not
+// when it would have expired, and not from under the operation that has it next.
 func TestUnlockWithoutLeader(t *testing.T) {
 	if !ownProcess(t) {
 		return
 	}
-	prev := resourceUnlockWait
-	t.Cleanup(func() { resourceUnlockWait = prev })
-
 	leads, c, addr := twoServers(t, 2)
-	token, given := waitLock(t, c, "id"), waitLock(t, c, "given up")
+	token := waitLock(t, c, "id")
 	first := poolToken(c, token)
 	leads.Stop()
 	waitFor(t, "the zone to have no leader", func() bool { return !c.election.HasLeader() })
 
-	resourceUnlockWait = 300 * time.Millisecond
-	c.UnlockResource("given up", given)
-	waitFor(t, "the release to be given up", func() bool {
-		held, _ := lockedHere(c, "given up")
-		return !held
-	})
-
-	resourceUnlockWait = 10 * time.Minute // longer than the test may take
 	c.UnlockResource("id", token)
 	c.UnlockResource("id", token) // which is under way
-	if held, pool := lockedHere(c, "id"); !held || pool != 0 {
-		t.Fatalf("released without a leader: held here %v, %d of the pool's", held, pool)
+	if n := locksHere(c); n != 0 {
+		t.Errorf("%d locks after the release, want 0", n)
 	}
 	refused(t, c, "id")
 
@@ -391,7 +345,7 @@ func TestUnlockWithoutLeader(t *testing.T) {
 	if second == first {
 		t.Error("the next to have the lock was given the one being released")
 	}
-	time.Sleep(10 * resourceLockRetry) // for another try at the release
+	time.Sleep(2 * time.Second) // for another try at the release, made each second at least
 	waitFor(t, "the leader to say who has the lock", func() bool {
 		held, _, now, _, err := c.lockPool.Query("id")
 		if err == nil && (!held || now != second) {
@@ -404,4 +358,71 @@ func TestUnlockWithoutLeader(t *testing.T) {
 		held, _, _, _, err := c.lockPool.Query("id")
 		return !held && err == nil
 	})
+}
+
+// A zone of four that needs three has a leader, and gives locks, while three
+// are up and not while two are.
+func TestLeaderOfThreeInFour(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
+	servers := make([]*Cluster, 4)
+	addrs := make([]string, 4)
+	for i := range servers {
+		servers[i], addrs[i] = sizedServer(t, 3, 4, true)
+	}
+	e := servers[0].election
+	if e.MinClusterSize() != 3 || e.ExpectedClusterSize() != 4 || e.QuorumSize() != 3 {
+		t.Fatalf("the election has min %d, expected %d, quorum %d", e.MinClusterSize(), e.ExpectedClusterSize(), e.QuorumSize())
+	}
+	leaders := func(of []*Cluster) (n int) {
+		for _, c := range of {
+			if c.IsLeader() {
+				n++
+			}
+		}
+		return n
+	}
+	see := func(of []*Cluster, alive int) {
+		t.Helper()
+		waitFor(t, "the servers to see each other", func() bool {
+			return !slices.ContainsFunc(of, func(c *Cluster) bool { return c.gossipCluster.NumAliveNodes() != alive })
+		})
+	}
+
+	startServer(t, servers[0])
+	startServer(t, servers[1], addrs[0])
+	see(servers[:2], 2)
+	time.Sleep(5 * time.Second) // past the wait after a start
+	if leaders(servers) != 0 {
+		t.Error("two of four have a leader")
+	}
+	refused(t, servers[0], "id")
+
+	startServer(t, servers[2], addrs[0])
+	waitFor(t, "three to have a leader", func() bool { return leaders(servers[:3]) == 1 })
+	lockTurns(t, servers[1])
+
+	startServer(t, servers[3], addrs[0])
+	see(servers, 4)
+	// Two leave, the leader last
+	slices.SortStableFunc(servers, func(a, b *Cluster) int {
+		switch {
+		case a.IsLeader():
+			return 1
+		case b.IsLeader():
+			return -1
+		}
+		return 0
+	})
+	servers[0].Stop()
+	see(servers[1:], 3)
+	waitFor(t, "the three left to have a leader", func() bool { return leaders(servers[1:]) == 1 })
+	lockTurns(t, servers[1])
+	servers[3].Stop()
+	time.Sleep(5 * time.Second) // the leader's lease is 3 seconds
+	if leaders(servers) != 0 {
+		t.Error("the two left have a leader")
+	}
+	refused(t, servers[1], "id")
 }
