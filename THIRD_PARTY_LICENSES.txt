@@ -42,7 +42,7 @@ github.com/klauspost/compress/zstd/internal/xxhash,https://github.com/klauspost/
 github.com/kr/fs,https://github.com/kr/fs/blob/v0.1.0/LICENSE,BSD-3-Clause
 github.com/miekg/dns,https://github.com/miekg/dns/blob/v1.1.74/LICENSE,BSD-3-Clause
 github.com/paularlott/cli,https://github.com/paularlott/cli/blob/v0.10.3/LICENSE.txt,MIT
-github.com/paularlott/gossip,https://github.com/paularlott/gossip/blob/v0.32.0/LICENSE.txt,MIT
+github.com/paularlott/gossip,https://github.com/paularlott/gossip/blob/v0.32.1/LICENSE.txt,MIT
 github.com/paularlott/gossiper/client,Unknown,Unknown
 github.com/paularlott/jsonrpc,https://github.com/paularlott/jsonrpc/blob/v0.4.0/LICENSE.txt,MIT
 github.com/paularlott/lmchatkit,https://github.com/paularlott/lmchatkit/blob/v0.14.2/LICENSE.txt,MIT
