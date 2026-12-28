@@ -37,13 +37,17 @@ func newLostZone(t *testing.T) *lostZone {
 	return &lostZone{t: t, ctx: ctx, store: t.TempDir()}
 }
 
+// boot starts a clustered server that has another at the port peer, or no peers
+// when that is 0.
 func (z *lostZone) boot(name string, bind, peer int, args ...string) *harness.Server {
 	z.t.Helper()
+	if peer != 0 {
+		args = append([]string{"--cluster-peer", fmt.Sprintf("127.0.0.1:%d", peer)}, args...)
+	}
 	s, err := harness.StartServer(cfg, bins, name, append([]string{
 		"--cluster-key", "0123456789abcdef0123456789abcdef",
 		"--cluster-bind-addr", fmt.Sprintf("127.0.0.1:%d", bind),
 		"--cluster-advertise-addr", fmt.Sprintf("127.0.0.1:%d", bind),
-		"--cluster-peer", fmt.Sprintf("127.0.0.1:%d", peer),
 		"--files-path", filepath.Join(z.store, name),
 	}, args...)...)
 	if err != nil {
