@@ -284,8 +284,10 @@ func TestReleaseAndDestroy(t *testing.T) {
 	if replacements != 1 {
 		t.Fatalf("replacement members = %d, want 1", replacements)
 	}
-	if f.fc.startedTotal() < 1 {
-		t.Fatal("replacement should have been started")
+	for end := time.Now().Add(5 * time.Second); f.fc.startedTotal() < 1; time.Sleep(10 * time.Millisecond) { // in the background
+		if time.Now().After(end) {
+			t.Fatal("replacement should have been started")
+		}
 	}
 }
 
