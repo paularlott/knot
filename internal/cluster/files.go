@@ -13,9 +13,10 @@ import (
 	"github.com/paularlott/knot/internal/filestore"
 )
 
-// File storage replication: bucket and object records travel by gossip and
-// are reconciled by periodic anti-entropy; content is streamed directly from
-// a peer, never gossiped, to any server that does not hold it.
+// File storage replication: bucket and object records are sent to every file
+// server as they change and are reconciled by periodic anti-entropy; content is
+// streamed directly from a peer, never gossiped, to any server that does not
+// hold it.
 //
 // Anti-entropy compares bucket digests, paged; for a bucket that differs it
 // compares the bucket's digest slots and exchanges only the records of the
@@ -98,6 +99,7 @@ func (c *Cluster) initFiles() {
 	store.SetNodeId(c.gossipCluster.LocalNode().ID.String())
 	c.gossipCluster.LocalMetadata().SetString(filesMetadataKey, localFilesDomain())
 
+	// Older servers gossip their changes rather than send them to each server.
 	c.gossipCluster.HandleFunc(FilesUpdateMsg, c.handleFilesUpdate)
 	c.gossipCluster.HandleFuncWithReply(FilesDigestMsg, c.handleFilesDigest)
 	c.gossipCluster.HandleFuncWithReply(FilesSlotsMsg, c.handleFilesSlots)
@@ -187,11 +189,15 @@ func (c *Cluster) filesNodes() []*gossip.Node {
 
 // The Replicator methods below are only installed with a gossip cluster.
 
-// BroadcastFiles implements filestore.Replicator.
+// BroadcastFiles implements filestore.Replicator: the records are sent to each
+// other file server (see files_announce.go).
 func (c *Cluster) BroadcastFiles(buckets []*filestore.Bucket, objects []*filestore.Object) {
-	update := filesUpdate{Buckets: buckets, Objects: objects}
-	if err := c.gossipCluster.Send(FilesUpdateMsg, &update); err != nil {
-		c.logger.WithError(err).Debug("failed to gossip file update")
+	local := c.gossipCluster.LocalNode().ID
+	// A suspect node may well be there still.
+	for _, n := range c.gossipCluster.RoutableNodes() {
+		if n.ID != local && c.isFilesNode(n) {
+			c.announceFiles(n, buckets, objects)
+		}
 	}
 }
 

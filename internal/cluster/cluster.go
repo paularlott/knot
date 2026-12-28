@@ -33,6 +33,7 @@ import (
 
 type Cluster struct {
 	gossipCluster    *gossip.Cluster
+	announcer        announcer // file records waiting to be sent
 	config           *gossip.Config
 	leafSessionMux   sync.RWMutex
 	leafSessions     map[uuid.UUID]*leafSession
