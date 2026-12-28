@@ -9,6 +9,7 @@ type ClusterNodeInfo struct {
 	Id       string            `json:"id" msgpack:"id"`
 	Address  string            `json:"address" msgpack:"address"`
 	State    string            `json:"state" msgpack:"state"`
+	Leader   bool              `json:"leader" msgpack:"leader"` // of its zone
 	Metadata map[string]string `json:"metadata" msgpack:"metadata"`
 }
 

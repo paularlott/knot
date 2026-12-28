@@ -10748,6 +10748,9 @@ components:
           type: string
           enum: [Unknown, Alive, Suspect, Leaving, Dead, Removed, alive]
           description: The state of the cluster node. A server that is not in a cluster reports itself as `alive`, in lower case.
+        leader:
+          type: boolean
+          description: Whether the node is its zone's leader. No node of a zone is while the zone has no leader, nor is a server that is not in a cluster.
         metadata:
           type: object
           additionalProperties:

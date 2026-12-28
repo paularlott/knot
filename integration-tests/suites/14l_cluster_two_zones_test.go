@@ -120,6 +120,16 @@ func TestClusterTwoZones(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the second zone: %v", err)
 	}
+	// Every server shows both zones' leaders, the ones that lead by their logs.
+	show := func(when string, by []*zoneMember, leaderOne *zoneMember) {
+		t.Helper()
+		for _, s := range by {
+			if err := z.waitLeaders(s.u, map[string]string{cfg.Zone + "-one": leaderOne.id, cfg.Zone + "-two": leaderTwo.id}); err != nil {
+				t.Errorf("%s, on %s: %v", when, s.Name, err)
+			}
+		}
+	}
+	show("before the kill", servers, killed)
 	left := slices.DeleteFunc(slices.Clone(one), func(s *zoneMember) bool { return s == killed })
 	for _, s := range servers {
 		s.from = len(serverLog(s.Server, 0))
@@ -182,6 +192,10 @@ func TestClusterTwoZones(t *testing.T) {
 			t.Error("the second zone was asked for nothing while the first had no leader: too late for this to test anything")
 		}
 		t.Logf("%s was killed; %s led %v later", killed.Name, newLeader.Name, led.Sub(began).Round(time.Millisecond))
+	}
+
+	if errOne == nil {
+		show("after the kill", slices.Concat(left, two), newLeader)
 	}
 
 	// The second zone: it saw the server go, and nothing changed.

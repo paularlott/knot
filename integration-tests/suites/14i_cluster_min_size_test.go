@@ -43,11 +43,33 @@ func TestClusterMinSize(t *testing.T) {
 	if s.IsDeployed || s.IsPending {
 		t.Fatalf("refused a start, yet the space is running %v, pending %v", s.IsDeployed, s.IsPending)
 	}
+	if leaders, err := z.shownLeaders(a); err != nil || len(leaders) != 0 {
+		t.Fatalf("a server alone shows the leaders %v (%v), want none", leaders, err)
+	}
 
-	z.boot("minsizeb", portB, portA, "--min-cluster-size", "2")
-	z.nodeId(a, portB)
+	B := z.boot("minsizeb", portB, portA, "--min-cluster-size", "2")
+	idB := z.nodeId(a, portB)
 	if code, err := a.Client.StartSpace(z.ctx, space); err != nil {
 		t.Fatalf("start with both servers there: %v (status %d)", err, code)
 	}
 	harness.WaitForSpaceReady(t, A, a.Client, space)
+
+	// Both show the server that leads by its log
+	id := ""
+	if !waitForCond(30, func() bool {
+		switch leadsA, leadsB := leads(serverLog(A, 0)), leads(serverLog(B, 0)); {
+		case leadsA && !leadsB:
+			id = idA
+		case leadsB && !leadsA:
+			id = idB
+		}
+		return id != ""
+	}) {
+		t.Fatal("not one of the two servers leads")
+	}
+	for _, u := range []*harness.User{a, z.login(B)} {
+		if err := z.waitLeaders(u, map[string]string{cfg.Zone: id}); err != nil {
+			t.Error(err)
+		}
+	}
 }

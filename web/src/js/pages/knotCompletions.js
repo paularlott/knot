@@ -1516,7 +1516,7 @@ export const knotLibraries = [
       {
         "name": "cluster_info",
         "signature": "cluster_info()",
-        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, zone, hostname, allocated_spaces, running_spaces, runtimes, restricted, metadata. runtimes lists the runtimes the node offers, e.g. [\"docker\", \"kvm\"], as it gossips them; restricted lists the runtimes the node can run restricted spaces on, e.g. [\"docker\", \"kvm\"] on Linux or [\"apple\"] on macOS, empty when none",
+        "description": "List the cluster's server nodes (needs view cluster info): id, address, state, leader, zone, hostname, allocated_spaces, running_spaces, runtimes, restricted, metadata. leader is True for its zone's leader. runtimes lists the runtimes the node offers, e.g. [\"docker\", \"kvm\"], as it gossips them; restricted lists the runtimes the node can run restricted spaces on, e.g. [\"docker\", \"kvm\"] on Linux or [\"apple\"] on macOS, empty when none",
         "returns": "list of dicts"
       },
       {
