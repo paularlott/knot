@@ -309,7 +309,12 @@ func (d *EventDispatcher) isVisible(sink *model.EventSink, envelope *EventEnvelo
 	if sink.IsGlobalSink() {
 		return true
 	}
-	return sink.UserId == envelope.UserId
+	if sink.UserId != envelope.UserId {
+		return false
+	}
+	// A disabled user's sinks do nothing until they are enabled again
+	owner, err := database.GetInstance().GetUser(sink.UserId)
+	return err != nil || (owner.Active && !owner.IsDeleted)
 }
 
 func (d *EventDispatcher) getQueue(sinkId string) *sinkQueue {

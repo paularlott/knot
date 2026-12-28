@@ -8843,6 +8843,10 @@ paths:
       responses:
         "200":
           description: Pool updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolActionResponse"
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -8907,6 +8911,10 @@ paths:
       responses:
         "200":
           description: Pool target updated
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolActionResponse"
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -8933,6 +8941,10 @@ paths:
       responses:
         "200":
           description: Pool started
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PoolActionResponse"
         "400":
           $ref: "#/components/responses/bad-request"
         "401":
@@ -15541,7 +15553,14 @@ components:
           format: uuid
         message:
           type: string
-          description: Present when partial quota exhaustion occurred during creation.
+          description: Present when not all of the spaces were created, or not all of them can start for now, and why.
+
+    PoolActionResponse:
+      type: object
+      properties:
+        message:
+          type: string
+          description: Present when some of the pool's spaces can't start for now, with how many and why.
 
     FileGrant:
       type: object

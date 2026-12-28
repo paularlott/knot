@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"sync"
 	"time"
 
@@ -42,7 +43,6 @@ var (
 
 type stopListItem struct {
 	space        *model.Space
-	session      *Session
 	reason       string
 	templateName string
 }
@@ -305,7 +305,6 @@ func checkSchedules(ticks <-chan time.Time) {
 				if stopReason != "" {
 					sessionStopList = append(sessionStopList, &stopListItem{
 						space:        space,
-						session:      session,
 						reason:       stopReason,
 						templateName: template.Name,
 					})
@@ -313,13 +312,15 @@ func checkSchedules(ticks <-chan time.Time) {
 			}
 			sessionMutex.RUnlock()
 
+			sessionStopList = append(sessionStopList, disabledOwnersSpaces(sessionStopList)...)
+
 			// Stop sessions that need to be stopped
 			for _, item := range sessionStopList {
 				// Those before it may have taken minutes to stop
 				if now, err := db.GetSpace(item.space.Id); err != nil || now.UpdatedAt != item.space.UpdatedAt {
 					continue // the next check sees it as it is then
 				}
-				logger.Info("stopping session due to policy", "session_id", item.session.Id, "reason", item.reason)
+				logger.Info("stopping session due to policy", "session_id", item.space.Id, "reason", item.reason)
 				if err := service.GetContainerService().StopSpace(item.space); err != nil {
 					logger.WithError(err).Error("failed to stop space", "space_id", item.space.Id)
 					continue
@@ -354,7 +355,7 @@ func checkSchedules(ticks <-chan time.Time) {
 			varsVersion := ""
 			locksOut := false // the zone gives no locks, which each space would wait for
 			for _, space := range spaces {
-				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+				if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere || (space.Zone != "" && space.Zone != cfg.Zone) {
 					continue
 				}
 				if !space.IsDeleted && !space.IsDeployed {
@@ -377,32 +378,10 @@ func checkSchedules(ticks <-chan time.Time) {
 							continue
 						}
 
-						logger.Info("starting space  due to schedule", "space_id", space.Id)
-
 						user, err := db.GetUser(space.UserId)
 						if err != nil {
 							logger.WithError(err).Error("GetUser")
 							continue
-						}
-
-						if !cfg.LeafNode {
-							// Check the users quota has enough compute units
-							usage, err := database.GetUserUsage(user.Id, "")
-							if err != nil {
-								logger.WithError(err).Error("GetUserUsage")
-								continue
-							}
-
-							userQuota, err := database.GetUserQuota(user)
-							if err != nil {
-								logger.WithError(err).Error("GetUserQuota")
-								continue
-							}
-
-							if usage.ComputeUnits+template.ComputeUnits > userQuota.ComputeUnits {
-								logger.Warn("user  has insufficient compute units to start space", "username", user.Username, "space_name", space.Name)
-								continue
-							}
 						}
 
 						err = startScheduledSpace(space, template, user)
@@ -415,6 +394,14 @@ func checkSchedules(ticks <-chan time.Time) {
 							logger.Info("space not started, something else is starting or changing it; it is looked at again at the next check", "space_id", space.Id, "space_name", space.Name)
 							continue
 						}
+						var rule *service.StartRuleError
+						if errors.As(err, &rule) {
+							// Tried again at the next check, as the quota may allow it then
+							if scheduledStartsRuled.Record(space, template, err.Error()) {
+								logger.WithError(err).Warn("scheduled start not possible for now", "space_id", space.Id, "space_name", space.Name)
+							}
+							continue
+						}
 						if service.IsStartRefused(err) {
 							if scheduledStartRefusals.Record(space, template, varsVersion) {
 								logger.WithError(err).Warn("scheduled start refused; not retried until the template, the space, the template variables or a stack sibling change", "space_id", space.Id, "space_name", space.Name)
@@ -424,14 +411,58 @@ func checkSchedules(ticks <-chan time.Time) {
 				}
 			}
 			scheduledStartRefusals.Retain(stopped)
+			scheduledStartsRuled.Retain(stopped)
 		}
 	}()
+}
+
+// disabledOwnersSpaces lists the spaces that run here though their owner is disabled
+// or deleted, beside those in listed: one that was starting at that moment, or that
+// this server was cut off or down for.
+func disabledOwnersSpaces(listed []*stopListItem) []*stopListItem {
+	db := database.GetInstance()
+	spaces, err := db.GetSpaces()
+	if err != nil {
+		log.WithGroup("agent").WithError(err).Error("failed to get spaces")
+		return nil
+	}
+
+	var stop []*stopListItem
+	disabled := map[string]bool{} // by owner
+	for _, space := range spaces {
+		if !space.IsDeployed || space.IsPending || space.IsDeleting || space.IsDeleted ||
+			(space.Zone != "" && space.Zone != config.GetServerConfig().Zone) ||
+			slices.ContainsFunc(listed, func(item *stopListItem) bool { return item.space.Id == space.Id }) {
+			continue
+		}
+		if elsewhere, _ := service.ShouldForwardToNode(space.NodeId); elsewhere {
+			continue
+		}
+		if _, known := disabled[space.UserId]; !known {
+			var refused *service.StartRuleError
+			disabled[space.UserId] = errors.As(service.CheckStartOwner(space.UserId), &refused)
+		}
+		if !disabled[space.UserId] {
+			continue
+		}
+		if template, err := db.GetTemplate(space.TemplateId); err == nil && !template.IsManual() {
+			stop = append(stop, &stopListItem{space: space, reason: "disabled owner", templateName: template.Name})
+		}
+	}
+	return stop
 }
 
 // startScheduledSpace starts a space, unless it was changed since it was read:
 // someone else may have started, moved or deleted it. The next check sees it as
 // it is then. Without the lock it isn't started, and the error is the lock's.
 func startScheduledSpace(space *model.Space, template *model.Template, user *model.User) error {
+	release, err := service.ReserveStart(user, []*model.Space{space})
+	if err != nil {
+		return err
+	}
+	defer release()
+	scheduledStartsRuled.Forget(space.Id)
+
 	transport := service.GetTransport()
 	unlockToken, err := transport.LockResource(space.Id)
 	if err != nil {
@@ -442,6 +473,7 @@ func startScheduledSpace(space *model.Space, template *model.Template, user *mod
 	if now, err := database.GetInstance().GetSpace(space.Id); err != nil || now.UpdatedAt != space.UpdatedAt {
 		return nil
 	}
+	log.WithGroup("agent").Info("starting space due to schedule", "space_id", space.Id)
 	return service.GetContainerService().StartSpace(space, template, user)
 }
 

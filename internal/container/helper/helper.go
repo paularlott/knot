@@ -196,8 +196,11 @@ func (h *Helper) DeleteVolume(volume *model.Volume) error {
 func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *model.User) error {
 	// A restrictions block the space can't run with refuses the start,
 	// rather than running it as an ordinary space or failing in the
-	// platform.
-	if err := service.CheckStartRestrictions(space, template, user); err != nil {
+	// platform. So does an owner who is disabled, and a bridged KVM space
+	// with no IP: the address is baked into the VM's cloud-init network
+	// configuration. Blank IPs are creatable (stacks, pools) and startable
+	// only after being set via edit. NAT spaces DHCP and need no IP.
+	if err := service.CheckStart(space, template, user); err != nil {
 		startlog.Begin(space.Id, "Starting %s", space.Name)
 		startlog.Error(space.Id, "Couldn't start the space: %v", err)
 		clearPendingAfterRefusal(space)
@@ -205,15 +208,6 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	}
 
 	db := database.GetInstance()
-
-	// A bridged KVM space with no IP cannot boot: the address is baked
-	// into the VM's cloud-init network configuration. Blank IPs are
-	// creatable (stacks, pools) and startable only after being set via
-	// edit. NAT spaces DHCP and need no IP.
-	if err := service.CheckStartAddress(space, template); err != nil {
-		clearPendingAfterRefusal(space)
-		return err
-	}
 
 	// Mark the space as pending and save it. Its restrictions stay: they
 	// hold across restarts until lifted from outside the space.
@@ -340,6 +334,12 @@ func (h *Helper) StopSpace(space *model.Space) error {
 		return err
 	}
 
+	containerClient, err := h.createClientFor(template)
+	if err != nil {
+		log.WithError(err).Error("StopSpace: failed to create container client")
+		return err
+	}
+
 	// Mark the space as pending and save it
 	space.IsPending = true
 	space.UpdatedAt = hlc.Now()
@@ -351,12 +351,6 @@ func (h *Helper) StopSpace(space *model.Space) error {
 		transport.GossipSpace(space)
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
-
-	containerClient, err := h.createClientFor(template)
-	if err != nil {
-		log.WithError(err).Error("StopSpace: failed to create container client")
-		return err
-	}
 
 	// Run the shutdown script (bounded by ShutdownScriptTimeout so a hung agent
 	// script can't block the stop) while the agent is still alive, then tear down
@@ -401,9 +395,15 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 
 	// A start StartSpace would refuse refuses the restart before anything
 	// is stopped, rather than leaving the space stopped.
-	if err := service.CheckStartRestrictions(space, template, user); err != nil {
+	if err := service.CheckStart(space, template, user); err != nil {
 		startlog.Begin(space.Id, "Restarting %s", space.Name)
 		startlog.Error(space.Id, "Couldn't restart the space: %v", err)
+		return err
+	}
+
+	containerClient, err := h.createClientFor(template)
+	if err != nil {
+		log.WithError(err).Error("RestartSpace: failed to create container client")
 		return err
 	}
 
@@ -418,12 +418,6 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		transport.GossipSpace(space)
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
-
-	containerClient, err := h.createClientFor(template)
-	if err != nil {
-		log.WithError(err).Error("RestartSpace: failed to create container client")
-		return err
-	}
 
 	// Run the shutdown script (bounded by ShutdownScriptTimeout) while the agent
 	// is still alive, then tear down the job; DeleteSpaceJob's callback starts the

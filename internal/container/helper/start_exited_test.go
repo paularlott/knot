@@ -99,6 +99,9 @@ func newExitedTest(t *testing.T) *exitedTest {
 		template: map[string]*model.Template{},
 	}
 	db := database.GetInstance()
+	if err := db.SaveUser(&model.User{Id: "u", Username: "u", Email: "u@test.local", Active: true}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if err := db.SaveCfgValue(&model.CfgValue{Name: "node_id", Value: e.node}); err != nil {
 		t.Fatal(err)
 	}

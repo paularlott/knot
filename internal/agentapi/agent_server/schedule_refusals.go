@@ -7,3 +7,7 @@ import "github.com/paularlott/knot/internal/service"
 // minute: a refusal holds until the template, the space, the template
 // variables or, for a space in a stack, a stack sibling change.
 var scheduledStartRefusals service.StartRefusals
+
+// scheduledStartsRuled holds the spaces a rule keeps the schedule check from
+// starting for now (service.StartRuleError), to log it once.
+var scheduledStartsRuled service.StartRefusals

@@ -40,12 +40,13 @@ var SetSizeCmd = &cli.Command{
 			return err
 		}
 
-		_, err = client.SetPoolSize(context.Background(), poolName, desired)
+		response, _, err := client.SetPoolSize(context.Background(), poolName, desired)
 		if err != nil {
 			return fmt.Errorf("couldn't set the size of pool %q: %w", poolName, err)
 		}
 
 		fmt.Printf("Pool %q size set to %d.\n", poolName, desired)
+		printWarning(response.Message)
 		return nil
 	},
 }

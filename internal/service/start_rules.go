@@ -19,19 +19,49 @@ type StartRuleError struct {
 
 func (e *StartRuleError) Error() string { return e.Reason }
 
+// CheckStartOwner refuses to start a space of a user who is disabled or deleted.
+// The user is read again, as they may have been disabled since the caller did.
+func CheckStartOwner(userId string) error {
+	owner, err := database.GetInstance().GetUser(userId)
+	if err != nil {
+		return err
+	}
+	if !owner.Active || owner.IsDeleted {
+		return &StartRuleError{Status: http.StatusLocked, Reason: "the owner's account is disabled"}
+	}
+	return nil
+}
+
+// CheckStart refuses a start for what holds whenever a space is started, however
+// that is asked for: its template's restrictions block, its owner and its address.
+func CheckStart(space *model.Space, template *model.Template, user *model.User) error {
+	if err := CheckStartRestrictions(space, template, user); err != nil {
+		return err
+	}
+	if err := CheckStartOwner(space.UserId); err != nil {
+		return err
+	}
+	return CheckStartAddress(space, template)
+}
+
 // Spaces that are being started, by ID, until what they use shows on them.
 var (
 	startingMux sync.Mutex
 	starting    = map[string]int{}
 )
 
-// ReserveStart checks that a user's spaces may start together: their zone, the
-// owner's compute units, the schedules and what their servers need. One that runs,
-// as before a restart, keeps its units and isn't held to the schedule. Until release
-// is called the units of all of them count as used, for starts on this server.
+// ReserveStart checks that a user's spaces may start together: that the user isn't
+// disabled, their zone, the user's compute units, the schedules and what their servers
+// need. One that runs, as before a restart, keeps its units and isn't held to the
+// schedule. Until release is called the units of all of them count as used, for starts
+// on this server.
 func ReserveStart(user *model.User, spaces []*model.Space) (release func(), err error) {
 	db := database.GetInstance()
 	cfg := config.GetServerConfig()
+
+	if err := CheckStartOwner(user.Id); err != nil {
+		return nil, err
+	}
 
 	templates := make([]*model.Template, len(spaces))
 	stopped := false

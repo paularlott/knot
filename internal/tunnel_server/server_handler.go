@@ -187,6 +187,28 @@ func HandleTunnel(w http.ResponseWriter, r *http.Request) {
 
 	// Notify clients (the owning user's browser) that the tunnel list changed.
 	sse.PublishTunnelsChanged(user.Id)
+
+	// Disabled or deleted since the request began, but before it was in the map
+	if now, err := db.GetUser(user.Id); err == nil && now != nil && (!now.Active || now.IsDeleted) {
+		CloseUserTunnels(user.Id)
+	}
+}
+
+// CloseUserTunnels closes a user's tunnels on this server, as when they are
+// disabled. It doesn't wait.
+func CloseUserTunnels(userId string) {
+	tunnelMutex.RLock()
+	defer tunnelMutex.RUnlock()
+
+	for _, t := range tunnels {
+		if t.user.Id == userId {
+			go func() {
+				sendCloseRequest(t.muxSession)
+				t.muxSession.Close() // what tracks the closing does the rest
+				t.ws.Close()
+			}()
+		}
+	}
 }
 
 func CountUserTunnels(userId string) uint32 {

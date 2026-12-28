@@ -300,6 +300,18 @@ func (s *exitedStarter) step(ctx context.Context, spaceId string, start bool) (s
 		return space, state, false, err
 	}
 
+	if err := service.CheckStartOwner(space.UserId); err != nil {
+		var refused *service.StartRuleError
+		if !errors.As(err, &refused) {
+			return space, state, false, fmt.Errorf("getting the space's owner: %w", err)
+		}
+		log.WithGroup("server").Info("space was running before the restart but its owner is disabled, marking it stopped", "space_id", space.Id, "space_name", space.Name)
+		if err := spaceutil.MarkOldSpaceStopped(space); err != nil {
+			log.WithGroup("server").WithError(err).Error("failed to mark space stopped", "space_id", space.Id)
+		}
+		return nil, state, false, nil
+	}
+
 	log.WithGroup("server").Info("starting a space that was running before the restart", "space_id", space.Id, "space_name", space.Name)
 	startlog.Begin(space.Id, "Starting %s again after a restart of the server", space.Name)
 	startCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)

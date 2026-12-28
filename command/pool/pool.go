@@ -1,6 +1,8 @@
 package command_pool
 
 import (
+	"fmt"
+
 	"github.com/paularlott/cli"
 	"github.com/paularlott/knot/internal/config"
 )
@@ -53,4 +55,11 @@ var PoolCmd = &cli.Command{
 		ReleaseCmd,
 		LeasesCmd,
 	},
+}
+
+// printWarning says what the server can't do for now of what it was asked.
+func printWarning(message string) {
+	if message != "" {
+		fmt.Println("Warning:", message)
+	}
 }

@@ -135,6 +135,12 @@ type PoolCreateResponse struct {
 	Message string `json:"message,omitempty" msgpack:"message,omitempty"`
 }
 
+// PoolActionResponse answers a start, a change of size or another change of a
+// pool: the message says what of it can't be done for now, if anything.
+type PoolActionResponse struct {
+	Message string `json:"message,omitempty" msgpack:"message,omitempty"`
+}
+
 func (c *ApiClient) GetPool(ctx context.Context, idOrName string) (*PoolInfo, int, error) {
 	response := &PoolInfo{}
 	code, err := c.httpClient.Get(ctx, "/api/pools/"+idOrName, response)
@@ -165,12 +171,16 @@ func (c *ApiClient) DeletePool(ctx context.Context, idOrName string) (int, error
 	return c.httpClient.Delete(ctx, "/api/pools/"+idOrName, nil, nil, 200)
 }
 
-func (c *ApiClient) SetPoolSize(ctx context.Context, idOrName string, desiredCount int) (int, error) {
-	return c.httpClient.Post(ctx, "/api/pools/"+idOrName+"/size", &PoolSetSizeRequest{DesiredCount: desiredCount}, nil, 200)
+func (c *ApiClient) SetPoolSize(ctx context.Context, idOrName string, desiredCount int) (*PoolActionResponse, int, error) {
+	response := &PoolActionResponse{}
+	code, err := c.httpClient.Post(ctx, "/api/pools/"+idOrName+"/size", &PoolSetSizeRequest{DesiredCount: desiredCount}, response, 200)
+	return response, code, err
 }
 
-func (c *ApiClient) StartPool(ctx context.Context, idOrName string) (int, error) {
-	return c.httpClient.Post(ctx, "/api/pools/"+idOrName+"/start", nil, nil, 200)
+func (c *ApiClient) StartPool(ctx context.Context, idOrName string) (*PoolActionResponse, int, error) {
+	response := &PoolActionResponse{}
+	code, err := c.httpClient.Post(ctx, "/api/pools/"+idOrName+"/start", nil, response, 200)
+	return response, code, err
 }
 
 func (c *ApiClient) StopPool(ctx context.Context, idOrName string) (int, error) {

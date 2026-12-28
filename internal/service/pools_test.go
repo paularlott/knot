@@ -40,8 +40,9 @@ func ordinalOf(t *testing.T, poolName string, space *model.Space) int {
 // run's pools and spaces.
 func newPoolTestUser(id string) *model.User {
 	return &model.User{
-		Id:    id + "-" + uuid.NewString()[:8],
-		Roles: []string{model.RoleAdminUUID},
+		Id:     id + "-" + uuid.NewString()[:8],
+		Active: true,
+		Roles:  []string{model.RoleAdminUUID},
 	}
 }
 

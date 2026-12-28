@@ -115,6 +115,7 @@ var CreateCmd = &cli.Command{
 			state = "started"
 		}
 		fmt.Printf("Pool %q %s with %d space(s), ID: %s\n", poolName, state, count, response.Id)
+		printWarning(response.Message)
 		if leaseTime != 0 {
 			fmt.Println("Leases enabled: use 'knot pool acquire " + poolName + "' to check out a member.")
 		}

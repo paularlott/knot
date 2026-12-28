@@ -59,6 +59,10 @@ func HandleCreatePool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	pool.CustomFields = customFields
+	shortfall := ""
+	if pool.Active {
+		shortfall = service.GetPoolService().StartShortfall(pool, pool.DesiredCount)
+	}
 	if err := service.GetPoolService().Create(pool, user); err != nil {
 		// Creation can partially succeed (definition saved, a member failed).
 		// Distinguish that from plain rejection — e.g. a bridged KVM
@@ -71,7 +75,7 @@ func HandleCreatePool(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	rest.WriteResponse(http.StatusCreated, w, r, apiclient.PoolCreateResponse{Status: true, Id: pool.Id})
+	rest.WriteResponse(http.StatusCreated, w, r, apiclient.PoolCreateResponse{Status: true, Id: pool.Id, Message: shortfall})
 }
 
 func HandleUpdatePool(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +112,18 @@ func HandleUpdatePool(w http.ResponseWriter, r *http.Request) {
 			rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 			return
 		}
+	}
+
+	shortfall := ""
+	desired, active := pool.DesiredCount, pool.Active
+	if request.DesiredCount != nil {
+		desired = *request.DesiredCount
+	}
+	if request.Active != nil {
+		active = *request.Active
+	}
+	if active && (!pool.Active || desired != pool.DesiredCount) {
+		shortfall = service.GetPoolService().StartShortfall(pool, desired)
 	}
 
 	if request.DesiredCount != nil && *request.DesiredCount != pool.DesiredCount {
@@ -163,7 +179,7 @@ func HandleUpdatePool(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.WriteHeader(http.StatusOK)
+	rest.WriteResponse(http.StatusOK, w, r, apiclient.PoolActionResponse{Message: shortfall})
 }
 
 // poolCustomFields validates the custom field values for a pool's members
@@ -254,11 +270,15 @@ func HandleSetPoolSize(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
+	shortfall := ""
+	if pool.Active {
+		shortfall = service.GetPoolService().StartShortfall(pool, request.DesiredCount)
+	}
 	if err := service.GetPoolService().SetSize(pool, request.DesiredCount, user); err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	rest.WriteResponse(http.StatusOK, w, r, apiclient.PoolActionResponse{Message: shortfall})
 }
 
 func HandlePoolStart(w http.ResponseWriter, r *http.Request) {
@@ -268,11 +288,12 @@ func HandlePoolStart(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusNotFound, w, r, ErrorResponse{Error: "Pool not found"})
 		return
 	}
+	shortfall := service.GetPoolService().StartShortfall(pool, pool.DesiredCount)
 	if err := service.GetPoolService().Start(pool, user); err != nil {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	w.WriteHeader(http.StatusOK)
+	rest.WriteResponse(http.StatusOK, w, r, apiclient.PoolActionResponse{Message: shortfall})
 }
 
 func HandlePoolStop(w http.ResponseWriter, r *http.Request) {

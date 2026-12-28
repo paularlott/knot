@@ -448,7 +448,10 @@ func testSharedURLStackAndPool(t *testing.T, s *harness.Server, admin *harness.U
 	running(true, members)
 	do("stop pool", c.StopPool, pool)
 	running(false, members)
-	do("start pool", c.StartPool, pool)
+	do("start pool", func(ctx context.Context, pool string) (int, error) {
+		_, code, err := c.StartPool(ctx, pool)
+		return code, err
+	}, pool)
 	running(true, members)
 	do("stop pool to delete it", c.StopPool, pool)
 	running(false, members)

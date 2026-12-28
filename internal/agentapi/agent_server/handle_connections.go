@@ -112,7 +112,7 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 
 	// Check the version of the agent
 	if !compareVersionMajorMinor(registerMsg.Version, build.Version) {
-		// A restart whose start would be refused (service.IsStartRefused)
+		// A restart whose start would be refused (versionRestartRefusal)
 		// would leave the agent frozen and the space as it is, so the
 		// agent registers as it is instead, and the refusal is logged.
 		if refusal := versionRestartRefusal(space); refusal != nil {
@@ -881,7 +881,7 @@ func handleEvent(stream net.Conn, session *Session) {
 }
 
 // versionRestartRefusal returns the refusal a restart of the space would
-// meet (service.CheckStartRestrictions), or nil.
+// meet (service.CheckStart), or nil.
 func versionRestartRefusal(space *model.Space) error {
 	db := database.GetInstance()
 	template, err := db.GetTemplate(space.TemplateId)
@@ -892,7 +892,7 @@ func versionRestartRefusal(space *model.Space) error {
 	if err != nil {
 		user = nil
 	}
-	return service.CheckStartRestrictions(space, template, user)
+	return service.CheckStart(space, template, user)
 }
 
 func deltaCounter(current, previous uint64) uint64 {

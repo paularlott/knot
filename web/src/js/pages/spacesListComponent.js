@@ -708,6 +708,10 @@ window.spacesListComponent = function (
         if (response.status === 200) {
           const labels = { start: "starting", stop: "stopping" };
           window.knotAnnounce?.(`Pool ${pool.name} ${labels[action] || action}`);
+          const data = await response.json().catch(() => ({}));
+          if (data.message) {
+            this.$dispatch("show-alert", { msg: data.message, type: "warning" });
+          }
           await this.getPools();
         } else {
           const data = await response.json().catch(() => ({}));
@@ -735,9 +739,10 @@ window.spacesListComponent = function (
           body: JSON.stringify({ desired_count: desired }),
         });
         if (response.status === 200) {
+          const data = await response.json().catch(() => ({}));
           this.$dispatch("show-alert", {
-            msg: "Pool size target updated",
-            type: "success",
+            msg: data.message || "Pool size target updated",
+            type: data.message ? "warning" : "success",
           });
           await this.getPools();
         } else {

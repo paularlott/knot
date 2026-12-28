@@ -29,12 +29,13 @@ var StartCmd = &cli.Command{
 			return err
 		}
 
-		_, err = client.StartPool(context.Background(), poolName)
+		response, _, err := client.StartPool(context.Background(), poolName)
 		if err != nil {
 			return fmt.Errorf("couldn't start pool %q: %w", poolName, err)
 		}
 
 		fmt.Println("Pool started:", poolName)
+		printWarning(response.Message)
 		return nil
 	},
 }

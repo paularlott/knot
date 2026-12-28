@@ -1116,6 +1116,72 @@ func (s *PoolService) Start(pool *model.PoolDefinition, user *model.User) error 
 	return nil
 }
 
+// StartShortfall says how many of a pool's spaces can't start for now, and why, if
+// it is to run the desired number, or "" if all can. It is an estimate for whoever
+// asks for them, made before they start in the background.
+func (s *PoolService) StartShortfall(pool *model.PoolDefinition, desired int) string {
+	db := database.GetInstance()
+	owner, err := db.GetUser(pool.CreatedUserId)
+	if err != nil {
+		return ""
+	}
+	template, err := db.GetTemplate(pool.TemplateId)
+	if err != nil {
+		return ""
+	}
+	spaces, err := db.GetSpaces()
+	if err != nil {
+		return ""
+	}
+	members := poolMembers(pool, spaces)
+	missing := desired // to be started, some of which are to be created first
+	for _, sp := range members {
+		if startsAgain(sp) {
+			missing--
+		}
+	}
+	create := desired - len(members)
+
+	refused, reason := 0, ""
+	refuse := func(n int, why string) {
+		if n > refused {
+			refused, reason = n, why
+		}
+	}
+	// fits refuses those of n that a quota has no room for
+	fits := func(n int, quota, used, each uint32, why string) {
+		if quota > 0 && each > 0 {
+			refuse(n-int((quota-min(used, quota))/each), why)
+		}
+	}
+	if err := CheckStartOwner(owner.Id); err != nil {
+		refuse(missing, err.Error())
+	}
+	if err := CheckStartRestrictions(nil, template, owner); err != nil {
+		refuse(missing, err.Error())
+	}
+	if !template.AllowedBySchedule() {
+		refuse(missing, "outside of schedule")
+	}
+	if !config.GetServerConfig().LeafNode {
+		usage, err := database.GetUserUsage(owner.Id, "")
+		if err != nil {
+			return ""
+		}
+		quota, err := database.GetUserQuota(owner)
+		if err != nil {
+			return ""
+		}
+		fits(missing, quota.ComputeUnits, usage.ComputeUnits, template.ComputeUnits, "compute unit quota exceeded")
+		fits(create, quota.MaxSpaces, uint32(usage.NumberSpaces), 1, "space quota exceeded")
+		fits(create, quota.StorageUnits, usage.StorageUnits, template.StorageUnits, "storage unit quota exceeded")
+	}
+	if refused == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%d of the pool's %d spaces can't start for now: %s", refused, desired, reason)
+}
+
 func (s *PoolService) Stop(pool *model.PoolDefinition, user *model.User) error {
 	// A stop drains and stops every member, which would yank it from under
 	// the lease holder; require leases to be ended first.
@@ -1415,6 +1481,10 @@ func (s *PoolService) reconcile(pool *model.PoolDefinition, members []*model.Spa
 
 	user, err := database.GetInstance().GetUser(pool.CreatedUserId)
 	if err != nil || user == nil {
+		return
+	}
+	// A disabled user's pool waits as it is until they are enabled again
+	if CheckStartOwner(user.Id) != nil {
 		return
 	}
 
