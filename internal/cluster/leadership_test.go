@@ -176,18 +176,23 @@ func TestLeaderWithoutPeers(t *testing.T) {
 	if !ownProcess(t) {
 		return
 	}
-	for _, listed := range []bool{false, true} {
-		c, addr := zoneServer(t, 1, true)
-		var peers []string
-		if listed {
-			peers = []string{addr}
-		}
-		if err := c.Start(peers, "", ""); err != nil {
+	none, _ := zoneServer(t, 1, true)
+	itself, addr := zoneServer(t, 1, true)
+	for _, s := range []struct {
+		c     *Cluster
+		peers []string
+	}{{none, nil}, {itself, []string{addr}}} {
+		if err := s.c.Start(s.peers, "", ""); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(c.Stop)
+		t.Cleanup(s.c.Stop)
+	}
+	for _, c := range []*Cluster{none, itself} {
 		waitFor(t, "a leader", c.IsLeader)
 		lockTurns(t, c)
+		if n := c.gossipCluster.NumAliveNodes(); n != 1 {
+			t.Errorf("a cluster of %d servers, want 1", n)
+		}
 	}
 }
 
