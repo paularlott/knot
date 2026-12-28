@@ -421,9 +421,12 @@ func (c *Cluster) Start(peers []string, originServer string, originToken string)
 
 		c.hasPeers = hasOtherPeers(peers, c.config.AdvertiseAddr)
 
-		// Join the initial peers
-		if err := c.gossipCluster.Join(peers); err != nil {
-			c.logger.WithError(err).Fatal("failed to join cluster")
+		// Join the initial peers. Join fails when there are none but this server,
+		// which is then a cluster of one, until another that lists it joins it.
+		if c.hasPeers {
+			if err := c.gossipCluster.Join(peers); err != nil {
+				c.logger.WithError(err).Fatal("failed to join cluster")
+			}
 		}
 
 		// If the cluster is bigger than us then trigger a full state sync

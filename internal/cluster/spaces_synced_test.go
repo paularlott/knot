@@ -84,6 +84,7 @@ func TestHasOtherPeers(t *testing.T) {
 		{"https://a.test/cluster", []string{"https://a.test"}, false},
 		{"https://a.test/cluster", []string{"https://a.test/cluster", "https://b.test/cluster"}, true},
 		{"https://a.test:1/cluster", []string{"https://a.test:2/cluster"}, true},
+		{"https://10.0.0.1:1/cluster", []string{"10.0.0.1:1"}, true}, // not a URL: an error, not itself
 	} {
 		if got := hasOtherPeers(tc.peers, tc.self); got != tc.want {
 			t.Errorf("%s with peers %v: %v", tc.self, tc.peers, got)
