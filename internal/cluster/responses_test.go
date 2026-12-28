@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,9 @@ func responsesCluster(t *testing.T) *Cluster {
 	t.Helper()
 	prev := config.GetServerConfig()
 	config.SetServerConfig(&config.ServerConfig{BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}})
-	t.Cleanup(func() { config.SetServerConfig(prev) })
+	if os.Getenv(ownProcessEnv) == "" { // where servers' goroutines read it to the end
+		t.Cleanup(func() { config.SetServerConfig(prev) })
+	}
 	return &Cluster{logger: log.WithGroup("cluster")}
 }
 

@@ -19,19 +19,21 @@ import (
 	"github.com/paularlott/knot/internal/service"
 )
 
+// ownProcessEnv is set in a process that ownProcess has started.
+const ownProcessEnv = "KNOT_TEST_OWN_PROCESS"
+
 // ownProcess reports whether the test has a process to itself, and if not runs
 // it in one: NewCluster leaves goroutines that go on reading the configuration,
 // which the package's other tests replace.
 func ownProcess(t *testing.T) bool {
 	t.Helper()
-	const env = "KNOT_TEST_OWN_PROCESS"
-	if os.Getenv(env) != "" {
+	if os.Getenv(ownProcessEnv) != "" {
 		return true
 	}
 	t.Parallel()
 	for try := 1; ; try++ {
 		cmd := exec.Command(os.Args[0], "-test.run=^"+t.Name()+"$", "-test.v")
-		cmd.Env = append(os.Environ(), env+"=1", "PATH=/usr/bin:/bin") // which has no container runtime to look for
+		cmd.Env = append(os.Environ(), ownProcessEnv+"=1", "PATH=/usr/bin:/bin") // which has no container runtime to look for
 		out, err := cmd.CombinedOutput()
 		if err == nil {
 			return false

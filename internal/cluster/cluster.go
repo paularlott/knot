@@ -42,6 +42,7 @@ type Cluster struct {
 	spaceCleanupMux  sync.Mutex
 	spaceCleanupBusy map[string]bool
 	spaceCleanupQ    chan *spaceCleanupTask
+	endpointsMux     sync.RWMutex // for the two below
 	agentEndpoints   []string
 	tunnelServers    []string
 	sessionGossip    bool
@@ -351,6 +352,10 @@ func NewCluster(
 
 func (c *Cluster) trackClusterEndpoints() {
 	cfg := config.GetServerConfig()
+
+	// gossip calls this from several goroutines: the nodes are looked up under
+	// the lock too, so that what is kept is never older than what it replaces.
+	c.endpointsMux.Lock()
 	nodes := c.gossipCluster.AliveNodes()
 	endPoints := []string{}
 	tunnelServers := []string{}
@@ -366,6 +371,7 @@ func (c *Cluster) trackClusterEndpoints() {
 	}
 	c.agentEndpoints = endPoints
 	c.tunnelServers = tunnelServers
+	c.endpointsMux.Unlock()
 }
 
 // sendToZoneMembers sends a gossip message to every alive node in the same zone.
@@ -577,10 +583,14 @@ func (c *Cluster) CalcLeafPayloadSize(totalNodes int) int {
 }
 
 func (c *Cluster) GetAgentEndpoints() []string {
+	c.endpointsMux.RLock()
+	defer c.endpointsMux.RUnlock()
 	return c.agentEndpoints
 }
 
 func (c *Cluster) GetTunnelServers() []string {
+	c.endpointsMux.RLock()
+	defer c.endpointsMux.RUnlock()
 	return c.tunnelServers
 }
 
