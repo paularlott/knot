@@ -528,6 +528,7 @@ func objectResponse(o *filestore.Object) apiclient.FileObjectInfo {
 		ContentType: o.ContentType,
 		ModifiedAt:  modified,
 		ChangedAt:   o.ModifiedAt,
+		Version:     uint64(o.UpdatedAt),
 		Meta:        o.Meta,
 	}
 }
@@ -640,6 +641,10 @@ func HandleGetFileObject(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 
 	setObjectHeaders(w, o)
+	// ServeContent compares If-Match with the ETag alone.
+	if im := r.Header.Get("If-Match"); im != "" {
+		r.Header.Set("If-Match", strings.ReplaceAll(im, `"`+o.VersionTag()+`"`, `"`+o.ETag+`"`))
+	}
 	http.ServeContent(w, r, "", o.ModifiedAt, f)
 }
 

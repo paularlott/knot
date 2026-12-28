@@ -15752,7 +15752,13 @@ components:
         changed_at:
           type: string
           format: date-time
-          description: When this version of the file was saved, its content or metadata changed. Unlike `modified_at`, never a time a client gave.
+          description: When this version of the file was saved, its content or metadata changed. Unlike `modified_at`, never a time a client gave. A copy that keeps the metadata, or a move, keeps it too.
+        version:
+          type: string
+          description: |
+            The file's version, a whole number that is greater after every change to the file, its
+            content put back as it was included, and the same on every server. `If-Match` takes
+            `<etag>@<version>` in place of the ETag, for a change made only to this very version.
         meta:
           type: object
           additionalProperties:

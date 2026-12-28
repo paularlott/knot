@@ -31,7 +31,9 @@ import (
 // remembered with its size and modification time, so an unchanged file is
 // never read again. Two ways, the state both sides last agreed on (the base)
 // is what tells a file changed on one side from one changed on the other, a
-// deletion from a creation, and a conflict from either.
+// deletion from a creation, and a conflict from either. A file deleted here
+// and since saved again in the bucket with the content it had was put back by
+// someone, and is kept.
 
 type syncMode int
 
@@ -78,6 +80,7 @@ type remoteFile struct {
 	size     int64
 	sha      string
 	etag     string
+	version  uint64 // greater with every change to it, 0 when the server does not say
 	modified time.Time
 	mode     os.FileMode // permission bits kept with it, 0 when none
 	link     bool        // a symbolic link, its target the content
@@ -413,6 +416,14 @@ func (s *syncer) loadRemote(ctx context.Context, feed bool) error {
 	return nil
 }
 
+// tag is the ETag that only this very version of the file meets, which two ways
+// a file is replaced or deleted by: one with the same content may have been put
+// back since, and is looked at first.
+func (r *remoteFile) tag() string {
+	o := apiclient.FileObjectInfo{ETag: r.etag, Version: r.version}
+	return o.VersionTag()
+}
+
 func fromInfo(o apiclient.FileObjectInfo, prefix string) *remoteFile {
 	return &remoteFile{
 		key:      o.Key,
@@ -420,6 +431,7 @@ func fromInfo(o apiclient.FileObjectInfo, prefix string) *remoteFile {
 		size:     o.Size,
 		sha:      o.SHA256,
 		etag:     o.ETag,
+		version:  o.Version,
 		modified: o.ModifiedAt,
 		mode:     remoteMode(o.Meta),
 		link:     isLinkMeta(o.Meta),
@@ -917,10 +929,10 @@ func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
 		return actConflict
 	case l == nil:
 		// Deleted here. Another the file system takes for it was not.
-		if remoteIsBase && r.key == b.Key {
+		if remoteIsBase && r.key == b.Key && !s.savedAgain(r, b) {
 			return s.gone(&s.there, b)
 		}
-		return actDownload // changed there since: the change wins
+		return actDownload // changed or put back there since: that wins
 	case r == nil:
 		// Deleted there.
 		if localIsBase {
@@ -943,6 +955,24 @@ func (s *syncer) planTwoWay(l *localFile, r *remoteFile, b *baseEntry) actKind {
 		return actUpload
 	}
 	return actConflict
+}
+
+// savedAgain reports whether the bucket's file, deleted here and with the
+// content of the base, is a later version: someone put it back, or saved it as
+// it was, which looks the same. A change to its mode alone is not, nor a
+// version from before the base, as a server can show that has yet to hear of
+// the last changes.
+func (s *syncer) savedAgain(r *remoteFile, b *baseEntry) bool {
+	// One held back is waited for, and is as it was once it is put back.
+	if b.Version == 0 || r.version <= b.Version || b.Held {
+		return false
+	}
+	// Its mode alone changed when that differs and the time is as it was, the
+	// usual mode aside: a tool that sends the time and no mode gives that to
+	// what it puts back. While a change sent had no answer, nothing is sure.
+	mode := uint32(r.mode)
+	chmod := mode != 0 && b.Mode != 0 && mode != b.Mode && mode != 0o644 && sameTime(b.LocalMtime, r)
+	return !chmod || s.sent[s.identity(r.rel)] != nil
 }
 
 // planModeTwoWay decides where a file's mode goes when both sides hold the
@@ -1267,7 +1297,7 @@ func (s *syncer) agree(id string, l *localFile, r *remoteFile) {
 	if b := s.base[id]; b != nil && b.SHA == r.sha {
 		filled = b.Filled
 	}
-	s.base[id] = &baseEntry{Key: r.key, SHA: r.sha, Size: r.size, LocalSize: l.size, LocalMtime: l.mtime.UnixNano(), LocalIno: l.stamp.ino, LocalCtime: l.stamp.ctime, Mode: uint32(l.mode), Filled: filled}
+	s.base[id] = &baseEntry{Key: r.key, SHA: r.sha, Version: r.version, LocalSize: l.size, LocalMtime: l.mtime.UnixNano(), LocalIno: l.stamp.ino, LocalCtime: l.stamp.ctime, Mode: uint32(l.mode), Filled: filled}
 	s.baseDirt = true
 }
 
@@ -1358,7 +1388,7 @@ func (s *syncer) upload(ctx context.Context, a action) error {
 	ifMatch, ifAbsent := "", false
 	if s.opt.mode == modeTwoWay {
 		if a.r != nil {
-			ifMatch = a.r.etag
+			ifMatch = a.r.tag()
 		} else {
 			ifAbsent = true
 		}
@@ -1543,7 +1573,10 @@ func (s *syncer) download(ctx context.Context, a action) error {
 		return nil
 	}
 	placing := false
-	n, err := fetchFile(ctx, s.client, s.opt.bucket, r.key, local, func() bool {
+	n, err := fetchFile(ctx, s.client, s.opt.bucket, r.key, local, func(got *apiclient.FileObjectInfo) bool {
+		if got.SHA256 != "" && got.SHA256 != r.sha {
+			r = fromInfo(*got, s.opt.prefix) // replaced there since the pass looked
+		}
 		s.placing.Lock()
 		placing = true
 		return s.checkRoot() == nil && (a.l != nil || !s.clashes(rel)) && s.unchangedSince(rel, a.l)
@@ -1567,8 +1600,9 @@ func (s *syncer) download(ctx context.Context, a action) error {
 	if l == nil {
 		return nil
 	}
-	l.sha = r.sha
 	s.mu.Lock()
+	s.remote[a.id] = r
+	l.sha = r.sha
 	s.hashes[rel] = hashed{size: l.size, mtime: l.mtime, stamp: l.stamp, sha: r.sha}
 	s.hashDirt = true
 	s.local[a.id] = l
@@ -1636,9 +1670,13 @@ func (s *syncer) deleteRemote(ctx context.Context, a action) error {
 	// Only the version the pass looked at is deleted: one changed in the
 	// bucket since is left for the next pass, where the change wins.
 	s.sending(a.id, sentChange{key: a.r.key, deleted: true})
+	tag := a.r.etag
+	if s.opt.mode == modeTwoWay {
+		tag = a.r.tag()
+	}
 	var err error
-	if a.r.etag != "" {
-		err = s.client.DeleteFileObjectIfMatch(ctx, s.opt.bucket, a.r.key, a.r.etag)
+	if tag != "" {
+		err = s.client.DeleteFileObjectIfMatch(ctx, s.opt.bucket, a.r.key, tag)
 	} else {
 		err = s.client.DeleteFileObject(ctx, s.opt.bucket, a.r.key)
 	}
@@ -1671,7 +1709,7 @@ func (s *syncer) deleteRemote(ctx context.Context, a action) error {
 func (s *syncer) conflict(ctx context.Context, a action) error {
 	s.count(func(c *passCounts) { c.conflicts++ })
 	rel := a.l.rel
-	aside := conflictName(rel, time.Now())
+	aside := s.freeConflictName(rel)
 	if s.opt.dryRun {
 		s.log.Warn("conflict: changed on both sides; the local version would be kept beside it", "file", rel, "local_version", aside)
 		return nil
@@ -1729,6 +1767,21 @@ func conflictName(rel string, at time.Time) string {
 	}
 	stem := strings.TrimSuffix(file, ext)
 	return dir + stem + ".conflict-" + host + "-" + at.Format("20060102-150405") + ext
+}
+
+// freeConflictName is a conflictName neither side has a file under: a file can
+// be in conflict again within the second, and the next second's is as good.
+func (s *syncer) freeConflictName(rel string) string {
+	for at := time.Now(); ; at = at.Add(time.Second) {
+		name := conflictName(rel, at)
+		id := s.identity(name)
+		s.mu.Lock()
+		taken := s.local[id] != nil || s.remote[id] != nil
+		s.mu.Unlock()
+		if _, err := os.Lstat(filepath.Join(s.opt.dir, filepath.FromSlash(name))); !taken && err != nil {
+			return name
+		}
+	}
 }
 
 func (s *syncer) count(f func(*passCounts)) {

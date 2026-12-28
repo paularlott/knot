@@ -183,7 +183,7 @@ func TestSyncTwoWayForgetsSnapshots(t *testing.T) {
 			e.LocalSize, e.LocalMtime = l.Size(), l.ModTime().UnixNano()
 		}
 		if r, err := client.HeadFileObject(context.Background(), "sync-test", rel); err == nil {
-			e.SHA, e.Size = r.SHA256, r.Size
+			e.SHA = r.SHA256
 		}
 		s.base[rel] = e
 		s.base[filepath.ToSlash(filepath.Dir(rel))+"/"] = &baseEntry{Key: filepath.ToSlash(filepath.Dir(rel)) + "/", Mode: 0o755}

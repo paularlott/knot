@@ -277,6 +277,42 @@ func TestFileStatAndPatchHandlers(t *testing.T) {
 	refusedUnread("576460752303423488", "", http.StatusBadRequest)
 	refusedUnread("13", file.ETag, http.StatusPreconditionFailed)
 
+	// If-Match may name the version too, which the same content put back
+	// does not have.
+	old := put("dir/file.txt", "again", nil)
+	file = put("dir/file.txt", "again", nil)
+	if old.ETag != file.ETag || old.VersionTag() == file.VersionTag() {
+		t.Fatalf("put back: %s then %s", old.VersionTag(), file.VersionTag())
+	}
+	get := func(method, ifMatch string) int {
+		req := httptest.NewRequest(method, "/api/files/objects/b/dir/file.txt", nil)
+		req = req.WithContext(filesRequest(method, "/", "", user).Context())
+		req.Header.Set("Range", "bytes=1-2")
+		req.Header.Set("If-Match", ifMatch)
+		req.SetPathValue("bucket", "b")
+		req.SetPathValue("key", "dir/file.txt")
+		rr := httptest.NewRecorder()
+		HandleGetFileObject(rr, req)
+		return rr.Code
+	}
+	for _, method := range []string{"GET", "HEAD"} {
+		for ifMatch, want := range map[string]int{
+			`"` + file.ETag + `"`:                  http.StatusPartialContent,
+			`"` + file.VersionTag() + `"`:          http.StatusPartialContent,
+			`"other", "` + file.VersionTag() + `"`: http.StatusPartialContent,
+			`*`:                                    http.StatusPartialContent,
+			`"` + old.VersionTag() + `"`:           http.StatusPreconditionFailed,
+		} {
+			if code := get(method, ifMatch); code != want {
+				t.Errorf("%s with If-Match %s: %d, want %d", method, ifMatch, code, want)
+			}
+		}
+	}
+	refusedUnread("5", old.VersionTag(), http.StatusPreconditionFailed)
+	if rr := patch([]testRange{{0, []byte("A")}}, 5, file.VersionTag()); rr.Code != 200 || read() != "Again" {
+		t.Errorf("patch of the version there: %d %q", rr.Code, read())
+	}
+
 	// Patches without If-Match made at once all land, each made over what
 	// the others left, rather than refusing or undoing each other; one too
 	// large to keep in memory among them.

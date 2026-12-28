@@ -13,11 +13,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/build"
@@ -42,7 +42,10 @@ type lossyRig struct {
 	// copying, when set, takes the copies asked for (see copies).
 	copying atomic.Pointer[func(http.ResponseWriter, *http.Request)]
 	random  func() bool // when set, says whether an answer is lost
-	front   http.Handler
+	// over, when set, is told of the content of f that what is here replaced in
+	// the bucket, when it was what both sides last agreed on.
+	over  func(content string)
+	front http.Handler
 }
 
 func newLossyRig(t *testing.T) *lossyRig {
@@ -99,6 +102,7 @@ func newLossyRig(t *testing.T) *lossyRig {
 // start starts the sync, afresh as one killed is, and makes its first pass.
 func (r *lossyRig) start() {
 	r.t.Helper()
+	defer r.watchOver()()
 	ctx := context.Background()
 	r.s, r.dirty = newSyncer(r.mine, r.opt), map[string]string{}
 	if err := r.s.prepare(ctx); err != nil {
@@ -116,6 +120,7 @@ func (r *lossyRig) start() {
 // pass makes a pass as watch does, looking at the bucket first with look.
 func (r *lossyRig) pass(look bool) {
 	r.t.Helper()
+	defer r.watchOver()()
 	ctx := context.Background()
 	ids, full, err := r.s.gather(ctx, r.dirty, false, look)
 	if err != nil {
@@ -131,6 +136,24 @@ func (r *lossyRig) pass(look bool) {
 		}
 	}
 }
+
+// watchOver looks at f before a pass, and what it returns after it, for over.
+func (r *lossyRig) watchOver() func() {
+	if r.over == nil || r.s == nil {
+		return func() {}
+	}
+	was, _ := remoteContent(r.t, r.other, "sync-test", "l/f")
+	agreed := r.s.base["f"]
+	return func() {
+		here, err := os.ReadFile(filepath.Join(r.dir, "f"))
+		now, _ := remoteContent(r.t, r.other, "sync-test", "l/f")
+		if agreed != nil && agreed.SHA == contentSum(was) && err == nil && now == string(here) && now != was {
+			r.over(was)
+		}
+	}
+}
+
+func contentSum(content string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(content))) }
 
 // settle has the sync go on until there is nothing left to do.
 func (r *lossyRig) settle() {
@@ -564,8 +587,6 @@ func TestLostAnswerPutBack(t *testing.T) {
 	if _, err := r.other.CopyFileObject(context.Background(), apiclient.FileCopyRequest{SourceBucket: "sync-test", SourceKey: kept.Key, DestBucket: "sync-test", DestKey: "l/f"}); err != nil {
 		t.Fatal(err)
 	}
-	// Copies made in the same second would have the same name.
-	time.Sleep(1100 * time.Millisecond)
 	r.write("f", "two!")
 	r.settle()
 	r.want("one", "one", "two!")
@@ -736,7 +757,6 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 	rnd := rand.New(rand.NewSource(2))
 	r := newLossyRig(t)
 	r.random = func() bool { return rnd.Intn(3) == 0 }
-	r.start()
 
 	// Each version is on a line of its own below those its writer had seen.
 	// due are the lines that are to be somewhere.
@@ -754,12 +774,16 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 		have, _ := os.ReadFile(filepath.Join(r.dir, "f"))
 		return string(have)
 	}
-	remove := func() {
-		mark(mine(), false)
-		r.remove("f")
+	// What both sides last agreed on, put back by the second writer, gives way
+	// to a change made here to it.
+	r.over = func(content string) {
+		for l := range strings.SplitAfterSeq(content, "\n") {
+			if !strings.Contains(mine(), l) {
+				delete(due, l)
+			}
+		}
 	}
-	// removing is a deletion made here and not known to be made in the bucket.
-	removing := false
+	r.start()
 	kept := "" // what the second writer can put back, kept outside the folder
 	theirs := func(i int) {
 		have, there := remoteContent(t, r.other, "sync-test", "l/f")
@@ -775,10 +799,14 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 			}
 			kept = have
 		case n <= 3 && kept != "":
-			// Left out: the content a file had, put back while its deletion
-			// here is not known to be made, is taken for the file not yet
-			// deleted, and deleted again, as it always was.
-			if removing {
+			// Left out: a copy of what this sync sent, put back with its time
+			// and mode before the sync has learnt that it was stored. It is
+			// then taken for what was sent.
+			r.s.mu.Lock()
+			e, sum := r.s.sent["f"], contentSum(kept)
+			unknown := e != nil && slices.ContainsFunc(e.changes, func(c sentChange) bool { return c.sha == sum })
+			r.s.mu.Unlock()
+			if n == 3 && unknown {
 				return
 			}
 			mark(have, false)
@@ -794,17 +822,10 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 			mark(line, true)
 		}
 	}
-	pass := func(look bool) {
-		r.pass(look)
-		b := r.s.base["f"]
-		if r.s.sent["f"] == nil && (b == nil || b.SHA == fmt.Sprintf("%x", sha256.Sum256([]byte(mine())))) {
-			removing = false
-		}
-	}
 	for i := range rounds {
 		if mine() != "" && rnd.Intn(6) == 0 {
-			remove()
-			removing = true
+			mark(mine(), false)
+			r.remove("f")
 		} else {
 			line := fmt.Sprintf("mine %d\n", i)
 			r.write("f", mine()+line)
@@ -815,19 +836,19 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 			put := func() { theirs(i) }
 			if rnd.Intn(2) == 0 {
 				r.before.Store(&put)
-				pass(rnd.Intn(2) == 0)
+				r.pass(rnd.Intn(2) == 0)
 				if f := r.before.Swap(nil); f != nil {
 					(*f)()
 				}
 			} else {
-				pass(false)
+				r.pass(false)
 				put()
 			}
 		}
 		if rnd.Intn(40) == 0 {
 			r.start()
 		} else {
-			pass(rnd.Intn(2) == 0)
+			r.pass(rnd.Intn(2) == 0)
 		}
 		if i%50 == 49 {
 			// Start the file again, once every line so far is accounted for.
@@ -856,7 +877,6 @@ func TestLostAnswersTwoWriters(t *testing.T) {
 				}
 			}
 			r.settle()
-			removing = false
 			r.random = lose
 		}
 	}

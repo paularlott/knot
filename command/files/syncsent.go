@@ -29,7 +29,9 @@ import (
 // mode sent is taken for it, so the same content saved by someone else is
 // not. A note is dropped once both sides agree on a look at the bucket made
 // after the change was sent, as anything found later may be someone putting
-// that version back. In doubt a version is someone else's, which costs a copy.
+// that version back; one put back before that look, its time and mode kept, is
+// taken for the one sent. In doubt a version is someone else's, which costs a
+// copy.
 //
 // The notes are kept beside the state, in a file of their own, so an earlier
 // knot reads the state as ever. Each says what the state held as the change
@@ -66,9 +68,7 @@ func (s *syncer) isSent(c sentChange, r *remoteFile) bool {
 	if c.deleted || r == nil {
 		return c.deleted && r == nil
 	}
-	// The server keeps the time as a decimal fraction of a second worked out
-	// in floating point, so it comes back some hundreds of nanoseconds off.
-	if r.key != c.key || time.Unix(0, c.mtime).Sub(r.modified).Abs() >= time.Microsecond || c.mode != 0 && uint32(r.mode) != c.mode {
+	if r.key != c.key || !sameTime(c.mtime, r) || c.mode != 0 && uint32(r.mode) != c.mode {
 		return false
 	}
 	if r.sha == c.sha {
@@ -79,6 +79,13 @@ func (s *syncer) isSent(c sentChange, r *remoteFile) bool {
 	// nothing is lost by sending the file's own content over it.
 	src := s.remote[s.identity(strings.TrimPrefix(c.from, s.opt.prefix))]
 	return c.from != "" && src != nil && src.key == c.from && src.sha == r.sha
+}
+
+// sameTime reports whether the bucket's file has the modification time given,
+// in unix nanoseconds. The server keeps it as a decimal fraction of a second
+// worked out in floating point, so it comes back some hundreds of them off.
+func sameTime(mtime int64, r *remoteFile) bool {
+	return time.Unix(0, mtime).Sub(r.modified).Abs() < time.Microsecond
 }
 
 // sentChanges are the changes to a file sent and not known to be made, oldest
@@ -214,7 +221,7 @@ func (s *syncer) settleSent(ids []string) {
 		}
 		// The local file as it was sent is not known to be as it is now: it
 		// is compared by content.
-		nb.Key, nb.SHA, nb.Size, nb.Mode = r.key, r.sha, r.size, e.changes[i].mode
+		nb.Key, nb.SHA, nb.Version, nb.Mode = r.key, r.sha, r.version, e.changes[i].mode
 		nb.LocalSize, nb.LocalMtime, nb.LocalIno, nb.LocalCtime = -1, 0, 0, 0
 		s.base[id] = nb
 	}

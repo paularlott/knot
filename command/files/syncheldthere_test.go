@@ -223,7 +223,7 @@ func TestHeldThereTooEarly(t *testing.T) {
 			}
 		}
 		local := filepath.Join(r.dir, rel)
-		_, err := fetchFile(context.Background(), r.client, "sync-test", "md/"+rel, local, func() bool {
+		_, err := fetchFile(context.Background(), r.client, "sync-test", "md/"+rel, local, func(*apiclient.FileObjectInfo) bool {
 			writeFile(t, local, "their copy")
 			return r.s.unchangedSince(rel, nil)
 		})
@@ -401,7 +401,7 @@ func TestHeldThereState(t *testing.T) {
 	data, _ := hex.DecodeString(releasedHeld)
 	os.WriteFile(path, data, 0o600)
 	f, m := open()
-	e := baseEntry{Key: "p/a.txt", SHA: strings.Repeat("ab", 32), Size: 3, LocalSize: 3, LocalMtime: 1700000000000000001, Mode: 0o644, LocalIno: 7, LocalCtime: 9, Held: true, Refilled: true}
+	e := baseEntry{Key: "p/a.txt", SHA: strings.Repeat("ab", 32), LocalSize: 3, LocalMtime: 1700000000000000001, Mode: 0o644, LocalIno: 7, LocalCtime: 9, Held: true, Refilled: true}
 	if m["a.txt"] != e {
 		t.Fatalf("read %+v", m)
 	}

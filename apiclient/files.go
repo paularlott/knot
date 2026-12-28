@@ -82,9 +82,24 @@ type FileObjectInfo struct {
 	// or metadata changed: unlike ModifiedAt, not the time a client gave
 	// it. Zero from servers that do not say.
 	ChangedAt time.Time `json:"changed_at,omitzero" msgpack:"changed_at,omitempty"`
+	// Version is the file's version: every change to the file gives it a
+	// greater one, its content put back as it was included, which ETag does
+	// not tell, nor ChangedAt, which a copy or a move keeps. It is the same on
+	// every server. 0 from servers that do not say, and from HEAD and GET.
+	Version uint64 `json:"version,omitempty,string" msgpack:"version,omitempty"`
 	// Meta is the file's user metadata, as S3 x-amz-meta-*: its mtime and,
 	// for a file written over NFS, its mode and inode number.
 	Meta map[string]string `json:"meta,omitempty" msgpack:"meta,omitempty"`
+}
+
+// VersionTag is what to give as the ETag a file must have for a change to be
+// made only to this very version, not to a later one with the same content. It
+// is the ETag alone when the server gave no version.
+func (o *FileObjectInfo) VersionTag() string {
+	if o.Version == 0 {
+		return o.ETag
+	}
+	return o.ETag + "@" + strconv.FormatUint(o.Version, 10)
 }
 
 // FileChange is one entry of a bucket's change feed: a file as it is now, or

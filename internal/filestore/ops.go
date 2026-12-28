@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -483,7 +484,7 @@ type PutOptions struct {
 	Size        int64  // expected size, -1 when unknown
 	SHA256      string // expected sha256 hex, optional
 	MD5         []byte // expected md5, optional
-	IfMatch     string // only replace the object if its ETag is this
+	IfMatch     string // only replace the object if its ETag is this (see IsTagged)
 	IfNoneMatch bool   // only write if the object does not exist
 }
 
@@ -776,10 +777,22 @@ func checkPreconditions(cur *Object, opts PutOptions) error {
 	if opts.IfNoneMatch && cur != nil {
 		return ErrPrecondition
 	}
-	if opts.IfMatch != "" && (cur == nil || strings.Trim(opts.IfMatch, `"`) != cur.ETag) {
+	if opts.IfMatch != "" && (cur == nil || !cur.IsTagged(strings.Trim(opts.IfMatch, `"`))) {
 		return ErrPrecondition
 	}
 	return nil
+}
+
+// VersionTag names this version of the file: its ETag and its version, as
+// apiclient's VersionTag has them.
+func (o *Object) VersionTag() string {
+	return o.ETag + "@" + strconv.FormatUint(uint64(o.UpdatedAt), 10)
+}
+
+// IsTagged reports whether tag, from an If-Match, is the file's ETag or its
+// VersionTag.
+func (o *Object) IsTagged(tag string) bool {
+	return tag == o.ETag || tag == o.VersionTag()
 }
 
 func (s *Store) newObjectLocked(b *Bucket, key, sha, etag string, size int64, opts PutOptions) *Object {

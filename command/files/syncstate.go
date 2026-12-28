@@ -36,7 +36,7 @@ const (
 type baseEntry struct {
 	Key        string // the file's key in the bucket
 	SHA        string // the content both sides held
-	Size       int64  // its size
+	Version    uint64 // the bucket's version of it, 0 when not known
 	LocalSize  int64  // the local file's size then
 	LocalMtime int64  // and its modification time, unix nanoseconds
 	Mode       uint32 // the permission bits both held, 0 when not known
@@ -75,6 +75,10 @@ const (
 )
 
 // baseCodec writes and reads state entries of a bucket folder with prefix.
+//
+// The version is kept, below 0, where a knot from before it kept the file's
+// size, which none ever used: each reads the other's entries, and this one
+// takes the version of one written by that for not known.
 func baseCodec(prefix string) recordCodec[baseEntry] {
 	return recordCodec[baseEntry]{
 		put: func(b []byte, path string, e baseEntry) []byte {
@@ -109,7 +113,7 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 				b = binary.AppendUvarint(b, uint64(len(e.SHA)))
 				b = append(b, e.SHA...)
 			}
-			b = binary.AppendVarint(b, e.Size)
+			b = binary.AppendVarint(b, -int64(e.Version))
 			b = binary.AppendVarint(b, e.LocalSize)
 			b = binary.AppendVarint(b, e.LocalMtime)
 			b = binary.AppendUvarint(b, uint64(e.Mode))
@@ -135,7 +139,9 @@ func baseCodec(prefix string) recordCodec[baseEntry] {
 			} else {
 				e.SHA = r.str()
 			}
-			e.Size = r.varint()
+			if v := r.varint(); v < 0 {
+				e.Version = uint64(-v)
+			}
 			e.LocalSize = r.varint()
 			e.LocalMtime = r.varint()
 			mode := r.uvarint()

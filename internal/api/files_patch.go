@@ -134,7 +134,7 @@ func HandlePatchFileObject(w http.ResponseWriter, r *http.Request) {
 			filesError(w, r, err)
 			return
 		}
-		if o.ETag != ifMatch {
+		if !o.IsTagged(ifMatch) {
 			filesError(w, r, filestore.ErrPrecondition)
 			return
 		}
@@ -192,7 +192,7 @@ func patchOnce(r *http.Request, store *filestore.Store, userId string, p *filest
 		return nil, err
 	}
 	defer content.Close()
-	if ifMatch != "" && ifMatch != base.ETag {
+	if ifMatch != "" && !base.IsTagged(ifMatch) {
 		return nil, filestore.ErrPrecondition
 	}
 	ranges, err := body.reader()
@@ -207,6 +207,9 @@ func patchOnce(r *http.Request, store *filestore.Store, userId string, p *filest
 		Meta:        metaFromRequest(r),
 		// The file must still be the one the content was made from.
 		IfMatch: base.ETag,
+	}
+	if ifMatch != "" {
+		opts.IfMatch = ifMatch // which may name the version too
 	}
 	if opts.ContentType == "" || opts.ContentType == apiclient.FilePatchContentType {
 		opts.ContentType = base.ContentType

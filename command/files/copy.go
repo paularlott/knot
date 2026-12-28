@@ -397,13 +397,15 @@ var errChangedHere = errors.New("changed here meanwhile")
 
 // fetchFile is downloadFile without the report: it returns the bytes written.
 // ready, if given, is asked just before the file is put in place whether it
-// still may be.
-func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, local string, ready func() bool) (int64, error) {
+// still may be, and told what came, which can be newer than what was last seen
+// in the bucket.
+func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, local string, ready func(got *apiclient.FileObjectInfo) bool) (int64, error) {
 	resp, err := client.GetFileObject(ctx, bucket, key)
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", remoteName(bucket, key), cmdutil.CleanErr(err))
 	}
 	defer resp.Body.Close()
+	got := apiclient.ObjectInfoFromHeaders(key, resp.Header, resp.ContentLength)
 
 	if local == "-" {
 		return io.Copy(os.Stdout, resp.Body)
@@ -419,7 +421,7 @@ func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, lo
 		if len(target) == 0 || len(target) > maxLinkTarget {
 			return 0, fmt.Errorf("%s: not a valid symbolic link", remoteName(bucket, key))
 		}
-		if ready != nil && !ready() {
+		if ready != nil && !ready(got) {
 			return 0, errChangedHere
 		}
 		if err := makeLink(string(target), local); err != nil {
@@ -458,7 +460,7 @@ func fetchFile(ctx context.Context, client *apiclient.ApiClient, bucket, key, lo
 	if mtime, ok := apiclient.ParseMtime(resp.Header.Get(apiclient.FileMtimeHeader)); ok {
 		os.Chtimes(tmp.Name(), mtime, mtime)
 	}
-	if ready != nil && !ready() {
+	if ready != nil && !ready(got) {
 		os.Remove(tmp.Name())
 		return 0, errChangedHere
 	}

@@ -1,7 +1,10 @@
 package command_files
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -267,10 +270,10 @@ func TestBaseCodecRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.bin")
 	prefix := "tw/"
 	want := map[string]baseEntry{
-		"a.txt":     {Key: "tw/a.txt", SHA: strings.Repeat("ab", 32), Size: 5, LocalSize: 5, LocalMtime: 1_700_000_000_123_456_789, Mode: 0o100755, LocalIno: 1 << 40, LocalCtime: 1_700_000_001_000_000_000},
-		"readme.md": {Key: "tw/README.md", SHA: strings.Repeat("CD", 32), Size: 1},
+		"a.txt":     {Key: "tw/a.txt", SHA: strings.Repeat("ab", 32), Version: 63_000_000_000_000_123, LocalSize: 5, LocalMtime: 1_700_000_000_123_456_789, Mode: 0o100755, LocalIno: 1 << 40, LocalCtime: 1_700_000_001_000_000_000},
+		"readme.md": {Key: "tw/README.md", SHA: strings.Repeat("CD", 32), Version: 1},
 		"folder/":   {Key: "tw/folder/", Mode: 0o40755},
-		"odd":       {Key: "tw/odd", SHA: "not-a-checksum", Size: -1, LocalMtime: -5},
+		"odd":       {Key: "tw/odd", SHA: "not-a-checksum", LocalMtime: -5},
 	}
 	mk := func() *recordFile[baseEntry] {
 		return newRecordFile(path, stateMagic, stateVersion, stateIdentity("b", prefix, "/d"), baseCodec(prefix))
@@ -284,6 +287,23 @@ func TestBaseCodecRoundTrip(t *testing.T) {
 	got, err := mk().load()
 	if err != nil || !maps.Equal(got, want) {
 		t.Errorf("round trip:\n got %+v\nwant %+v (%v)", got, want, err)
+	}
+}
+
+// The version is written in the place of the size a knot before it kept, and
+// moves nothing else, so that knot reads the entry.
+func TestBaseCodecVersionPlace(t *testing.T) {
+	released, _ := hex.DecodeString("03" + strings.Repeat("ab", 32) + "06" + "068280d0e2c6bfce972fa4030712")
+	c := baseCodec("p/")
+	e := c.get(&recReader{b: released}, "a.txt") // of 3 bytes
+	if e.Version != 0 || e.LocalSize != 3 || e.LocalCtime != 9 {
+		t.Fatalf("read %+v", e)
+	}
+	e.Version = 63_000_000_000_000_123
+	b := c.put(nil, "a.txt", e)
+	size, n := binary.Varint(b[33:])
+	if size >= 0 || n <= 0 || !bytes.Equal(b[:33], released[:33]) || !bytes.Equal(b[33+n:], released[34:]) {
+		t.Errorf("written %x", b)
 	}
 }
 

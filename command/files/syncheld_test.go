@@ -384,7 +384,7 @@ func TestHeldState(t *testing.T) {
 	released, _ := hex.DecodeString("4b4e535301076200702f002f6409399869370000000105612e74787403abababababababababababababababababababababababababababababababab06068280d0e2c6bfce972fa403071231ac155b")
 	os.WriteFile(path, released, 0o600)
 	f, m := open()
-	want := map[string]baseEntry{"a.txt": {Key: "p/a.txt", SHA: strings.Repeat("ab", 32), Size: 3, LocalSize: 3, LocalMtime: 1700000000000000001, Mode: 0o644, LocalIno: 7, LocalCtime: 9}}
+	want := map[string]baseEntry{"a.txt": {Key: "p/a.txt", SHA: strings.Repeat("ab", 32), LocalSize: 3, LocalMtime: 1700000000000000001, Mode: 0o644, LocalIno: 7, LocalCtime: 9}}
 	if !maps.Equal(m, want) {
 		t.Fatalf("read %+v", m)
 	}

@@ -346,7 +346,7 @@ func (s *syncer) reportReleased(h *heldSide) {
 func (s *syncer) conflictThere(ctx context.Context, a action) error {
 	l, r := a.l, a.r
 	s.count(func(c *passCounts) { c.conflicts++ })
-	aside := conflictName(r.rel, time.Now())
+	aside := s.freeConflictName(r.rel)
 	const msg = "held back, and another version was put here: the bucket's version is kept beside it"
 	if s.opt.dryRun {
 		s.log.Warn(msg, "file", l.rel, "bucket_version", aside)
