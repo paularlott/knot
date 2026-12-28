@@ -59,6 +59,9 @@ func zoneServer(t *testing.T, minSize int, clustered bool) (*Cluster, string) {
 func sizedServer(t *testing.T, minSize, expected int, clustered bool) (*Cluster, string) {
 	t.Helper()
 	localVarCluster(t) // the test's configuration
+	if zone := os.Getenv(joinZoneEnv); zone != "" {
+		config.GetServerConfig().Zone = zone
+	}
 	config.GetServerConfig().Cluster.MinClusterSize = minSize
 	config.GetServerConfig().Cluster.ExpectedClusterSize = expected
 

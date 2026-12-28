@@ -85,9 +85,10 @@ type Cluster struct {
 	poolMergeMux            sync.Mutex
 	conversationMergeMux    sync.Mutex
 
-	serverNames  sync.Map // hostnames by gossip.NodeID, see rememberServer
-	forgottenMux sync.Mutex
-	forgotten    map[gossip.NodeID]*forgottenServer // see ForgetServer
+	serverNames     sync.Map // hostnames by gossip.NodeID, see rememberServer
+	forgottenMux    sync.Mutex
+	forgotten       map[gossip.NodeID]*forgottenServer // see ForgetServer
+	stopCountingMux sync.Mutex
 }
 
 func NewCluster(

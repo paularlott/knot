@@ -22,10 +22,10 @@ window.clusterInfoComponent = function(canForgetServers) {
 
     spacesLeft(node) {
       const count = Number((node.metadata && node.metadata.allocated_spaces) || 0);
-      if (count === 0) return 'No spaces are left on it.';
+      if (count === 0) return 'No spaces are left on it. Volumes that are on it stay there.';
       return count === 1
-        ? '1 space is still on it. Forgetting the server doesn\'t move it: edit it to choose another server before you start it.'
-        : `${count} spaces are still on it. Forgetting the server doesn't move them: edit each one to choose another server before you start it.`;
+        ? '1 space is still on it. Forgetting the server doesn\'t move it: edit it to choose another server, where it starts without what was on its volumes.'
+        : `${count} spaces are still on it. Forgetting the server doesn't move them: edit each one to choose another server, where it starts without what was on its volumes.`;
     },
 
     confirmForget(node) {
@@ -37,7 +37,7 @@ window.clusterInfoComponent = function(canForgetServers) {
         name: this.nameOf(node),
         detail: [
           'The other servers stop counting it, so spaces no longer have to wait for it when one of them restarts. That takes about six minutes from now, so don\'t restart a server before then.',
-          'Don\'t do this if it is still running but cut off, or will be back: a space could then run twice.',
+          'Don\'t do this if it is only restarting, is cut off but still runs, or will be back: a space could then run twice.',
           this.spacesLeft(node),
         ],
         confirmLabel: 'Forget Server',

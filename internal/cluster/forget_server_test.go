@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +16,10 @@ import (
 	"github.com/paularlott/knot/internal/service"
 )
 
-const joinEnv = "KNOT_TEST_JOIN" // the address of the server that TestServerToKill joins
+// For TestServerToKill: the address of the server that it joins, and its zone.
+const joinEnv, joinZoneEnv = "KNOT_TEST_JOIN", "KNOT_TEST_JOIN_ZONE"
 
-// TestServerToKill is not a test: it is the server that killedServer kills.
+// TestServerToKill is not a test: it is the server that otherServer starts.
 func TestServerToKill(t *testing.T) {
 	addr := os.Getenv(joinEnv)
 	if addr == "" {
@@ -30,14 +32,19 @@ func TestServerToKill(t *testing.T) {
 	select {}
 }
 
-// killedServer returns a server and the ID of another that was in its zone, and went without
-// a word. The first is given to whileUp before that.
-func killedServer(t *testing.T, whileUp ...func(*Cluster, *gossip.Node)) (*Cluster, string) {
+func observedState(c *Cluster, id string) gossip.NodeState {
+	if n := c.GetNodeByIDString(id); n != nil && n.Metadata.GetString("zone") != "" {
+		return n.GetObservedState()
+	}
+	return gossip.NodeUnknown
+}
+
+// otherServer starts a server that joins c, and returns its ID and what kills it without a
+// word.
+func otherServer(t *testing.T, c *Cluster, addr, zone string) (string, func()) {
 	t.Helper()
-	stays, addr := zoneServer(t, 1, true)
-	startServer(t, stays)
 	cmd := exec.Command(os.Args[0], "-test.run=^TestServerToKill$")
-	cmd.Env = append(os.Environ(), joinEnv+"="+addr)
+	cmd.Env = append(os.Environ(), joinEnv+"="+addr, joinZoneEnv+"="+zone)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -53,22 +60,83 @@ func killedServer(t *testing.T, whileUp ...func(*Cluster, *gossip.Node)) (*Clust
 			id = ""
 		}
 	}
-	state := func() gossip.NodeState {
-		if n := stays.GetNodeByIDString(id); n != nil && n.Metadata.GetString("zone") != "" {
-			return n.GetObservedState()
-		}
-		return gossip.NodeUnknown
+	waitFor(t, "the other server to join", func() bool { return observedState(c, id) == gossip.NodeAlive })
+	return id, func() {
+		cmd.Process.Kill()
+		waitFor(t, "the other server to be dead", func() bool { return observedState(c, id) == gossip.NodeDead || c.GetNodeByIDString(id) == nil })
 	}
-	waitFor(t, "the other server to join", func() bool { return state() == gossip.NodeAlive })
+}
+
+// killedServer returns a server and the ID of another that was in its zone, and went without
+// a word. The first is given to whileUp before that.
+func killedServer(t *testing.T, whileUp ...func(*Cluster, *gossip.Node)) (*Cluster, string) {
+	t.Helper()
+	stays, addr := zoneServer(t, 1, true)
+	startServer(t, stays)
+	id, kill := otherServer(t, stays, addr, "here")
 	if err := stays.ForgetServer(id); err != service.ErrServerNotOffline {
 		t.Errorf("forget a server that is alive: %v", err)
 	}
 	for _, f := range whileUp {
 		f(stays, stays.GetNodeByIDString(id))
 	}
-	cmd.Process.Kill()
-	waitFor(t, "the other server to be dead", func() bool { return state() == gossip.NodeDead || stays.GetNodeByIDString(id) == nil })
+	kill()
 	return stays, id
+}
+
+// The number of servers that a zone's majority is of goes down with a forgotten server only
+// if it was in that number. Too low, both halves of a zone that is split could elect a leader.
+func TestForgetServerMajority(t *testing.T) {
+	counted := func(t *testing.T, c *Cluster, want int) {
+		t.Helper()
+		waitFor(t, "the zone's servers to be counted", func() bool { return c.election.BaselineSize() == want })
+	}
+	forget := func(t *testing.T, c *Cluster, id string, want int) {
+		t.Helper()
+		if err := c.ForgetServer(id); err != nil {
+			t.Fatal(err)
+		}
+		if got := c.election.BaselineSize(); got != want {
+			t.Errorf("a majority of %d servers, want of %d", got, want)
+		}
+		members, _, _ := c.election.Members()
+		if c.GetNodeByIDString(id) != nil || slices.Contains(members, gossip.NodeID(uuid.MustParse(id))) {
+			t.Error("not forgotten")
+		}
+	}
+	for name, test := range map[string]func(*testing.T, *Cluster, string){
+		"one of the zone": func(t *testing.T, c *Cluster, addr string) {
+			otherServer(t, c, addr, "here")
+			id, kill := otherServer(t, c, addr, "here")
+			counted(t, c, 3)
+			kill()
+			forget(t, c, id, 2)
+		},
+		"one of another zone": func(t *testing.T, c *Cluster, addr string) {
+			otherServer(t, c, addr, "here")
+			id, kill := otherServer(t, c, addr, "there")
+			counted(t, c, 2)
+			kill()
+			forget(t, c, id, 2)
+		},
+		"one that was replaced": func(t *testing.T, c *Cluster, addr string) {
+			id, kill := otherServer(t, c, addr, "here")
+			counted(t, c, 2)
+			kill()
+			otherServer(t, c, addr, "here")
+			waitFor(t, "the new server to be counted", func() bool { ids, _, _ := c.election.Members(); return len(ids) == 3 })
+			forget(t, c, id, 2)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if !ownProcess(t) {
+				return
+			}
+			c, addr := zoneServer(t, 1, true)
+			startServer(t, c)
+			test(t, c, addr)
+		})
+	}
 }
 
 // A lost server is still counted, and shown, after it has gone from the node list, and not
@@ -166,5 +234,40 @@ func TestForgetServerThatCameBack(t *testing.T) {
 	}
 	if stays.GetNodeByIDString(id) != nil || len(stays.LostServers()) != 0 {
 		t.Error("not forgotten again")
+	}
+}
+
+// It is forgotten again after it came back, also on a server whose clock is behind that of
+// the one it was forgotten on before.
+func TestForgetServerAgainClockBehind(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
+	stays, id := killedServer(t, func(c *Cluster, n *gossip.Node) {
+		c.serverForgotten(serverForget{Id: n.ID, At: hlc.FromTime(time.Now().Add(time.Hour))})
+		c.forgottenStateChange(n, gossip.NodeDead) // to alive
+	})
+	if err := stays.ForgetServer(id); err != nil {
+		t.Fatal(err)
+	}
+	if stays.GetNodeByIDString(id) != nil || len(stays.LostServers()) != 0 {
+		t.Error("said to be forgotten, and isn't")
+	}
+}
+
+// A server that has restarted doesn't know that a forgotten one came back since. When that
+// is alive as the old news comes, and then goes, it is not forgotten.
+func TestForgetServerOldNewsAfterRestart(t *testing.T) {
+	if !ownProcess(t) {
+		return
+	}
+	old := serverForget{At: hlc.FromTime(time.Now().Add(-time.Hour))}
+	stays, id := killedServer(t, func(c *Cluster, n *gossip.Node) {
+		old.Id = n.ID
+		c.serverForgotten(old)
+	})
+	time.Sleep(500 * time.Millisecond)
+	if stays.GetNodeByIDString(id) == nil {
+		t.Error("forgotten on old news")
 	}
 }
