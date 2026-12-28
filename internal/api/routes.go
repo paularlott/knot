@@ -280,6 +280,7 @@ func ApiRoutes(router *http.ServeMux) {
 
 	// Cluster Information
 	router.HandleFunc("GET /api/cluster-info", middleware.ApiAuth(middleware.ApiPermissionViewClusterInfo(HandleGetClusterInfo)))
+	router.HandleFunc("DELETE /api/cluster-info/{node_id}", middleware.ApiAuth(HandleForgetServer)) // checks for an admin itself
 	router.HandleFunc("GET /api/cluster/node", HandleGetClusterNode)
 
 	// Server-Sent Events for real-time updates

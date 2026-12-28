@@ -51,6 +51,12 @@ type Transport interface {
 	Nodes() []*gossip.Node
 	GetNodeByIDString(id string) *gossip.Node
 	EnqueueSpaceCleanup(space *model.Space)
+
+	// LostServers are those of this zone that Nodes doesn't have any more, but that are
+	// still counted. ForgetServer ends that for a server that is offline, on all servers;
+	// its error is ErrServerUnknown or ErrServerNotOffline.
+	LostServers() []LostServer
+	ForgetServer(id string) error
 }
 
 var (

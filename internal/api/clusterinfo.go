@@ -99,6 +99,26 @@ func HandleGetClusterInfo(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	// Those that this zone still counts, long after they were lost. They are shown
+	// so that they can be forgotten.
+	for _, lost := range service.GetTransport().LostServers() {
+		allocated, running := countSpaces(spaces, lost.Id)
+		hostname := lost.Hostname
+		if hostname == "" {
+			hostname = "unknown"
+		}
+		response = append(response, apiclient.ClusterNodeInfo{
+			Id:    lost.Id,
+			State: gossip.NodeDead.String(),
+			Metadata: map[string]string{
+				"zone":             cfg.Zone,
+				"hostname":         hostname,
+				"allocated_spaces": fmt.Sprintf("%d", allocated),
+				"running_spaces":   fmt.Sprintf("%d", running),
+			},
+		})
+	}
+
 	// A standalone server (or a node whose gossip membership hasn't synced)
 	// never appears in the peer list; report the local node so cluster info
 	// is complete on single-server deployments.

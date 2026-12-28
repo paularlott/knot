@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/paularlott/gossip"
+	"github.com/paularlott/knot/apiclient"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 )
@@ -44,7 +46,8 @@ type leadersTransport struct {
 	leaders map[string]string
 }
 
-func (l leadersTransport) ZoneLeaders() map[string]string { return l.leaders }
+func (l leadersTransport) ZoneLeaders() map[string]string  { return l.leaders }
+func (leadersTransport) LostServers() []service.LostServer { return nil }
 
 // A zone's leader is the one node of it with leader set, beside its state, and
 // only while it is alive. A server that isn't clustered leads nothing.
@@ -90,5 +93,29 @@ func TestClusterInfoLeader(t *testing.T) {
 		if n["leader"] != false || n["state"] != "alive" {
 			t.Errorf("not clustered: %v", n)
 		}
+	}
+}
+
+// Those that the zone still counts, though they have gone from the node list, are shown as
+// dead, so that they can be forgotten.
+func TestClusterInfoLostServers(t *testing.T) {
+	sharedSpacesFixture(t)
+	sharedURLFixture(t, "")
+	named, nameless := uuid.NewString(), uuid.NewString()
+	service.SetTransport(forgetTransport{lost: []service.LostServer{{Id: named, Hostname: "gone"}, {Id: nameless}}})
+	rr := httptest.NewRecorder()
+	HandleGetClusterInfo(rr, httptest.NewRequest(http.MethodGet, "/api/cluster-info", nil))
+	var list []apiclient.ClusterNodeInfo
+	if err := json.Unmarshal(rr.Body.Bytes(), &list); err != nil {
+		t.Fatalf("%v: %s", err, rr.Body)
+	}
+	got := map[string]string{}
+	for _, n := range list {
+		if n.State == "Dead" && !n.Leader && n.Metadata["zone"] == config.GetServerConfig().Zone {
+			got[n.Id] = n.Metadata["hostname"]
+		}
+	}
+	if len(got) != 2 || got[named] != "gone" || got[nameless] != "unknown" {
+		t.Errorf("lost servers %v in %s", got, rr.Body)
 	}
 }

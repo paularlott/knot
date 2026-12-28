@@ -59,4 +59,5 @@ const (
 	DeviceGrantGossipMsg
 	MCPStateKeyFullSyncMsg
 	MCPStateKeyGossipMsg
+	ServerForgetMsg
 )

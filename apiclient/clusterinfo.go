@@ -34,6 +34,12 @@ func (c *ApiClient) GetClusterInfo(ctx context.Context) (*[]ClusterNodeInfo, int
 	return response, code, nil
 }
 
+// ForgetServer has the cluster stop counting a server that is offline for good.
+// Only an admin can.
+func (c *ApiClient) ForgetServer(ctx context.Context, nodeId string) (int, error) {
+	return c.httpClient.Delete(ctx, "/api/cluster-info/"+nodeId, nil, nil, 200)
+}
+
 func (c *ApiClient) GetClusterNodes(ctx context.Context) (*[]ClusterNode, int, error) {
 	response := &[]ClusterNode{}
 

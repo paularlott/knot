@@ -681,6 +681,7 @@ func getCommonTemplateData(r *http.Request) (*model.User, map[string]interface{}
 		"permissionManageSlashCommands":       user.HasPermission(model.PermissionManageGlobalSlashCommands),
 		"permissionManageOwnSlashCommands":    user.HasPermission(model.PermissionManageOwnSlashCommands),
 		"canRunMCPCommands":                   cfg.LeafNode || user.IsAdmin(),
+		"canForgetServers":                    user.IsAdmin(),
 		"permissionManageStackDefinitions":    user.HasPermission(model.PermissionManageStackDefinitions),
 		"permissionManageOwnStackDefinitions": user.HasPermission(model.PermissionManageOwnStackDefinitions) || cfg.LeafNode,
 		"permissionUseStackDefinitions":       user.HasPermission(model.PermissionUseStackDefinitions) || cfg.LeafNode,

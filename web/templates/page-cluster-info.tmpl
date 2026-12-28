@@ -3,7 +3,7 @@
 {{ define "pageTitle" }}Cluster Info{{ end }}
 
 {{ define "mainContent" }}
-<main class="relative w-full h-full overflow-y-auto lg:ml-64 pb-8" x-data="clusterInfoComponent()">
+<main class="relative w-full h-full overflow-y-auto lg:ml-64 pb-8" x-data="clusterInfoComponent({{ .canForgetServers }})">
   <div class="grid grid-cols-1 px-4 pt-6 xl:grid-cols-4 gap-2 xl:gap-4">
 
     <div class="col-span-full">
@@ -21,11 +21,12 @@
           <thead class="text-xs text-gray-700 uppercase bg-gray-50 dark:bg-gray-700 dark:text-gray-300 border-b dark:border-gray-700">
             <tr>
               {{ template "sort-th" (map "key" "name" "label" "Node" "class" "text-left") }}
-              {{ template "sort-th" (map "key" "state" "label" "State" "class" "text-left") }}
+              {{ template "sort-th" (map "key" "state" "label" "State" "class" "text-left hidden sm:table-cell") }}
               {{ template "sort-th" (map "key" "zone" "label" "Zone" "class" "text-left hidden md:table-cell") }}
               <th scope="col" class="px-4 py-3 text-left hidden lg:table-cell">Endpoint</th>
               {{ template "sort-th" (map "key" "spaces" "label" "Node Spaces" "class" "text-left hidden sm:table-cell") }}
               <th scope="col" class="px-4 py-3 text-left hidden xl:table-cell">Local Runtimes</th>
+              <th scope="col" class="px-4 py-3 text-right" x-show="nodes.some((n) => mayForget(n))"><span class="sr-only">Actions</span></th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
@@ -121,6 +122,9 @@
                         </template>
                       </div>
                     </template>
+                  </td>
+                  <td class="px-4 py-3 text-right" x-show="nodes.some((n) => mayForget(n))">
+                    <button x-show="mayForget(node)" @click="confirmForget(node)" class="row-action-labelled row-action-danger" type="button" :aria-label="'Forget server ' + nameOf(node)">Forget</button>
                   </td>
                 </tr>
               </template>

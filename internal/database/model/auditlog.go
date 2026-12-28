@@ -32,6 +32,9 @@ const (
 	// the audit event stream
 	AuditEventAnomalyDetected = "Anomaly Detected"
 
+	// Cluster
+	AuditEventServerForget = "Server Forget"
+
 	// Groups
 	AuditEventGroupCreate = "Group Create"
 	AuditEventGroupUpdate = "Group Update"

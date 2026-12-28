@@ -550,6 +550,45 @@ paths:
           $ref: "#/components/responses/internal-server-error"
       security: [BearerAuth: []]
 
+  /api/cluster-info/{node_id}:
+    delete:
+      tags:
+        - Cluster
+      summary: Forget a Server
+      description: |
+        Have all servers stop counting one that is offline for good, such as one that was
+        lost and replaced. Until then its zone may have to wait for the locks it could hold,
+        for up to about six minutes, when another of its servers restarts. That ends about
+        six minutes after this call.
+
+        Only an admin can do this, and only for a server whose state is `Dead`. Don't do it
+        for one that is cut off from the others but still running.
+      operationId: forgetServer
+      parameters:
+        - in: path
+          name: node_id
+          schema:
+            type: string
+            format: uuid
+          required: true
+          description: The ID of the server, as cluster info has it.
+      responses:
+        "200":
+          description: Successful operation.
+        "400":
+          $ref: "#/components/responses/bad-request"
+        "401":
+          $ref: "#/components/responses/unauthorized"
+        "403":
+          $ref: "#/components/responses/forbidden"
+        "404":
+          $ref: "#/components/responses/not-found"
+        "409":
+          $ref: "#/components/responses/conflict"
+        "500":
+          $ref: "#/components/responses/internal-server-error"
+      security: [BearerAuth: []]
+
   /api/cluster/node:
     get:
       tags:
@@ -10790,7 +10829,7 @@ components:
           description: The ID of the cluster node.
         address:
           type: string
-          description: The advertised address of the cluster node.
+          description: The advertised address of the cluster node. Empty for one that was lost so long ago that only its zone still counts it.
         state:
           type: string
           enum: [Unknown, Alive, Suspect, Leaving, Dead, Removed, alive]

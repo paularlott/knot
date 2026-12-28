@@ -84,6 +84,10 @@ type Cluster struct {
 	mcpServerMergeMux       sync.Mutex
 	poolMergeMux            sync.Mutex
 	conversationMergeMux    sync.Mutex
+
+	serverNames  sync.Map // hostnames by gossip.NodeID, see rememberServer
+	forgottenMux sync.Mutex
+	forgotten    map[gossip.NodeID]*forgottenServer // see ForgetServer
 }
 
 func NewCluster(
@@ -236,9 +240,13 @@ func NewCluster(
 
 		// Capture server state changes and maintain a list of nodes in our zone
 		cluster.gossipCluster.HandleNodeStateChangeFunc(func(node *gossip.Node, prevState gossip.NodeState) {
+			cluster.rememberServer(node)
+			cluster.forgottenStateChange(node, prevState)
 			cluster.trackClusterEndpoints()
 		})
+		cluster.gossipCluster.HandleFunc(ServerForgetMsg, cluster.handleServerForget)
 		cluster.gossipCluster.HandleNodeMetadataChangeFunc(func(node *gossip.Node) {
+			cluster.rememberServer(node)
 			cluster.trackClusterEndpoints()
 		})
 

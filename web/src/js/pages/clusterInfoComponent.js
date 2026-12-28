@@ -1,5 +1,5 @@
 import { sortable } from '../components/sortable.js';
-window.clusterInfoComponent = function() {
+window.clusterInfoComponent = function(canForgetServers) {
   return {
     ...sortable('cluster-info', {
       name: (n) => (n.metadata && n.metadata.hostname) || n.id,
@@ -9,6 +9,54 @@ window.clusterInfoComponent = function() {
     }),
     loading: true,
     nodes: [],
+
+    nameOf(node) {
+      const hostname = node.metadata && node.metadata.hostname;
+      return hostname && hostname !== 'unknown' ? hostname : node.id.substring(0, 8);
+    },
+
+    // The server checks both as well.
+    mayForget(node) {
+      return !!canForgetServers && node.state === 'Dead';
+    },
+
+    confirmForget(node) {
+      window.knotConfirm({
+        danger: true,
+        icon: 'warning',
+        title: 'Forget Server',
+        message: 'Is {name} gone for good?',
+        name: this.nameOf(node),
+        detail: [
+          'The other servers stop counting it, so spaces no longer have to wait for it when one of them restarts. That takes about six minutes from now, so don\'t restart a server before then.',
+          'Don\'t do this if it is still running but cut off, or will be back: a space could then run twice.',
+          'Spaces that are still on it are not moved: edit each one to choose another server before you start it.',
+        ],
+        confirmLabel: 'Forget Server',
+        cancelLabel: 'Keep Server',
+      }).then((ok) => ok && this.forget(node));
+    },
+
+    async forget(node) {
+      await fetch(`/api/cluster-info/${node.id}`, {
+        method: 'DELETE',
+        headers: {
+          'Content-Type': 'application/json'
+        }
+      }).then((response) => {
+        if (response.status === 200) {
+          this.$dispatch('show-alert', { msg: 'Server forgotten', type: 'success' });
+        } else if (response.status === 401) {
+          window.location.href = '/logout';
+        } else {
+          window.knotError('forget the server', response);
+        }
+      }).catch((err) => {
+        // Don't logout on network errors - Safari closes connections aggressively
+        window.knotError('forget the server', err);
+      });
+      await this.getClusterInfo();
+    },
 
     // Only a server that is alive leads.
     stateText(node) {

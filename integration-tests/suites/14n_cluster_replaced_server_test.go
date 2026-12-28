@@ -3,11 +3,15 @@
 package suites
 
 import (
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/integration-tests/harness"
+	"github.com/paularlott/knot/internal/database/model"
 )
 
 // TestClusterReplacedServer loses one of the two servers of a zone of a fixed size, that
@@ -65,4 +69,25 @@ func TestClusterReplacedServer(t *testing.T) {
 	}
 	t.Logf("a space started %v after the new server was up", time.Since(joined).Round(100*time.Millisecond))
 	harness.WaitForSpaceReady(t, A, a.Client, space)
+
+	// The lost server is counted until an admin has it forgotten; one that runs can't be.
+	if code, err := a.Client.ForgetServer(z.ctx, z.nodeId(a, portB)); code != http.StatusConflict {
+		t.Errorf("forget the new server, which runs: status %d, %v", code, err)
+	}
+	other, err := harness.CreateUser(A, a, "replacedviewer", []uint16{model.PermissionClusterInfo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := other.Client.ForgetServer(z.ctx, idB); code != http.StatusForbidden {
+		t.Errorf("a user who isn't an admin forgets a server: status %d", code)
+	}
+	if !waitForCond(60, func() bool { _, err = a.Client.ForgetServer(z.ctx, idB); return err == nil }) {
+		t.Fatalf("forget the lost server: %v", err)
+	}
+	if !waitForCond(30, func() bool {
+		nodes, _, err := a.Client.GetClusterInfo(z.ctx)
+		return err == nil && !slices.ContainsFunc(*nodes, func(n apiclient.ClusterNodeInfo) bool { return n.Id == idB })
+	}) {
+		t.Error("the lost server is still listed")
+	}
 }
