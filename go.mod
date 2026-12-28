@@ -28,7 +28,7 @@ require (
 	github.com/jackc/pgx/v5 v5.14.1
 	github.com/miekg/dns v1.1.74
 	github.com/paularlott/cli v0.10.3
-	github.com/paularlott/gossip v0.32.1
+	github.com/paularlott/gossip v0.33.0
 	github.com/paularlott/jsonrpc v0.4.0
 	github.com/paularlott/lmchatkit v0.14.2
 	github.com/paularlott/logger v0.4.0

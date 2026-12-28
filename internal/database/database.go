@@ -13,7 +13,6 @@ import (
 	driver_redis "github.com/paularlott/knot/internal/database/drivers/redis"
 	"github.com/paularlott/knot/internal/database/model"
 
-	"github.com/google/uuid"
 	"github.com/paularlott/knot/internal/log"
 )
 
@@ -287,26 +286,13 @@ func initDrivers() {
 		cached := newCachingDriver(dbInstance)
 		dbInstance = cached
 
-		// Generate a node ID if it doesn't exist
-		nodeId, err := dbInstance.GetCfgValue("node_id")
-		if err != nil || nodeId == nil {
-			logger.Debug("node_id not found, generating a new one")
-
-			u, err := uuid.NewV7()
-			if err != nil {
-				logger.Fatal("failed to generate node_id", "error", err)
-			}
-
-			dbInstance.SaveCfgValue(&model.CfgValue{
-				Name:  "node_id",
-				Value: u.String(),
-			})
-			if err != nil {
-				logger.Fatal("failed to save node_id", "error", err)
-			}
-			serverId = u.String()
-		} else {
-			serverId = nodeId.Value
+		id, created, err := ensureNodeID(dbInstance)
+		if err != nil {
+			logger.Fatal("failed to set up this server's node_id", "error", err)
+		}
+		if serverId = id; created {
+			logger.Debug("generated a new node_id", "node_id", id)
+			newNodeID = id
 		}
 
 		// Changes made here are stamped later than what they replace, those

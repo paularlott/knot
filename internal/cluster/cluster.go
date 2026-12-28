@@ -130,6 +130,7 @@ func NewCluster(
 		}
 
 		gossipConfig.NodeID = nodeId.Value
+		gossipConfig.NodeIDIsNew = database.NodeIDIsNew(nodeId.Value)
 		gossipConfig.AdvertiseAddr = advertiseAddr
 
 		var httpTransport *gossip.HTTPTransport
