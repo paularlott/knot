@@ -3,6 +3,7 @@ package agent_server_test
 import (
 	"net"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -48,9 +49,11 @@ func newKeysAgent(t *testing.T, space *model.Space) *keysAgent {
 	if err != nil {
 		t.Fatal(err)
 	}
+	served := make(chan struct{})
 	t.Cleanup(func() {
 		server.Close()
 		agent.Close()
+		agent_server.WaitDone(t, "the handlers of an agent's streams", served)
 	})
 
 	a := &keysAgent{t: t, mux: agent, keys: make(chan []string, 10), server: agent_server.NewSession(space.Id, "")}
@@ -59,12 +62,15 @@ func newKeysAgent(t *testing.T, space *model.Space) *keysAgent {
 	a.server.SSHKeySources = agent_server.SSHKeySources(space)
 	agent_server.AddSession(t, a.server)
 	go func() {
+		defer close(served)
+		var handlers sync.WaitGroup
+		defer handlers.Wait()
 		for {
 			stream, err := server.Accept()
 			if err != nil {
 				return
 			}
-			go agent_server.HandleAgentSession(stream, a.server)
+			handlers.Go(func() { agent_server.HandleAgentSession(stream, a.server) })
 		}
 	}()
 	go func() {

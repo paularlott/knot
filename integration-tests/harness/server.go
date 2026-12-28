@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -258,8 +259,7 @@ func StartServerAt(cfg *Config, bins *Binaries, name, hostAddr string, extraArgs
 		env = append(env, "DOCKER_HOST="+cfg.DockerHost)
 	}
 	srv.cmd.Env = env
-	srv.cmd.Stdout = logFile
-	srv.cmd.Stderr = logFile
+	logTo(srv.cmd, logFile)
 	if err := srv.cmd.Start(); err != nil {
 		return nil, fmt.Errorf("start server: %w", err)
 	}
@@ -331,8 +331,7 @@ func (s *Server) restart(kill bool, down func()) error {
 	if err != nil {
 		return fmt.Errorf("reopen log: %w", err)
 	}
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
+	logTo(cmd, logFile)
 
 	s.mu.Lock()
 	s.cmd = cmd
@@ -349,6 +348,39 @@ func (s *Server) restart(kill bool, down func()) error {
 		return fmt.Errorf("server %s never became healthy after restart: %w\nserver log tail:\n%s", s.Name, err, s.LogTail(40))
 	}
 	return nil
+}
+
+// logTo has a server log to a file. With KNOT_TEST_LOG_TIMES set each line
+// starts with the time it was logged, to the millisecond, which the server's own
+// don't have.
+func logTo(cmd *exec.Cmd, file *os.File) {
+	if os.Getenv("KNOT_TEST_LOG_TIMES") == "" {
+		cmd.Stdout, cmd.Stderr = file, file
+		return
+	}
+	log := &timedLog{file: file, start: true}
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.WaitDelay = 5 * time.Second // for what it started that has its log open
+}
+
+type timedLog struct {
+	file  *os.File
+	start bool // of a line
+}
+
+func (l *timedLog) Write(p []byte) (int, error) {
+	var out []byte
+	for line := range bytes.Lines(p) {
+		if l.start {
+			out = time.Now().AppendFormat(out, "15:04:05.000 ")
+		}
+		out = append(out, line...)
+		l.start = line[len(line)-1] == '\n'
+	}
+	if _, err := l.file.Write(out); err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }
 
 // waitHealthy polls until the server answers any HTTP request.
@@ -385,6 +417,17 @@ func (s *Server) Kill() {
 		s.cmd.Wait()
 	}
 	s.cleanup()
+}
+
+// Signal sends the server process a signal, such as SIGSTOP and SIGCONT to
+// pause it and have it go on.
+func (s *Server) Signal(sig os.Signal) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.stopped || s.cmd == nil || s.cmd.Process == nil {
+		return fmt.Errorf("server %s is not running", s.Name)
+	}
+	return s.cmd.Process.Signal(sig)
 }
 
 // LogTail returns the last n lines of the server log for diagnostics.

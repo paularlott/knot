@@ -20,7 +20,9 @@ import (
 
 type spaceTransport struct{ nopTransport }
 
-func (spaceTransport) GossipSpace(*model.Space) {}
+func (spaceTransport) GossipSpace(*model.Space)      {}
+func (spaceTransport) LockResource(string) string    { return "lock" }
+func (spaceTransport) UnlockResource(string, string) {}
 
 type deleteRecorder struct {
 	service.Container

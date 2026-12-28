@@ -19,9 +19,8 @@ const (
 )
 
 // ResourceLock is the local, single-process lock record. Leaf nodes and servers
-// without clustering use nothing else. In cluster mode it keeps this server's
-// own operations apart, and the distributed lock pool in the gossip lock
-// package those of different servers; see Cluster.LockResource.
+// without clustering use it. In cluster mode locks come from the distributed
+// lock pool in the gossip lock package instead; see Cluster.LockResource.
 type ResourceLock struct {
 	Id           string
 	UnlockToken  string

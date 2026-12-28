@@ -27,3 +27,24 @@ func TestLegacySessionCookieDomain(t *testing.T) {
 		})
 	}
 }
+
+func TestClusterSizes(t *testing.T) {
+	for _, tt := range []struct {
+		min, expected int
+		ok            bool
+	}{
+		{1, 0, true},
+		{3, 0, true},
+		{3, 4, true},
+		{3, 3, true},
+		{0, 0, true},
+		{-1, 0, false},
+		{1, -1, false},
+		{3, 2, false},
+	} {
+		c := ClusterConfig{MinClusterSize: tt.min, ExpectedClusterSize: tt.expected}
+		if err := c.ValidateSizes(); (err == nil) != tt.ok {
+			t.Errorf("min %d, expected %d: %v", tt.min, tt.expected, err)
+		}
+	}
+}

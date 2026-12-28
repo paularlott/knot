@@ -204,6 +204,7 @@ func TestRequestsWaitForReturningAgent(t *testing.T) {
 			agent_server.SetSessionWait(t, time.Minute)
 			done := f.ask(t, f.owner, name)
 			stillWaiting(t, done, "no agent")
+			health.Set(f.space.Id, true, 0) // for a request that takes until now to get there
 			f.connectAgent(t, f.space)
 			agent_server.SetReported(f.space.Id)
 			if res := finished(t, done); res.StatusCode != c.ok {

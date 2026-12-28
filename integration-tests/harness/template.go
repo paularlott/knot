@@ -19,6 +19,8 @@ type TemplateOptions struct {
 	// Image, when set, overrides the container image for the template
 	// (fully qualified reference). Defaults to the harness base image.
 	Image string
+	// ContainerName, when set, is used in place of <user>-<space>.
+	ContainerName string
 
 	// Volumes is the volume definition YAML attached to the template.
 	Volumes string
@@ -83,6 +85,9 @@ environment:
 		// host port 0 = docker assigns an ephemeral port, avoiding
 		// collisions when several spaces use the same template.
 		job += fmt.Sprintf("ports:\n  - 0:%d\n", opts.Port)
+	}
+	if opts.ContainerName != "" {
+		job += "container_name: " + opts.ContainerName + "\n"
 	}
 	if len(opts.Mounts) > 0 {
 		job += "volumes:\n"
