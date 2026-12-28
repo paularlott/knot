@@ -5,6 +5,7 @@ import (
 
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/database"
+	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
 )
 
@@ -24,7 +25,7 @@ import (
 //     reach every server and win over any late-arriving live copy.
 const (
 	conversationRetentionAge   = 365 * 24 * time.Hour
-	conversationReapAge        = 7 * 24 * time.Hour
+	conversationReapAge        = model.DeletedRecordMaxAge
 	conversationRetentionSweep = 24 * time.Hour
 )
 

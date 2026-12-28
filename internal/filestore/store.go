@@ -17,16 +17,17 @@ import (
 
 	badger "github.com/dgraph-io/badger/v4"
 	"github.com/paularlott/gossip/hlc"
+	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/logger"
 )
 
 const (
 	// TombstoneTTL is how long deleted buckets and objects are remembered so
-	// a server returning from an outage cannot resurrect them. It matches how
-	// long the databases keep deleted records (garbageMaxAge in the drivers),
-	// so a server offline longer than this is out of step with the whole system.
-	TombstoneTTL = 3 * 24 * time.Hour
+	// a server returning from an outage cannot resurrect them. It is how
+	// long the databases keep deleted records too, so a server offline longer
+	// than this is out of step with the whole system.
+	TombstoneTTL = model.DeletedRecordMaxAge
 
 	// DigestSlots is how many parts each bucket's digest is split into, so
 	// anti-entropy repairs only the parts of a bucket that differ.

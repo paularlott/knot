@@ -307,12 +307,10 @@ func (s *Service) HandleDeleteResponse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Soft delete with 7-day grace period before final deletion
+	// Soft delete, remembered as long as any deletion
 	response.IsDeleted = true
 	response.UpdatedAt = hlc.Now()
-	// Set ExpiresAt to 7 days from now for grace period
-	gracePeriod := 7 * 24 * time.Hour
-	expiresAt := time.Now().UTC().Add(gracePeriod)
+	expiresAt := time.Now().UTC().Add(model.DeletedRecordMaxAge)
 	response.ExpiresAt = &expiresAt
 
 	if err := db.SaveResponse(response); err != nil {

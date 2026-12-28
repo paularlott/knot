@@ -20,7 +20,7 @@ import (
 const (
 	healthCheckInterval = 10 * time.Second
 	gcInterval          = 1 * time.Hour
-	garbageMaxAge       = 3 * 24 * time.Hour
+	garbageMaxAge       = model.DeletedRecordMaxAge
 )
 
 // connectRetryDelay is a var so tests can shorten it; realConnect retries
@@ -242,7 +242,7 @@ func (db *RedisDbDriver) Connect() error {
 				return obj.IsDeleted, obj.UpdatedAt.Time(), nil
 			})
 
-			db.cleanupObjectType("SpaceUsage", before.Add(-4*24*time.Hour), func(data []byte) (bool, time.Time, error) {
+			db.cleanupObjectType("SpaceUsage", time.Now().UTC().Add(-model.SpaceUsageDayRetention), func(data []byte) (bool, time.Time, error) {
 				var obj model.SpaceUsageSample
 				if err := json.Unmarshal(data, &obj); err != nil {
 					return false, time.Time{}, err

@@ -538,6 +538,8 @@ func (c *Cluster) Start(peers []string, originServer string, originToken string)
 		// fewer than MinClusterSize servers of the zone are seen, this server
 		// neither leads nor gets locks.
 		c.election.Start()
+
+		c.startHeartbeat()
 	} else if originServer != "" && originToken != "" {
 		c.runLeafClient(originServer, originToken)
 	}

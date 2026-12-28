@@ -163,6 +163,9 @@ type ClusterConfig struct {
 	// again soon after a restart while another server is down. 0 is not set:
 	// the servers go by how many they have seen.
 	ExpectedClusterSize int
+	// ForceStart starts the server though it was out of the cluster for longer
+	// than model.MaxServerAbsence.
+	ForceStart bool
 }
 
 // ValidateLeaf checks that a leaf node isn't given an address in a cluster, as a

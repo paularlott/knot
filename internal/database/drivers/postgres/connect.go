@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/dns"
 	"github.com/paularlott/logger"
 
@@ -20,7 +21,7 @@ import (
 const (
 	healthCheckInterval = 10 * time.Second
 	gcInterval          = 1 * time.Hour
-	garbageMaxAge       = 3 * 24 * time.Hour
+	garbageMaxAge       = model.DeletedRecordMaxAge
 )
 
 type PostgresDriver struct {

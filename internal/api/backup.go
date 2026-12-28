@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/paularlott/knot/apiclient"
@@ -204,6 +205,8 @@ func streamKind(ctx context.Context, kind, limitUser, ownerId, limitTemplate str
 		if err != nil {
 			return err
 		}
+		// When this server last ran says nothing of the one restored into
+		v = slices.DeleteFunc(v, func(c *model.CfgValue) bool { return c.Name == model.HeartbeatCfgName })
 		return each(len(v), func(i int) any { return v[i] })
 	case "templates":
 		v, err := db.GetTemplates()

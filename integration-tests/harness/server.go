@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -348,6 +349,28 @@ func (s *Server) restart(kill bool, down func()) error {
 		return fmt.Errorf("server %s never became healthy after restart: %w\nserver log tail:\n%s", s.Name, err, s.LogTail(40))
 	}
 	return nil
+}
+
+// RunRefused runs the server while it is down, see CrashWith, for a start that
+// it refuses: it returns what it printed and its exit code once it has ended.
+// One that goes on running is killed, and is an error.
+func (s *Server) RunRefused(timeout time.Duration) (string, int, error) {
+	s.mu.Lock()
+	old := s.cmd
+	s.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, s.bins.Server, old.Args[1:]...)
+	cmd.Dir, cmd.Env = old.Dir, old.Env
+	out, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		return string(out), 0, fmt.Errorf("server %s was still running after %v", s.Name, timeout)
+	}
+	var exit *exec.ExitError
+	if err != nil && !errors.As(err, &exit) {
+		return string(out), 0, err
+	}
+	return string(out), cmd.ProcessState.ExitCode(), nil
 }
 
 // logTo has a server log to a file. With KNOT_TEST_LOG_TIMES set each line

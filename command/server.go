@@ -488,6 +488,12 @@ var ServerCmd = &cli.Command{
 			ConfigPath: []string{"server.cluster.tcp_only"},
 			EnvVars:    []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_TCP_ONLY"},
 		},
+		&cli.BoolFlag{
+			Name:       "cluster-force-start",
+			Usage:      "Start in the cluster even if this server was off for more than 7 days, which is refused otherwise as it can bring back what was deleted meanwhile. Right for every server when the whole cluster was off. For one start only: remove it afterwards.",
+			ConfigPath: []string{"server.cluster.force_start"},
+			EnvVars:    []string{config.CONFIG_ENV_PREFIX + "_CLUSTER_FORCE_START"},
+		},
 
 		// Origin / Leaf server flags
 		&cli.StringFlag{
@@ -1067,6 +1073,12 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 
 	logger.Info("starting knot version", "version", build.Version)
 	logger.Info("starting on", "listen", listen)
+
+	// Before anything reads or changes the records. Returned rather than logged,
+	// so that it is on stderr whatever the log settings.
+	if err := cluster.CheckAbsence(); err != nil {
+		return err
+	}
 
 	// Initialize the API helpers
 	service.SetUserService(api_utils.NewApiUtilsUsers())
@@ -1996,6 +2008,7 @@ func buildServerConfig(cmd *cli.Command) *config.ServerConfig {
 			AllowLeafNodes:      cmd.GetBool("allow-leaf-nodes"),
 			MinClusterSize:      cmd.GetInt("min-cluster-size"),
 			ExpectedClusterSize: cmd.GetInt("expected-cluster-size"),
+			ForceStart:          cmd.GetBool("cluster-force-start"),
 			Compression:         cmd.GetBool("cluster-compression"),
 			TCPOnly:             cmd.GetBool("cluster-tcp-only"),
 		},
