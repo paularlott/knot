@@ -695,12 +695,15 @@ func (d *EventDispatcher) MergeInFlight(entries []*InFlightEntry) {
 // so peers that missed the direct done notification (e.g. they were down)
 // learn the entry is complete and remove it after the retention window;
 // otherwise the record would live on those peers until MaxPendingAge.
+// They are copies, as the entries go on changing under d.mu while these are
+// sent. A payload is shared, since it never changes once an event is raised.
 func (d *EventDispatcher) GetEntriesForGossip() []*InFlightEntry {
 	var entries []*InFlightEntry
 
 	d.mu.RLock()
 	for _, entry := range d.inFlight {
-		entries = append(entries, entry)
+		copied := *entry
+		entries = append(entries, &copied)
 	}
 	d.mu.RUnlock()
 

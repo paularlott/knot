@@ -275,6 +275,31 @@ func TestGetEntriesForGossipIncludesTombstones(t *testing.T) {
 	}
 }
 
+// Entries are encoded for the other servers while deliveries go on changing
+// them, so those handed out must be copies (the race shows with -race).
+func TestEntriesForGossipDoNotChange(t *testing.T) {
+	d := newTestDispatcher()
+	d.recordInFlight(testEnvelope("evt"), "sink")
+
+	entries := d.GetEntriesForGossip()
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if _, err := json.Marshal(entries); err != nil {
+			t.Error(err)
+		}
+	})
+	d.markRetry("evt", "sink", 1, "failed")
+	d.MarkEventDone("evt")
+	wg.Wait()
+
+	if e := entries[0]; e.Status != "pending" || e.Attempts != 0 || !e.TombstonedAt.IsZero() {
+		t.Errorf("an entry handed out changed: status %q, attempts %d", e.Status, e.Attempts)
+	}
+	if !d.entryDone("evt", "sink") {
+		t.Error("the dispatcher's own entry isn't done")
+	}
+}
+
 // The leader must fire exactly one "done" notification once every reserved sink
 // delivery has completed — not before. Regression test: the pending counter was
 // once incremented after spawning deliveries, letting a fast delivery fire a
