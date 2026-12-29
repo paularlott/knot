@@ -22,6 +22,9 @@ type startFailedDocker struct {
 	noImage atomic.Bool
 	pulls   atomic.Int32
 	pull    chan struct{}
+	creates atomic.Int32
+	create  chan struct{} // the same for the container's making
+	removes atomic.Int32
 }
 
 func newStartFailedDocker(t *testing.T) *startFailedDocker {
@@ -48,9 +51,16 @@ func newStartFailedDocker(t *testing.T) *startFailedDocker {
 				w.Write([]byte(`{"error":"no such image"}`))
 			}
 		case strings.HasSuffix(r.URL.Path, "/containers/create"):
+			d.creates.Add(1)
+			if d.create != nil {
+				<-d.create
+			}
 			w.WriteHeader(201)
 			w.Write([]byte(`{"Id":"made"}`))
 		case strings.HasSuffix(r.URL.Path, "/start"), strings.HasSuffix(r.URL.Path, "/stop"), r.Method == http.MethodDelete:
+			if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/made") {
+				d.removes.Add(1)
+			}
 			w.WriteHeader(204)
 		default:
 			w.WriteHeader(404)
@@ -148,14 +158,8 @@ func TestStartFailedIsRecorded(t *testing.T) {
 		t.Fatal(err)
 	}
 	want("stopped", false, false)
-	before, _ := db.GetSpace(id)
 	close(d.pull)
-	for range 5000 {
-		if now, _ := db.GetSpace(id); now.UpdatedAt != before.UpdatedAt {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
+	time.Sleep(100 * time.Millisecond)
 	want("stopped, and the start then failed", false, false)
 	d.pull = nil
 

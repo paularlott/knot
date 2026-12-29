@@ -129,6 +129,7 @@ resources → events → ports → logs → clustering.
 | Test | What it proves |
 |---|---|
 | `TestSpaceLifecycle` | create/start, update description and custom fields, stop, start, restart — with `echo` proving liveness after each step |
+| `TestSpaceStopWhileStarting` | with Docker behind a proxy that holds up the image pull, or the container's start: a space that is stopped as it starts stays stopped, leaves no container, uses no compute units and hasn't failed to start; one started again, or restarted, runs in one container whatever becomes of the start before; one deleted after the stop, or with its owner, or in a pool that is stopped, leaves nothing either (docker only) |
 | `TestSpaceUserIsolation` | user1 cannot read, list, or run commands in another user's space |
 | `TestSpaceRenameKeepsVolumes` | a renamed space keeps the volume and folder named after it, a new space with its old name gets its own, and deleting both leaves nothing behind |
 | `TestSpaceRootFiles` | a space's folder goes with it, when the space is deleted and when it is moved to another server, though the space's root made what is in it, and what links in it lead to stays. Only a Linux server run by a user other than root shows the difference: Docker Desktop and OrbStack give the files on a Mac to whoever runs knot |

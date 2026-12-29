@@ -192,13 +192,18 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 
+	start := container.CurrentStart(space.Id)
 	go func() {
+		defer start.End()
 		// Large image pulls can legitimately take a while; use a long startup window.
 		ctx, cancel := context.WithTimeout(context.Background(), spaceStartupTimeout)
 		defer cancel()
 
-		succeeded := false
+		succeeded, gaveUp := false, false
 		defer func() {
+			if gaveUp {
+				return
+			}
 			space.IsPending = false
 			space.StartFailed = !succeeded && service.StartUnderWay(space.Id)
 			space.UpdatedAt = hlc.Now()
@@ -214,6 +219,20 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 				sse.PublishSpaceChanged(space.Id, space.UserId)
 			}
 		}()
+
+		// Pulled before the container is run, as a stop can give that up. If it
+		// can't be, run says why.
+		fetchCtx, fetchCancel := start.FetchContext(ctx)
+		imageArchitecture(fetchCtx, spec.Image)
+		fetchCancel()
+
+		// Stopped while the image was fetched: whoever stopped it records that
+		if !start.GoOn() {
+			gaveUp = true
+			c.logger.Info("start given up", "space_id", space.Id)
+			startlog.Info(space.Id, "This start was given up: the space was stopped or restarted")
+			return
+		}
 
 		// The restricted space's agent must match the architecture the
 		// image runs as, known only once the image is pulled.

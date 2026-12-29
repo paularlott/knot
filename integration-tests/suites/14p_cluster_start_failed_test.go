@@ -167,7 +167,7 @@ func TestClusterStartFailed(t *testing.T) {
 	readUntil(t, startLog(t, z.ctx, a.u, space), gone, 10*time.Second)
 	knot(gone, "space", "logs", name)
 
-	// A new start, stopped by the user before it fails
+	// A new start, stopped by the user while the image is pulled
 	registry.hold()
 	start()
 	want("starting again", false, true, false)
@@ -175,7 +175,7 @@ func TestClusterStartFailed(t *testing.T) {
 		t.Fatalf("stop: %v (status %d)", err, code)
 	}
 	registry.release()
-	readUntil(t, startLog(t, z.ctx, a.u, space), "Couldn't pull image", time.Minute)
+	readUntil(t, startLog(t, z.ctx, a.u, space), "This start was given up", time.Minute)
 	time.Sleep(time.Second)
 	want("stopped by the user as it started", false, false, false)
 

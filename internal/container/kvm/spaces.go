@@ -162,12 +162,17 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 
+	start := container.CurrentStart(space.Id)
 	go func() {
+		defer start.End()
 		ctx, cancel := context.WithTimeout(context.Background(), spaceStartupTimeout)
 		defer cancel()
 
-		succeeded := false
+		succeeded, gaveUp := false, false
 		defer func() {
+			if gaveUp {
+				return
+			}
 			space.IsPending = false
 			space.StartFailed = !succeeded && service.StartUnderWay(space.Id)
 			space.UpdatedAt = hlc.Now()
@@ -235,7 +240,26 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			// Either way, a disk that is already present is the space's
 			// machine: recreating the overlay would wipe it.
 			needsDefine = true
-			if err := c.ensureSpaceDisk(ctx, spec.Image, spec.Disk, domain, spaceDir, diskPath); err != nil {
+			var err error
+			if _, missing := os.Stat(diskPath); missing != nil {
+				// Downloaded before the disk is made, as a stop can give that up
+				fetchCtx, fetchCancel := start.FetchContext(ctx)
+				_, err = c.resolveBaseImage(fetchCtx, spec.Image)
+				fetchCancel()
+			}
+
+			// Stopped while the image was fetched: whoever stopped it records that
+			if !start.GoOn() {
+				gaveUp = true
+				c.logger.Info("start given up", "space_id", space.Id)
+				startlog.Info(space.Id, "This start was given up: the space was stopped or restarted")
+				return
+			}
+
+			if err == nil {
+				err = c.ensureSpaceDisk(ctx, spec.Image, spec.Disk, domain, spaceDir, diskPath)
+			}
+			if err != nil {
 				c.logger.Error("ensuring space disk error", "domain", domain, "error", err)
 				startlog.Error(space.Id, "Couldn't make the VM's disk: %s", container.UserError(err, spec.Environment...))
 				return

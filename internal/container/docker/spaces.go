@@ -520,12 +520,17 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 
+	start := container.CurrentStart(space.Id)
 	go func() {
+		defer start.End()
 		ctx, cancel := context.WithTimeout(context.Background(), spaceStartupTimeout)
 		defer cancel()
 
-		succeeded := false
+		succeeded, gaveUp := false, false
 		defer func() {
+			if gaveUp {
+				return
+			}
 			space.IsPending = false
 			space.StartFailed = !succeeded && service.StartUnderWay(space.Id)
 			space.UpdatedAt = hlc.Now()
@@ -550,9 +555,19 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 
 		c.Logger.Debug("pulling image", "image", spec.Image)
 		startlog.Info(space.Id, "Pulling image %s", spec.Image)
-		pullCtx, pullCancel := context.WithTimeout(ctx, imagePullTimeout)
+		fetchCtx, fetchCancel := start.FetchContext(ctx)
+		pullCtx, pullCancel := context.WithTimeout(fetchCtx, imagePullTimeout)
 		err := c.imagePull(pullCtx, spec.Image, authHeader)
 		pullCancel()
+		fetchCancel()
+
+		// Stopped while the image was fetched: whoever stopped it records that
+		if !start.GoOn() {
+			gaveUp = true
+			c.Logger.Info("start given up", "space_id", space.Id)
+			startlog.Info(space.Id, "This start was given up: the space was stopped or restarted")
+			return
+		}
 		if err != nil {
 			// A failed pull is fatal only when the image isn't available
 			// locally: the registry may be unreachable or refuse the

@@ -194,6 +194,11 @@ func (h *Helper) DeleteVolume(volume *model.Volume) error {
 }
 
 func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *model.User) error {
+	return h.startSpace(space, template, user, nil)
+}
+
+// startSpace is StartSpace with the start, if it has been begun already.
+func (h *Helper) startSpace(space *model.Space, template *model.Template, user *model.User, start *container.Start) error {
 	// A restrictions block the space can't run with refuses the start,
 	// rather than running it as an ordinary space or failing in the
 	// platform. So does an owner who is disabled, and a bridged KVM space
@@ -204,7 +209,13 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 		startlog.Begin(space.Id, "Starting %s", space.Name)
 		startlog.Error(space.Id, "Couldn't start the space: %v", err)
 		clearPendingAfterRefusal(space)
+		if start != nil {
+			start.End()
+		}
 		return err
+	}
+	if start == nil {
+		start = container.BeginStart(space.Id)
 	}
 
 	db := database.GetInstance()
@@ -219,6 +230,7 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 	unlock()
 	if err != nil {
+		start.End()
 		log.WithError(err).Error("StartSpace")
 		return err
 	}
@@ -232,6 +244,10 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 	// Revert the pending status if the deploy fails
 	var deployFailed = true
 	defer func() {
+		// Otherwise the runtime ends it. Nomad goes on by itself.
+		if deployFailed || !template.IsNodeRuntime() {
+			defer start.End()
+		}
 		if deployFailed {
 			// If the deploy failed then revert the space to not pending
 			space.IsPending = false
@@ -320,7 +336,47 @@ func clearPendingAfterRefusal(space *model.Space) {
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 }
 
+// afterStart leaves a stop or restart of a space that is being started here to
+// when that has ended: act then gets the space as it is by then. A start that is
+// still fetching its image is given up. It reports false if there is no start to
+// wait for, with space brought up to date if it was read during one.
+func afterStart(space *model.Space, restart bool, act func(space *model.Space, next *container.Start, gaveUp bool) error) bool {
+	if space.IsDeployed && !space.IsPending {
+		container.WaitStart(space.Id)
+	}
+	own := *space
+	current := func(space *model.Space) {
+		if now, err := database.GetInstance().GetSpace(space.Id); err == nil {
+			*space = *now
+		}
+	}
+	if container.AfterStart(space.Id, restart, func(next *container.Start, gaveUp bool) {
+		current(&own)
+		if err := act(&own, next, gaveUp); err != nil {
+			log.WithError(err).Error("failed to stop or restart a space that was starting", "space_id", own.Id, "restart", restart)
+		}
+	}) {
+		return true
+	}
+	if space.IsPending && !space.IsDeployed {
+		current(space)
+	}
+	return false
+}
+
 func (h *Helper) StopSpace(space *model.Space) error {
+	if afterStart(space, false, func(space *model.Space, _ *container.Start, gaveUp bool) error {
+		if gaveUp { // there is nothing to stop
+			return spaceutil.MarkSpaceStopped(space)
+		}
+		return h.stopSpace(space)
+	}) {
+		return nil
+	}
+	return h.stopSpace(space)
+}
+
+func (h *Helper) stopSpace(space *model.Space) error {
 	db := database.GetInstance()
 
 	// Get the template
@@ -404,6 +460,20 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		startlog.Error(space.Id, "Couldn't restart the space: %v", err)
 		return err
 	}
+
+	if afterStart(space, true, func(space *model.Space, next *container.Start, gaveUp bool) error {
+		if gaveUp {
+			return h.startSpace(space, template, user, next)
+		}
+		return h.restartSpace(space, template, user)
+	}) {
+		return nil
+	}
+	return h.restartSpace(space, template, user)
+}
+
+func (h *Helper) restartSpace(space *model.Space, template *model.Template, user *model.User) error {
+	db := database.GetInstance()
 
 	containerClient, err := h.createClientFor(template)
 	if err != nil {
@@ -494,6 +564,15 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 				}
 				sse.PublishSpaceChanged(space.Id, space.UserId)
 				return
+			}
+
+			// Its owner may be deleted while it starts
+			if underWay, gaveUp := container.GiveUpStart(space.Id); underWay {
+				if now, err := db.GetSpace(space.Id); err == nil {
+					space.IsPending, space.IsDeployed = now.IsPending && !gaveUp, now.IsDeployed
+					space.ContainerId, space.NomadNamespace = now.ContainerId, now.NomadNamespace
+					db.SaveSpace(space, []string{"IsPending"})
+				}
 			}
 
 			// If the space is deployed, stop the job
