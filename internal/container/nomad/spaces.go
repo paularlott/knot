@@ -555,6 +555,27 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 		}
 
 		for {
+			// Its owner may be deleted while it starts, on any server, and no
+			// job may outlive it. The others may have been sent the space as
+			// this one had it, so they are told again.
+			if !oldSpace.IsDeployed {
+				if now, err := database.GetInstance().GetSpace(space.Id); err == nil && now.IsDeleted {
+					if _, err := client.DeleteJob(space.ContainerId, space.NomadNamespace); err != nil {
+						client.logger.WithError(err).Error("stopping the job of a deleted space", "space_id", space.Id, "nomad_job", space.ContainerId)
+						time.Sleep(jobSlowPoll)
+						continue
+					}
+					now.UpdatedAt = hlc.Now()
+					if err := database.GetInstance().SaveSpace(now, []string{"UpdatedAt"}); err != nil {
+						client.logger.WithError(err).Error("saving a deleted space", "space_id", space.Id)
+					}
+					if transport := service.GetTransport(); transport != nil {
+						transport.GossipSpace(now)
+					}
+					return
+				}
+			}
+
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			code, data, err := client.ReadJob(ctx, space.ContainerId, space.NomadNamespace)
 			cancel()

@@ -37,7 +37,7 @@ func TestMonitorGivesUpOnStuckJob(t *testing.T) {
 		"runs after all":              {refusals: 1000, late: true, deployed: true, deletions: 1},
 		"long begun, as seen at boot": {started: time.Hour, fails: true, deletions: 1},
 		"a stop that takes long":      {stopping: true},
-		"deleted since":               {gone: true},
+		"deleted since":               {gone: true, deletions: 1},
 		"started again since":         {again: true},
 	} {
 		t.Run(name, func(t *testing.T) {

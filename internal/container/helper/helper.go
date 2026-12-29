@@ -576,8 +576,9 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 				}
 			}
 
-			// If the space is deployed, stop the job
-			if space.IsDeployed {
+			// If the space is deployed, stop the job. So may Nomad have one to
+			// run for a space that is starting, whose owner was deleted.
+			if space.IsDeployed || space.IsPending && !template.IsNodeRuntime() && space.ContainerId != "" {
 				// Get user for script execution
 				user, err := db.GetUser(space.UserId)
 				if err != nil {
