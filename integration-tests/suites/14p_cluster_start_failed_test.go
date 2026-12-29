@@ -140,25 +140,32 @@ func TestClusterStartFailed(t *testing.T) {
 	}
 	const gone = "the log of that start is no longer available"
 
+	knot := func(want string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(bins.Server, append(args, "--server", b.BaseURL, "--token", b.u.Token)...)
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(os.Environ(), "HOME="+cmd.Dir)
+		out, err := cmd.CombinedOutput()
+		if err != nil || !strings.Contains(string(out), name) || !strings.Contains(string(out), want) {
+			t.Errorf("knot %v: %v, want %q in\n%s", args, err, want, out)
+		}
+	}
 	want("never started", false, false, false)
+	knot("isn't running and has no log", "space", "logs", name)
 	start()
 	want("no image", false, false, true)
 	if log := strings.Join(readUntil(t, startLog(t, z.ctx, b.u, space), "isn't running", 10*time.Second), ""); !strings.Contains(log, "Couldn't pull image") {
 		t.Errorf("the start-up log doesn't say why:\n%s", log)
 	}
-	cmd := exec.Command(bins.Server, "space", "list", "--server", b.BaseURL, "--token", b.u.Token)
-	cmd.Dir = t.TempDir()
-	cmd.Env = append(os.Environ(), "HOME="+cmd.Dir)
-	out, err := cmd.CombinedOutput()
-	if err != nil || !strings.Contains(string(out), name) || !strings.Contains(string(out), "Failed to start") {
-		t.Errorf("knot space list: %v\n%s", err, out)
-	}
+
+	knot("Failed to start", "space", "list")
 
 	if err := a.Restart(); err != nil {
 		t.Fatal(err)
 	}
 	want("after a restart of its server", false, false, true)
 	readUntil(t, startLog(t, z.ctx, a.u, space), gone, 10*time.Second)
+	knot(gone, "space", "logs", name)
 
 	// A new start, stopped by the user before it fails
 	registry.hold()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/paularlott/cli"
+	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/command/cmdutil"
 )
 
@@ -63,6 +64,7 @@ var LogsCmd = &cli.Command{
 		}
 		defer ws.Close()
 
+		empty := true
 		for {
 			_, message, err := ws.ReadMessage()
 			if err != nil {
@@ -74,11 +76,31 @@ var LogsCmd = &cli.Command{
 
 			// if message is just a byte of 0 then end of history
 			if len(message) == 1 && message[0] == 0 && !follow {
+				if empty {
+					if space, _, err := client.GetSpace(ctx, spaceId); err == nil {
+						fmt.Fprintln(os.Stderr, noLog(space))
+					}
+				}
 				break
 			}
 
+			empty = false
 			fmt.Print(string(message))
 		}
 		return nil
 	},
+}
+
+// noLog says why there is nothing to show for a space.
+func noLog(space *apiclient.SpaceDefinition) string {
+	switch {
+	case space.IsDeployed:
+		return space.Name + " has no log yet."
+	case space.IsPending:
+		return space.Name + " is starting and has no log yet."
+	case space.StartFailed:
+		return space.Name + " failed to start, but the log of that start is no longer available. Start it again to see why."
+	default:
+		return space.Name + " isn't running and has no log."
+	}
 }
