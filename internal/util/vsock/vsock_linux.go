@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"net"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/sys/unix"
@@ -53,8 +54,13 @@ type listener struct {
 		Read(func(uintptr) bool) error
 	}
 	addr *Addr
+	// closed is set by Close. The raw connection of a closed file fails with
+	// an error of the runtime's own ("use of closed file"), which is neither
+	// os.ErrClosed nor net.ErrClosed, so Accept can't tell by the error.
+	closed atomic.Bool
 }
 
+// Accept returns net.ErrClosed once the listener is closed.
 func (l *listener) Accept() (net.Conn, error) {
 	var (
 		nfd  int
@@ -66,6 +72,9 @@ func (l *listener) Accept() (net.Conn, error) {
 		return !errors.Is(aerr, unix.EAGAIN)
 	})
 	if err != nil {
+		if l.closed.Load() {
+			return nil, net.ErrClosed
+		}
 		return nil, netError(err)
 	}
 	if aerr != nil {
@@ -78,7 +87,11 @@ func (l *listener) Accept() (net.Conn, error) {
 	return newConn(nfd, l.addr, remote)
 }
 
-func (l *listener) Close() error   { return l.f.Close() }
+func (l *listener) Close() error {
+	l.closed.Store(true)
+	return l.f.Close()
+}
+
 func (l *listener) Addr() net.Addr { return l.addr }
 
 // DefaultDialTimeout bounds a connect when ctx has no deadline.

@@ -4,10 +4,14 @@ package vsock
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
+	"os"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // cidLocal is VMADDR_CID_LOCAL, served by the vsock_loopback module.
@@ -103,5 +107,47 @@ func TestDialRefused(t *testing.T) {
 	defer cancel()
 	if _, err := Dial(ctx, cidLocal, 0xFFFFFFF0); err == nil {
 		t.Fatal("expected an error dialling a port nobody listens on")
+	}
+}
+
+// Accept on a closed listener gives net.ErrClosed, whether it was waiting or is
+// called afterwards: whoever serves the listener stops by it. A unix socket
+// stands in for the vsock one, which may not be available.
+func TestAcceptAfterClose(t *testing.T) {
+	fd, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_NONBLOCK|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := os.NewFile(uintptr(fd), "listener")
+	defer f.Close()
+	if err := unix.Bind(fd, &unix.SockaddrUnix{Name: t.TempDir() + "/s"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := unix.Listen(fd, 1); err != nil {
+		t.Fatal(err)
+	}
+	rc, err := f.SyscallConn()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := &listener{f: f, rc: rc, addr: &Addr{}}
+
+	waiting := make(chan error, 1)
+	go func() {
+		_, err := l.Accept()
+		waiting <- err
+	}()
+	time.Sleep(50 * time.Millisecond)
+	l.Close()
+	select {
+	case err := <-waiting:
+		if !errors.Is(err, net.ErrClosed) {
+			t.Errorf("the waiting Accept gave %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Accept did not return after Close")
+	}
+	if _, err := l.Accept(); !errors.Is(err, net.ErrClosed) {
+		t.Errorf("Accept after Close gave %v", err)
 	}
 }

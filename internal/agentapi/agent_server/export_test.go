@@ -7,7 +7,10 @@ import (
 	"time"
 )
 
-var HandleAgentSession = handleAgentSession
+var (
+	HandleAgentSession = handleAgentSession
+	ConnectionClosed   = connectionClosed
+)
 
 // HandleAgentConnection serves an agent's connection, with any parameters
 // after it left at zero.

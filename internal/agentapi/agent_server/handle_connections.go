@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"time"
@@ -53,6 +54,13 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 		if agentRejectedCertificate(err) {
 			logger.Warn("an agent rejected this server's agent TLS certificate: the space was started by a server with a different encryption key; every server in a zone must use the same encryption key (server.encrypt / --encrypt)",
 				"remote", conn.RemoteAddr().String())
+			return
+		}
+		// Exactly io.EOF: the peer closed before the first byte of the message,
+		// as a health check or a port scan does. One cut short is
+		// io.ErrUnexpectedEOF.
+		if errors.Is(err, io.EOF) {
+			logger.WithError(err).Debug("connection closed before registering:", "remote", conn.RemoteAddr().String())
 			return
 		}
 		logger.WithError(err).Error("Error reading register message:")
@@ -330,6 +338,11 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 				return
 			}
 
+			if connectionClosed(err) {
+				logger.Info("agent disconnected:", "session_id", session.Id)
+				return
+			}
+
 			logger.WithError(err).Error("accepting connection:")
 			return
 		}
@@ -344,6 +357,14 @@ func handleAgentConnection(conn net.Conn, relayed bool) {
 		// Handle the connection
 		go handleAgentSession(stream, session)
 	}
+}
+
+// connectionClosed reports whether err, from the agent's mux session or one of
+// its streams, only says that the other side or this one closed it, as when a
+// space stops. A reset, a missed keepalive or a frame cut short is not that:
+// the agent was lost.
+func connectionClosed(err error) bool {
+	return errors.Is(err, io.EOF) || errors.Is(err, yamux.ErrSessionShutdown) || errors.Is(err, net.ErrClosed)
 }
 
 func shouldMarkHealthyOnRegistration(template *model.Template) bool {
@@ -396,6 +417,11 @@ func handleAgentSession(stream net.Conn, session *Session) {
 		// Read the command
 		cmd, err := msg.ReadCommand(stream)
 		if err != nil {
+			if connectionClosed(err) {
+				// The normal end of a stream, after its last command
+				log.WithError(err).Debug("session stream closed:", "session_id", session.Id)
+				return
+			}
 			log.WithError(err).Error("session reading command:")
 			return
 		}

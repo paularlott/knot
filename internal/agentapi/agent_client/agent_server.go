@@ -173,6 +173,12 @@ func (s *agentServer) ConnectAndServe() {
 
 		StartConnectionLoop:
 
+			// The agent may have shut down since the last attempt
+			if s.ctx.Err() != nil {
+				log.Info("context cancelled, not connecting to server:", "server", s.address)
+				return
+			}
+
 			// Check if the max connection attempts have been reached
 			if s.connectionAttempts >= maxConnectionAttempts {
 				log.Error("maximum connection attempts reached for server , giving up", "server", s.address)
@@ -255,6 +261,12 @@ func (s *agentServer) ConnectAndServe() {
 				continue
 			}
 			s.setConn(conn)
+			// Shutdown clears s.conn, so conn is used from here. One that came
+			// before setConn didn't close it.
+			if s.ctx.Err() != nil {
+				conn.Close()
+				continue
+			}
 
 			// Registration proves possession of the space's registration
 			// key via a challenge-response: offer a nonce when we hold a
@@ -273,17 +285,17 @@ func (s *agentServer) ConnectAndServe() {
 				register.Nonce, err = crypt.NewAgentNonce()
 				if err != nil {
 					log.WithError(err).Error("generating registration nonce:")
-					s.conn.Close()
+					conn.Close()
 					time.Sleep(connectRetryDelay)
 					s.connectionAttempts++
 					continue
 				}
 			}
 
-			err = msg.WriteMessage(s.conn, &register)
+			err = msg.WriteMessage(conn, &register)
 			if err != nil {
-				log.WithError(err).Error("sending register message:")
-				s.conn.Close()
+				s.logRegistrationError(err, "sending register message:")
+				conn.Close()
 				time.Sleep(connectRetryDelay)
 				s.connectionAttempts++
 				continue
@@ -291,28 +303,28 @@ func (s *agentServer) ConnectAndServe() {
 
 			// The reply is either the challenge, or the final response
 			// (from a pre-handshake server).
-			challenge, response, err := msg.ReadRegistrationReply(s.conn)
+			challenge, response, err := msg.ReadRegistrationReply(conn)
 			if err != nil {
-				log.WithError(err).Error("decoding registration reply:")
-				s.conn.Close()
+				s.logRegistrationError(err, "decoding registration reply:")
+				conn.Close()
 				time.Sleep(connectRetryDelay)
 				s.connectionAttempts++
 				continue
 			}
 			if challenge != nil {
 				register.Proof = crypt.AgentRegistrationProof(cfg.RegistrationKey, s.spaceId, register.Nonce, challenge.ServerNonce)
-				if err := msg.WriteMessage(s.conn, &register); err != nil {
-					log.WithError(err).Error("sending registration proof:")
-					s.conn.Close()
+				if err := msg.WriteMessage(conn, &register); err != nil {
+					s.logRegistrationError(err, "sending registration proof:")
+					conn.Close()
 					time.Sleep(connectRetryDelay)
 					s.connectionAttempts++
 					continue
 				}
 
 				response = &msg.RegisterResponse{}
-				if err := msg.ReadMessageWithTimeout(s.conn, response, msg.RegistrationReplyTimeout); err != nil {
-					log.WithError(err).Error("decoding register response:")
-					s.conn.Close()
+				if err := msg.ReadMessageWithTimeout(conn, response, msg.RegistrationReplyTimeout); err != nil {
+					s.logRegistrationError(err, "decoding register response:")
+					conn.Close()
 					time.Sleep(connectRetryDelay)
 					s.connectionAttempts++
 					continue
@@ -322,6 +334,7 @@ func (s *agentServer) ConnectAndServe() {
 			// If get a freeze then spin here as server going to reboot
 			if response.Freeze {
 				log.Info("server is going to reboot, waiting for it to start...")
+				conn.Close()
 				time.Sleep(40 * time.Second)
 				continue
 			}
@@ -333,7 +346,7 @@ func (s *agentServer) ConnectAndServe() {
 				} else {
 					log.Error("registration rejected")
 				}
-				s.conn.Close()
+				conn.Close()
 				time.Sleep(connectRetryDelay)
 				s.connectionAttempts++
 				continue
@@ -454,7 +467,7 @@ func (s *agentServer) ConnectAndServe() {
 			}
 
 			// Open the mux session
-			mux, err := yamux.Client(s.conn, &yamux.Config{
+			mux, err := yamux.Client(conn, &yamux.Config{
 				AcceptBacklog:          256,
 				EnableKeepAlive:        true,
 				KeepAliveInterval:      30 * time.Second,
@@ -494,6 +507,11 @@ func (s *agentServer) ConnectAndServe() {
 					// Accept a new connection
 					stream, err := mux.Accept()
 					if err != nil {
+						// Shutdown closed the session: the context's case ends the loop
+						if s.ctx.Err() != nil {
+							continue
+						}
+
 						log.WithError(err).Error("accepting connection:")
 
 						// In the case of errors, destroy the session and start over
@@ -509,6 +527,16 @@ func (s *agentServer) ConnectAndServe() {
 			}
 		}
 	}()
+}
+
+// logRegistrationError logs a failure while registering, which is not an error
+// when it is Shutdown that closed the connection.
+func (s *agentServer) logRegistrationError(err error, text string) {
+	if s.ctx.Err() != nil {
+		log.WithError(err).Debug(text)
+		return
+	}
+	log.WithError(err).Error(text)
 }
 
 func (s *agentServer) Shutdown() {
@@ -629,6 +657,11 @@ func (s *agentServer) handleAgentClientStream(stream net.Conn) {
 	// Read the command
 	cmd, err := msg.ReadCommand(stream)
 	if err != nil {
+		if errors.Is(err, io.EOF) {
+			// Closed without a command
+			log.WithError(err).Debug("stream closed before its command:")
+			return
+		}
 		log.WithError(err).Error("reading command:")
 		return
 	}
