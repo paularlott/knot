@@ -20,6 +20,7 @@ import (
 	"github.com/paularlott/knot/internal/egress"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/startlog"
 	"github.com/paularlott/knot/internal/util"
 	"go.yaml.in/yaml/v4"
 )
@@ -190,10 +191,12 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 		state, err := c.domainState(ctx, domain)
 		if err != nil {
 			c.logger.Error("checking existing domain error", "domain", domain, "error", err)
+			startlog.Error(space.Id, "Couldn't check the VM: %s", container.UserError(err, spec.Environment...))
 			return
 		}
 		if state == "running" {
 			c.logger.Error("domain already exists and is running", "domain", domain)
+			startlog.Error(space.Id, "Couldn't start the VM: %s is running already", domain)
 			return
 		}
 
@@ -215,6 +218,7 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			attach, err = resolveAttachment(template.KvmBridge)
 			if err != nil {
 				c.logger.Error("resolving network attachment error", "bridge", template.KvmBridge, "error", err)
+				startlog.Error(space.Id, "Couldn't set up the VM's network: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		}
@@ -232,6 +236,7 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			needsDefine = true
 			if err := c.ensureSpaceDisk(ctx, spec.Image, spec.Disk, domain, spaceDir, diskPath); err != nil {
 				c.logger.Error("ensuring space disk error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't make the VM's disk: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		} else if (previousHash != "" && previousHash != template.Hash) || c.restrictedDomainNeedsRedefine(ctx, domain, &spec) {
@@ -247,6 +252,7 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			}
 			if _, err := c.runVirsh(ctx, "undefine", domain); err != nil && !virshErrorIsNotFound(err) {
 				c.logger.Error("undefining existing domain error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't redefine the VM: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		} else {
@@ -259,15 +265,18 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 
 			if err := os.MkdirAll(filepath.Join(spaceDir, "cloud-init"), 0755); err != nil {
 				c.logger.Error("creating space directory error", "dir", spaceDir, "error", err)
+				startlog.Error(space.Id, "Couldn't make the VM's folder: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 			data, err := c.cloudInitFor(template, space, user, &spec, plan)
 			if err != nil {
 				c.logger.Error("building cloud-init seed error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't make the VM's cloud-init settings: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 			if _, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), data); err != nil {
 				c.logger.Error("writing cloud-init seed error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't write the VM's cloud-init settings: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 
@@ -277,6 +286,7 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			}
 			if _, err := c.runVirsh(ctx, startCmd, domain); err != nil {
 				c.logger.Error("starting existing domain error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't start the VM: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		}
@@ -291,11 +301,13 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			data, err := c.cloudInitFor(template, space, user, &spec, plan)
 			if err != nil {
 				c.logger.Error("building cloud-init seed error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't make the VM's cloud-init settings: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 			seed, err := c.writeCloudInitSeed(ctx, filepath.Join(spaceDir, "cloud-init"), data)
 			if err != nil {
 				c.logger.Error("writing cloud-init seed error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't write the VM's cloud-init settings: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 
@@ -328,12 +340,14 @@ func (c *KVMClient) CreateSpaceJob(user *model.User, template *model.Template, s
 			c.logger.Debug("starting domain", "domain", domain, "memory_mib", memoryMiB, "vcpus", vcpus, "network_restricted", spec.netRestricted, "network", strings.Join(networkArgs(attach), " "), "hostdevs", len(spec.Devices))
 			if _, err := c.runCommand(ctx, "virt-install", installArgs...); err != nil {
 				c.logger.Error("starting domain error", "domain", domain, "error", err)
+				startlog.Error(space.Id, "Couldn't start the VM: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		}
 
 		if _, err := c.waitForState(ctx, domain, "running", 10*time.Minute, pollInterval); err != nil {
 			c.logger.Error("waiting for domain error", "domain", domain, "error", err)
+			startlog.Error(space.Id, "Couldn't start the VM: %s", container.UserError(err, spec.Environment...))
 			return
 		}
 

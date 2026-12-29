@@ -17,6 +17,7 @@ import (
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/startlog"
 	"github.com/paularlott/logger"
 	"go.yaml.in/yaml/v4"
 )
@@ -218,6 +219,7 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		if iso != nil {
 			if err := iso.writeAgent(ctx, spec.Image); err != nil {
 				c.logger.Error("preparing restricted space, error:", "space_id", space.Id, "error", err)
+				startlog.Error(space.Id, "Couldn't prepare the restricted space: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		}
@@ -275,6 +277,7 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		select {
 		case <-ctx.Done():
 			c.logger.Warn("container creation cancelled due to timeout", "space_id", space.Id, "container_name", spec.ContainerName, "timeout", spaceStartupTimeout)
+			startlog.Error(space.Id, "Gave up: the space didn't start within %s", spaceStartupTimeout)
 			return
 		default:
 		}
@@ -282,6 +285,7 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		c.logger.Debug("running container", "spec_containername", spec.ContainerName)
 		if err := c.removeStoppedContainerByName(ctx, spec.ContainerName); err != nil {
 			c.logger.Error("checking existing container, error:", "spec_containername", spec.ContainerName, "error", err)
+			startlog.Error(space.Id, "Couldn't remove the old container %s: %s", spec.ContainerName, container.UserError(err, spec.Environment...))
 			return
 		}
 
@@ -289,12 +293,14 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			c.logger.Error("creating container, error:, output:", "spec_containername", spec.ContainerName, "output", string(output))
+			startlog.Error(space.Id, "Couldn't start the container: %s", container.UserError(&container.CommandError{Name: "container", Err: err, Output: strings.TrimSpace(string(output))}, spec.Environment...))
 			return
 		}
 
 		containerID := normalizeContainerReference(string(output))
 		if containerID == "" {
 			c.logger.Error("creating container returned empty container reference", "spec_containername", spec.ContainerName, "output", string(output))
+			startlog.Error(space.Id, "Couldn't start the container: the runtime gave no container")
 			return
 		}
 		c.logger.Debug("container running,", "spec_containername", spec.ContainerName, "containerid", containerID)

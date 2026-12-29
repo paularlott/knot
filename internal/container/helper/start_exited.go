@@ -222,7 +222,7 @@ func (s *exitedStarter) start(ctx context.Context, spaceId string, slots chan st
 				err = errors.New("it doesn't stay up once started")
 			}
 			logger.WithError(err).Error("couldn't start a space again after the restart, marking it stopped", "space_id", space.Id, "space_name", space.Name, "tries", starts)
-			startlog.Error(space.Id, "Couldn't start the space again: %v", err)
+			startlog.Error(space.Id, "Couldn't start the space again: %s", container.UserError(err))
 			if current, dbErr := db.GetSpace(space.Id); dbErr == nil && s.runsHere(current) {
 				if err := spaceutil.MarkOldSpaceStopped(current); err != nil {
 					logger.WithError(err).Error("failed to mark space stopped", "space_id", space.Id)
@@ -233,7 +233,7 @@ func (s *exitedStarter) start(ctx context.Context, spaceId string, slots chan st
 		default:
 			if err != nil {
 				logger.WithError(err).Warn("couldn't start a space again after the restart, trying again", "space_id", space.Id, "space_name", space.Name, "wait", wait)
-				startlog.Info(space.Id, "Couldn't start it, trying again: %v", err)
+				startlog.Info(space.Id, "Couldn't start it, trying again: %s", container.UserError(err))
 			}
 			wait = min(2*wait, s.maxRetry)
 		}

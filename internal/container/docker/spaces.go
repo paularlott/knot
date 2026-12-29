@@ -559,11 +559,11 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 			// slightly older tag) beats a space that can't start at all.
 			if !c.imageExists(ctx, spec.Image) {
 				c.Logger.Error("pulling image error", "image", spec.Image, "error", err)
-				startlog.Error(space.Id, "Couldn't pull image %s: %v", spec.Image, err)
+				startlog.Error(space.Id, "Couldn't pull image %s: %s", spec.Image, container.UserError(err, spec.Environment...))
 				return
 			}
 			c.Logger.Warn("image pull failed, using local image", "image", spec.Image, "error", err)
-			startlog.Info(space.Id, "Couldn't pull image %s, so using the local copy: %v", spec.Image, err)
+			startlog.Info(space.Id, "Couldn't pull image %s, so using the local copy: %s", spec.Image, container.UserError(err, spec.Environment...))
 		}
 
 		select {
@@ -576,7 +576,7 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 
 		if err := c.removeStoppedContainerByName(ctx, spec.ContainerName); err != nil {
 			c.Logger.Error("checking existing container error", "name", spec.ContainerName, "error", err)
-			startlog.Error(space.Id, "Couldn't remove the old container %s: %v", spec.ContainerName, err)
+			startlog.Error(space.Id, "Couldn't remove the old container %s: %s", spec.ContainerName, container.UserError(err, spec.Environment...))
 			return
 		}
 
@@ -585,7 +585,7 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 		containerID, err := c.containerCreate(ctx, spec.ContainerName, createReq)
 		if err != nil {
 			c.Logger.Error("creating container error", "name", spec.ContainerName, "error", err)
-			startlog.Error(space.Id, "Couldn't create the container: %v", err)
+			startlog.Error(space.Id, "Couldn't create the container: %s", container.UserError(err, spec.Environment...))
 			return
 		}
 
@@ -596,7 +596,7 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 			if err := c.copyAgentIntoContainer(ctx, containerID, spec.Image); err != nil {
 				c.containerRemove(ctx, containerID)
 				c.Logger.Error("copying agent into container", "name", spec.ContainerName, "error", err)
-				startlog.Error(space.Id, "Couldn't copy the knot agent into the space: %v", err)
+				startlog.Error(space.Id, "Couldn't copy the knot agent into the space: %s", container.UserError(err, spec.Environment...))
 				return
 			}
 		}
@@ -614,7 +614,7 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 		if err := c.containerStart(ctx, containerID); err != nil {
 			c.containerRemove(ctx, containerID)
 			c.Logger.Error("starting container error", "name", spec.ContainerName, "error", err)
-			startlog.Error(space.Id, "Couldn't start the container: %v", err)
+			startlog.Error(space.Id, "Couldn't start the container: %s", container.UserError(err, spec.Environment...))
 			return
 		}
 

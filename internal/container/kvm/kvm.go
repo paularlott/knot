@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/logger"
 )
@@ -55,7 +56,7 @@ func (c *KVMClient) runCommand(ctx context.Context, name string, args ...string)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return stdout.String(), fmt.Errorf("%s %s: %w: %s", name, strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return stdout.String(), &container.CommandError{Name: name, Args: args, Err: err, Output: strings.TrimSpace(stderr.String())}
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }

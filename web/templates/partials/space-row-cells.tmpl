@@ -134,21 +134,21 @@
     </div>
   </template>
 
-  <!-- Starting: the start-up log is available straight away -->
-  <template x-if="s.is_local && spaceStatus(s) === 'starting' && hasSpaceAccessForCurrentUser(s)">
+  <!-- Starting, or just failed to: the start-up log is available straight away -->
+  <template x-if="s.is_local && (spaceStatus(s) === 'starting' || s.start_failed) && hasSpaceAccessForCurrentUser(s)">
     <div class="flex flex-wrap items-center gap-2">
       {{ if .permissionUseLogs }}
-      <button x-show="s.platform !== 'kvm'" type="button" @click="openLogWindow(s.space_id)" class="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-blue-700 hover:bg-gray-100 hover:underline dark:text-blue-300 dark:hover:bg-gray-700 cursor-pointer whitespace-nowrap">
+      <button x-show="s.platform !== 'kvm' || s.start_failed" type="button" @click="openLogWindow(s.space_id)" class="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-blue-700 hover:bg-gray-100 hover:underline dark:text-blue-300 dark:hover:bg-gray-700 cursor-pointer whitespace-nowrap">
         <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-4" aria-hidden="true" ><path stroke-linecap="round" stroke-linejoin="round" d="M19.5 14.25v-2.625a3.375 3.375 0 0 0-3.375-3.375h-1.5A1.125 1.125 0 0 1 13.5 7.125v-1.5a3.375 3.375 0 0 0-3.375-3.375H8.25m0 12.75h7.5m-7.5 3H12M10.5 2.25H5.625c-.621 0-1.125.504-1.125 1.125v17.25c0 .621.504 1.125 1.125 1.125h12.75c.621 0 1.125-.504 1.125-1.125V11.25a9 9 0 0 0-9-9Z" /></svg>
         <span>View start-up log</span><span class="sr-only"> for <span x-text="s.name"></span></span>
       </button>
       {{ end }}
-      <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap">Ready to connect once started</span>
+      <span class="text-xs text-gray-500 dark:text-gray-400 whitespace-nowrap" x-text="spaceStatus(s) === 'starting' ? 'Ready to connect once started' : 'Failed to start'"></span>
     </div>
   </template>
 
   <!-- Everything else: say why there's nothing to connect to -->
-  <template x-if="!(s.is_local && s.is_deployed && !s.is_pending && hasSpaceAccessForCurrentUser(s)) && !(s.is_local && spaceStatus(s) === 'starting' && hasSpaceAccessForCurrentUser(s))">
+  <template x-if="!(s.is_local && s.is_deployed && !s.is_pending && hasSpaceAccessForCurrentUser(s)) && !(s.is_local && (spaceStatus(s) === 'starting' || s.start_failed) && hasSpaceAccessForCurrentUser(s))">
     <span class="text-xs text-gray-500 dark:text-gray-400" x-text="connectHint(s)"></span>
   </template>
 {{ end }}

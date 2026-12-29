@@ -1128,6 +1128,7 @@ window.spacesListComponent = function (
         target.pending_since = null;
       }
 
+      if (status !== "stopped") target.start_failed = false;
       if (previousStatus && previousStatus !== status) {
         this.announceStatusChange(target, previousStatus, status);
       }
@@ -1291,6 +1292,8 @@ window.spacesListComponent = function (
           break;
         case "stopped":
           if (from === "starting" && !(byUser && recent.action === "stop")) {
+            // The row says so too, with a way to the log that has the reason.
+            space.start_failed = true;
             window.knotAnnounce?.(`${name} failed to start`, { assertive: true });
           } else {
             window.knotAnnounce?.(`${name} has stopped`);
