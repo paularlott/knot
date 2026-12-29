@@ -889,3 +889,38 @@ func TestLiveTemplateVarByName(t *testing.T) {
 		t.Errorf("found %v, %v, want the new variable", got, err)
 	}
 }
+
+// A database from before gets the start_failed column, false for the spaces it
+// has, and it is saved with the rest or by itself.
+func TestLiveSpaceStartFailed(t *testing.T) {
+	db := newLiveDriver(t)
+
+	space := &model.Space{Id: "s-failed", UserId: "u1", Name: "app", StartedAt: time.Now(), CreatedAt: time.Now(), UpdatedAt: hlc.Now()}
+	if err := db.SaveSpace(space, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.connection.Exec("ALTER TABLE spaces DROP COLUMN start_failed"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.connection.Exec("DELETE FROM schema_migrations WHERE version >= 14"); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.initialize(); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if got, err := db.GetSpace(space.Id); err != nil || got.StartFailed {
+		t.Fatalf("after the upgrade: %+v %v", got, err)
+	}
+
+	for _, fields := range [][]string{{"StartFailed"}, nil} {
+		for _, failed := range []bool{true, false} {
+			space.StartFailed = failed
+			if err := db.SaveSpace(space, fields); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := db.GetSpace(space.Id); err != nil || got.StartFailed != failed {
+				t.Errorf("saved %v by %v: %+v %v", failed, fields, got, err)
+			}
+		}
+	}
+}

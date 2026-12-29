@@ -1069,6 +1069,7 @@ window.spacesListComponent = function (
       const space = source || target;
       const previousStatus = source ? spaceStatusKey(target) : null;
       const previousStartedAt = target.started_at;
+      const previousStartFailed = target.start_failed;
 
       target.shares = space.shares || [];
       if (!space.is_deleting) {
@@ -1128,8 +1129,16 @@ window.spacesListComponent = function (
         target.pending_since = null;
       }
 
-      if (status !== "stopped") target.start_failed = false;
-      if (previousStatus && previousStatus !== status) {
+      target.start_failed = status === "stopped" && space.start_failed === true;
+      // A start can fail too fast for the row to have shown it starting.
+      if (
+        previousStatus &&
+        previousStatus !== "deleting" &&
+        target.start_failed &&
+        (previousStatus !== "stopped" || !previousStartFailed || space.started_at !== previousStartedAt)
+      ) {
+        window.knotAnnounce?.(`${target.name} failed to start`, { assertive: true });
+      } else if (previousStatus && previousStatus !== status) {
         this.announceStatusChange(target, previousStatus, status);
       }
 
@@ -1279,7 +1288,7 @@ window.spacesListComponent = function (
       const byUser = !!recent && Date.now() - recent.at < 30000;
       // The immediate result of a click (stopped → starting, running →
       // stopping) is the user's own doing; outcomes that arrive later
-      // (running, stopped, failed) are announced.
+      // (running, stopped) are announced.
       if (byUser && (to === "starting" || to === "stopping" || to === "deleting")) return;
       // A restart passes through stopped on its way back up.
       if (byUser && recent.action === "restart" && to === "stopped") return;
@@ -1291,13 +1300,7 @@ window.spacesListComponent = function (
           window.knotAnnounce?.(`${name} is unhealthy`, { assertive: true });
           break;
         case "stopped":
-          if (from === "starting" && !(byUser && recent.action === "stop")) {
-            // The row says so too, with a way to the log that has the reason.
-            space.start_failed = true;
-            window.knotAnnounce?.(`${name} failed to start`, { assertive: true });
-          } else {
-            window.knotAnnounce?.(`${name} has stopped`);
-          }
+          window.knotAnnounce?.(`${name} has stopped`);
           break;
         case "starting":
           window.knotAnnounce?.(`${name} is starting`);
@@ -1357,7 +1360,7 @@ window.spacesListComponent = function (
     },
     // Start/stop/restart: the row shows the new state at once; screen readers
     // hear what was asked for, and later hear the outcome (running, stopped,
-    // failed) from announceStatusChange.
+    // failed) from applySpaceState.
     async startSpace(spaceId) {
       const space = this.spaces.find((s) => s.space_id === spaceId);
       const name = space?.name || "the space";

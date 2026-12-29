@@ -209,12 +209,14 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 
 	db := database.GetInstance()
 
-	// Mark the space as pending and save it. Its restrictions stay: they
-	// hold across restarts until lifted from outside the space.
+	// Mark the space as pending and save it, which also ends what is said of
+	// the start before. Its restrictions stay: they hold across restarts until
+	// lifted from outside the space.
 	unlock := lockSpace(space.Id)
 	space.IsPending = true
+	space.StartFailed = false
 	space.UpdatedAt = hlc.Now()
-	err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+	err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 	unlock()
 	if err != nil {
 		log.WithError(err).Error("StartSpace")
@@ -233,8 +235,9 @@ func (h *Helper) StartSpace(space *model.Space, template *model.Template, user *
 		if deployFailed {
 			// If the deploy failed then revert the space to not pending
 			space.IsPending = false
+			space.StartFailed = service.StartUnderWay(space.Id)
 			space.UpdatedAt = hlc.Now()
-			db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+			db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 			if transport := service.GetTransport(); transport != nil {
 				transport.GossipSpace(space)
 			}
@@ -342,8 +345,9 @@ func (h *Helper) StopSpace(space *model.Space) error {
 
 	// Mark the space as pending and save it
 	space.IsPending = true
+	space.StartFailed = false
 	space.UpdatedAt = hlc.Now()
-	if err = db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+	if err = db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
 		log.WithError(err).Error("StopSpace: failed to save space")
 		return err
 	}
@@ -363,7 +367,7 @@ func (h *Helper) StopSpace(space *model.Space) error {
 	if err := containerClient.DeleteSpaceJob(space, nil); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+		db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -409,8 +413,9 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 
 	// Mark the space as pending and save it
 	space.IsPending = true
+	space.StartFailed = false
 	space.UpdatedAt = hlc.Now()
-	if err = db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+	if err = db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
 		log.WithError(err).Error("RestartSpace: failed to save space")
 		return err
 	}
@@ -437,7 +442,7 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 	}); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+		db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -583,7 +588,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 
 // Clean up spaces in broken states during boot.
 // Runs before joining the cluster so only stops orphaned runtimes and
-// handles definitive state transitions (IsDeleting, IsPending stops).
+// handles definitive state transitions (IsDeleting, IsPending).
 // Does NOT start stopped spaces: StartExitedSpaces does, after the sync.
 func (h *Helper) CleanupOnBoot() {
 	logger := log.WithGroup("server")
@@ -679,6 +684,16 @@ func (h *Helper) CleanupOnBoot() {
 
 		running := spaceutil.RuntimeRefRunning(space, template, refs)
 
+		// The start ended with the server that was making it. Nomad goes on
+		// with its jobs by itself, and any server may be waiting for them.
+		if space.IsPending && !space.IsDeployed && template.IsNodeRuntime() {
+			logger.Info("found space pending start, marking it as failed to start...", "space_name", space.Name)
+			if err := finishPendingStart(containerClient, space, running); err != nil {
+				logger.WithError(err).Error("failed to stop space pending start", "space_name", space.Name)
+			}
+			continue
+		}
+
 		if running && !space.IsDeployed {
 			logger.Info("found orphaned runtime for stopped space, stopping runtime...", "space_name", space.Name)
 			if err := containerClient.StopSpaceRuntime(space); err != nil {
@@ -728,6 +743,17 @@ func finishPendingStop(client container.ContainerManager, space *model.Space, ru
 		}
 	}
 	return spaceutil.MarkOldSpaceStopped(space)
+}
+
+// finishPendingStart is finishPendingStop for a space that this server was
+// starting: what runs of it isn't recorded, so it is stopped.
+func finishPendingStart(client container.ContainerManager, space *model.Space, running bool) error {
+	if running {
+		if err := client.StopSpaceRuntime(space); err != nil {
+			return err
+		}
+	}
+	return spaceutil.MarkOldSpaceStartFailed(space)
 }
 
 // ShutdownScriptTimeout bounds how long StopSpace/RestartSpace wait for a

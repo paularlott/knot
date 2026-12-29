@@ -27,6 +27,7 @@ def _parse_member(member):
         "memory_percent": member.get("memory_percent", 0),
         "healthy": member.get("healthy", True),
         "is_pending": member.get("is_pending", False),
+        "start_failed": member.get("start_failed", False),
         "is_deleting": member.get("is_deleting", False),
         "is_deployed": member.get("is_deployed", False),
         "lease_state": member.get("lease_state", ""),  # "" | active | draining

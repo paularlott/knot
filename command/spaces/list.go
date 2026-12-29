@@ -73,7 +73,7 @@ var ListCmd = &cli.Command{
 				Name:         space.Name,
 				TemplateName: space.TemplateName,
 				Zone:         space.Zone,
-				Status:       spaceStatus(space.IsRemote, space.IsDeployed, space.IsPending, space.IsDeleting),
+				Status:       spaceStatus(space.IsRemote, space.IsDeployed, space.IsPending, space.IsDeleting, space.StartFailed),
 				Ports:        spacePorts(space.HttpPorts, space.TcpPorts, space.DefaultHttpPort),
 			}
 
@@ -130,7 +130,7 @@ type spaceRow struct {
 	Ports        string
 }
 
-func spaceStatus(isRemote, isDeployed, isPending, isDeleting bool) string {
+func spaceStatus(isRemote, isDeployed, isPending, isDeleting, startFailed bool) string {
 	status := ""
 	if isRemote {
 		status = "Remote "
@@ -145,6 +145,8 @@ func spaceStatus(isRemote, isDeployed, isPending, isDeleting bool) string {
 		status += "Deleting"
 	} else if isPending {
 		status += "Starting"
+	} else if startFailed {
+		status += "Failed to start"
 	}
 	return status
 }

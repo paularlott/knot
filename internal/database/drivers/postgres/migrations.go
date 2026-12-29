@@ -32,6 +32,8 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS passkeys JSONB DEFAULT NULL`,
 	// 13: the resource (RFC 8707) an OAuth2 token was issued for ('' = not recorded)
 	`ALTER TABLE tokens ADD COLUMN IF NOT EXISTS audience VARCHAR(2048) NOT NULL DEFAULT ''`,
+	// 14: whether a space's latest start failed
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS start_failed BOOLEAN NOT NULL DEFAULT FALSE`,
 }
 
 func (db *PostgresDriver) runMigrations() error {

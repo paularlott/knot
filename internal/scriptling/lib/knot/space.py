@@ -51,6 +51,7 @@ def _parse_space(space):
         "is_running": space.get("is_deployed", space.get("is_running", False)),
         "has_state": space.get("has_state", False),
         "is_pending": space.get("is_pending", False),
+        "start_failed": space.get("start_failed", False),
         "is_deleting": space.get("is_deleting", False),
         "has_code_server": space.get("has_code_server", False),
         "has_ssh": space.get("has_ssh", False),

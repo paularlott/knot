@@ -81,6 +81,7 @@ type PoolMemberInfo struct {
 	MemoryPercent  float64 `json:"memory_percent" msgpack:"memory_percent"`
 	Healthy        bool    `json:"healthy" msgpack:"healthy"`
 	IsPending      bool    `json:"is_pending" msgpack:"is_pending"`
+	StartFailed    bool    `json:"start_failed" msgpack:"start_failed"`
 	IsDeleting     bool    `json:"is_deleting" msgpack:"is_deleting"`
 	IsDeployed     bool    `json:"is_deployed" msgpack:"is_deployed"`
 	// Lease state: "" = free, "active" = exclusively leased,

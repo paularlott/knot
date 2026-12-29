@@ -307,3 +307,16 @@ func TestPoolByNameIgnoresCase(t *testing.T) {
 		t.Fatalf("deleted pool: %+v, want an error", pool)
 	}
 }
+
+func TestSpaceStartFailedSaved(t *testing.T) {
+	db := newNameTestDriver(t)
+	mustSaveNamed(t, db, "s1", "u1", "app", nil)
+	for _, failed := range []bool{false, true, false} {
+		if err := db.SaveSpace(&model.Space{Id: "s1", UserId: "u1", StartFailed: failed}, []string{"IsPending", "StartFailed"}); err != nil {
+			t.Fatal(err)
+		}
+		if space, err := db.GetSpace("s1"); err != nil || space.StartFailed != failed || space.Name != "app" {
+			t.Errorf("saved %v: %+v %v", failed, space, err)
+		}
+	}
+}

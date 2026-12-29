@@ -250,6 +250,9 @@ func waitForAgentSession(ws *websocket.Conn, done <-chan struct{}, spaceId, spac
 			state = "stopped"
 			if lastState == "starting" || lastState == "connecting" {
 				text = spaceName + " stopped before its agent connected. Its log will continue here if it starts again."
+			} else if space.StartFailed && len(history) == 0 {
+				// The start-up log is in memory only, and not for long
+				text = spaceName + " failed to start, but the log of that start is no longer available. Its log will appear here when it starts again."
 			} else {
 				text = spaceName + " isn't running. Its log will appear here when it starts."
 			}

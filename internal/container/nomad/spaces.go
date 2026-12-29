@@ -461,10 +461,11 @@ func (client *NomadClient) DeleteSpaceJob(space *model.Space, onStopped func()) 
 
 	// Record stopping
 	space.IsPending = true
+	space.StartFailed = false
 	space.UpdatedAt = hlc.Now()
 
 	db := database.GetInstance()
-	err = db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+	err = db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 	if err != nil {
 		client.logger.Debug("deleting space job  error", "space_id", space.Id)
 		return err
@@ -568,11 +569,17 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 
 						space.IsPending = false
 						space.IsDeployed = true
+						space.StartFailed = false
 						break
 					}
 				} else if code == 404 || data["Status"] == "dead" {
 					client.logger.Info("space job is dead", "space", space.ContainerId)
 
+					// A job that was to start and ended by itself failed to.
+					// One that somebody stopped, on any server, or removed
+					// didn't.
+					stopped, _ := data["Stop"].(bool)
+					space.StartFailed = !space.IsDeployed && code == 200 && !stopped
 					space.IsPending = false
 					space.IsDeployed = false
 					break
@@ -585,7 +592,7 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 
 		client.logger.Info("update space job  status", "space", space.ContainerId)
 		space.UpdatedAt = hlc.Now()
-		err := database.GetInstance().SaveSpace(space, []string{"IsPending", "IsDeployed", "UpdatedAt"})
+		err := database.GetInstance().SaveSpace(space, []string{"IsPending", "IsDeployed", "StartFailed", "UpdatedAt"})
 		if err != nil {
 			client.logger.Error("updating space job  error", "space", space.ContainerId)
 		}

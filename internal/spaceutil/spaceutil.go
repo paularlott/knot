@@ -116,7 +116,7 @@ func ListRunningRuntimeRefs(template *model.Template, spaces []*model.Space) (ma
 }
 
 func MarkSpaceStopped(space *model.Space) error {
-	return markSpaceStopped(database.GetInstance(), space, hlc.Now())
+	return markSpaceStopped(database.GetInstance(), space, hlc.Now(), false)
 }
 
 // MarkOldSpaceStopped is MarkSpaceStopped for a record that may be out of
@@ -124,17 +124,24 @@ func MarkSpaceStopped(space *model.Space) error {
 // than the record, so servers that have the same one take it, while whatever
 // was recorded elsewhere since, a deletion for one, still wins.
 func MarkOldSpaceStopped(space *model.Space) error {
-	return markSpaceStopped(database.GetAsIsInstance(), space, space.UpdatedAt+1) // keeps that stamp
+	return markSpaceStopped(database.GetAsIsInstance(), space, space.UpdatedAt+1, false) // keeps that stamp
 }
 
-func markSpaceStopped(db database.DbDriver, space *model.Space, updatedAt hlc.Timestamp) error {
+// MarkOldSpaceStartFailed is MarkOldSpaceStopped for a space that this server
+// couldn't start, or was starting when it went down.
+func MarkOldSpaceStartFailed(space *model.Space) error {
+	return markSpaceStopped(database.GetAsIsInstance(), space, space.UpdatedAt+1, true)
+}
+
+func markSpaceStopped(db database.DbDriver, space *model.Space, updatedAt hlc.Timestamp, startFailed bool) error {
 	oldSpace := *space
 	space.IsPending = false
 	space.IsDeployed = false
+	space.StartFailed = startFailed
 	space.UpdatedAt = updatedAt
 
 	// A stopped space's temporary forwards have ended with its agent.
-	fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+	fields := []string{"IsPending", "IsDeployed", "StartFailed", "UpdatedAt"}
 	if space.DropTemporaryForwards() {
 		fields = append(fields, "PortForwards")
 	}

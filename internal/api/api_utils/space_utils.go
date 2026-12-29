@@ -236,6 +236,7 @@ func GetSpaceDetails(spaceId string, user *model.User) (*apiclient.SpaceDefiniti
 		AltNames:           space.AltNames,
 		IsDeployed:         space.IsDeployed,
 		IsPending:          space.IsPending,
+		StartFailed:        space.StartFailed,
 		IsDeleting:         space.IsDeleting,
 		HasEverStarted:     space.TemplateHash != "",
 		VolumeData:         space.VolumeData,

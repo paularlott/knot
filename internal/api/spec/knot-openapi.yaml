@@ -10983,6 +10983,9 @@ components:
         is_pending:
           type: boolean
           description: If the space is pending a state change.
+        start_failed:
+          type: boolean
+          description: If the latest start of the space failed. Its start-up log says why. Cleared when it is started again or stopped.
         is_deleting:
           type: boolean
           description: If the space is being deleted.
@@ -11587,6 +11590,9 @@ components:
         is_pending:
           type: boolean
           description: If the space is pending a state change.
+        start_failed:
+          type: boolean
+          description: If the latest start of the space failed. Its start-up log says why. Cleared when it is started again or stopped.
         is_deleting:
           type: boolean
           description: If the space is being deleted.
@@ -15478,6 +15484,9 @@ components:
           type: boolean
         is_pending:
           type: boolean
+        start_failed:
+          type: boolean
+          description: If the latest start of the space failed. Its start-up log says why. Cleared when it is started again or stopped.
         is_deleting:
           type: boolean
         is_deployed:

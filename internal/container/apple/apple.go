@@ -200,8 +200,9 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		succeeded := false
 		defer func() {
 			space.IsPending = false
+			space.StartFailed = !succeeded && service.StartUnderWay(space.Id)
 			space.UpdatedAt = hlc.Now()
-			if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+			if err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
 				c.logger.Error("creating space job error", "space_id", space.Id)
 			}
 			if transport := service.GetTransport(); transport != nil {
@@ -316,7 +317,7 @@ func (c *AppleClient) CreateSpaceJob(user *model.User, template *model.Template,
 		space.IsPending = false
 		space.IsDeployed = true
 		space.UpdatedAt = hlc.Now()
-		err = db.SaveSpace(space, []string{"ContainerId", "IsPending", "IsDeployed", "UpdatedAt"})
+		err = db.SaveSpace(space, []string{"ContainerId", "IsPending", "IsDeployed", "StartFailed", "UpdatedAt"})
 		if err != nil {
 			c.logger.Error("creating space job error", "space_id", space.Id)
 			return
@@ -371,8 +372,9 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 	db := database.GetInstance()
 
 	space.IsPending = true
+	space.StartFailed = false
 	space.UpdatedAt = hlc.Now()
-	err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"})
+	err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
 	if err != nil {
 		return err
 	}
@@ -394,7 +396,7 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 			}
 			space.IsPending = false
 			space.UpdatedAt = hlc.Now()
-			if err := db.SaveSpace(space, []string{"IsPending", "UpdatedAt"}); err != nil {
+			if err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
 				c.logger.Error("creating space job error", "space_id", space.Id)
 			}
 			if transport := service.GetTransport(); transport != nil {
@@ -491,7 +493,7 @@ func (c *AppleClient) DeleteSpaceJob(space *model.Space, onStopped func()) error
 		space.IsDeployed = false
 		space.UpdatedAt = hlc.Now()
 		// A stopped space's temporary forwards have ended with its agent.
-		fields := []string{"IsPending", "IsDeployed", "UpdatedAt"}
+		fields := []string{"IsPending", "IsDeployed", "StartFailed", "UpdatedAt"}
 		if space.DropTemporaryForwards() {
 			fields = append(fields, "PortForwards")
 		}

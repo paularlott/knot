@@ -191,6 +191,8 @@ var migrations = []string{
 	`ALTER TABLE users ADD COLUMN IF NOT EXISTS passkeys JSON DEFAULT NULL`,
 	// 97: the resource (RFC 8707) an OAuth2 token was issued for ('' = not recorded)
 	`ALTER TABLE tokens ADD COLUMN IF NOT EXISTS audience VARCHAR(2048) NOT NULL DEFAULT ''`,
+	// 98: whether a space's latest start failed
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS start_failed TINYINT(1) NOT NULL DEFAULT 0`,
 }
 
 func (db *MySQLDriver) runMigrations() error {

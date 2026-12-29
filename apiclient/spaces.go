@@ -74,6 +74,7 @@ type SpaceInfo struct {
 	HasState      bool     `json:"has_state" msgpack:"has_state"`
 	IsDeployed    bool     `json:"is_deployed" msgpack:"is_deployed"`
 	IsPending     bool     `json:"is_pending" msgpack:"is_pending"`
+	StartFailed   bool     `json:"start_failed" msgpack:"start_failed"`
 	IsDeleting    bool     `json:"is_deleting" msgpack:"is_deleting"`
 	// NetworkRestricted is set for a space its template runs with no network.
 	NetworkRestricted bool `json:"network_restricted" msgpack:"network_restricted"`
@@ -168,6 +169,7 @@ type SpaceDefinition struct {
 	AltNames           []model.AltNameEntry         `json:"alt_names" msgpack:"alt_names"`
 	IsDeployed         bool                         `json:"is_deployed" msgpack:"is_deployed"`
 	IsPending          bool                         `json:"is_pending" msgpack:"is_pending"`
+	StartFailed        bool                         `json:"start_failed" msgpack:"start_failed"`
 	IsDeleting         bool                         `json:"is_deleting" msgpack:"is_deleting"`
 	HasEverStarted     bool                         `json:"has_ever_started" msgpack:"has_ever_started"`
 	VolumeData         map[string]model.SpaceVolume `json:"volume_data" msgpack:"volume_data"`

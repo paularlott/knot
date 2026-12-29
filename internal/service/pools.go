@@ -224,13 +224,14 @@ func (s *PoolService) Info(pool *model.PoolDefinition, user *model.User) (apicli
 
 func (s *PoolService) memberInfo(space *model.Space) apiclient.PoolMemberInfo {
 	member := apiclient.PoolMemberInfo{
-		Id:         space.Id,
-		Name:       space.Name,
-		State:      "dead",
-		Healthy:    true,
-		IsPending:  space.IsPending,
-		IsDeleting: space.IsDeleting,
-		IsDeployed: space.IsDeployed,
+		Id:          space.Id,
+		Name:        space.Name,
+		State:       "dead",
+		Healthy:     true,
+		IsPending:   space.IsPending,
+		StartFailed: space.StartFailed,
+		IsDeleting:  space.IsDeleting,
+		IsDeployed:  space.IsDeployed,
 	}
 	if space.LeaseId != "" {
 		member.LeaseState = "draining"

@@ -358,6 +358,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 				stateChanged := space.IsDeleted != localSpace.IsDeleted ||
 					space.IsDeployed != localSpace.IsDeployed ||
 					space.IsPending != localSpace.IsPending ||
+					space.StartFailed != localSpace.StartFailed ||
 					space.SharedWithUserId != localSpace.SharedWithUserId ||
 					space.LeaseId != localSpace.LeaseId
 

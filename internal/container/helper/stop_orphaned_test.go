@@ -120,7 +120,7 @@ func TestFinishPendingStop(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || after.IsDeployed || after.IsPending || !after.UpdatedAt.After(before.UpdatedAt) || !moved.After(after.UpdatedAt) {
+		if err != nil || after.IsDeployed || after.IsPending || after.StartFailed || !after.UpdatedAt.After(before.UpdatedAt) || !moved.After(after.UpdatedAt) {
 			t.Errorf("running %v: %v, deployed %v, pending %v, updated %v, before %v, moved %v", tc.running, err, after.IsDeployed, after.IsPending, after.UpdatedAt, before.UpdatedAt, moved)
 		}
 		if (len(f.stopped) == 1) != tc.running {

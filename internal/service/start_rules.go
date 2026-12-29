@@ -137,3 +137,10 @@ func ReserveStart(user *model.User, spaces []*model.Space) (release func(), err 
 
 // startsAgain reports whether a space has its units already.
 func startsAgain(space *model.Space) bool { return space.IsDeployed || space.IsPending }
+
+// StartUnderWay reports whether a start that has just failed was still wanted. A
+// stop asked for meanwhile has ended it already, and such a start hasn't failed.
+func StartUnderWay(spaceId string) bool {
+	space, err := database.GetInstance().GetSpace(spaceId)
+	return err != nil || space.IsPending
+}

@@ -157,6 +157,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 		// Get the space state
 		s.IsDeployed = space.IsDeployed
 		s.IsPending = space.IsPending
+		s.StartFailed = space.StartFailed
 		s.IsDeleting = space.IsDeleting
 		s.StartedAt = space.StartedAt.UTC()
 

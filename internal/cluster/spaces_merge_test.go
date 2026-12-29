@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spaceusage"
+	"github.com/paularlott/knot/internal/sse"
 )
 
 // keysService records the shares each space's agent is sent the SSH keys of,
@@ -326,5 +328,43 @@ func TestMergeSpaceUsageWhileRecording(t *testing.T) {
 		if stored.DiskUsedBytes != 10 {
 			t.Fatalf("the merged sample's disk use was lost: stored %d, want 10", stored.DiskUsedBytes)
 		}
+	}
+}
+
+// A start that fails on another server, so fast that only its end is heard of,
+// is told to the browsers.
+func TestMergeStartFailedToldToBrowsers(t *testing.T) {
+	c := responsesCluster(t)
+	hub := sse.GetHub()
+	hub.Start()
+	t.Cleanup(hub.Shutdown)
+	space := sharedSpace(newId(), "other-node", "")
+	if err := c.mergeSpaces([]*model.Space{space}); err != nil {
+		t.Fatal(err)
+	}
+	client := hub.NewClient("owner", "s")
+
+	for _, failed := range []bool{true, true, false} {
+		next := *space
+		next.StartFailed, next.UpdatedAt = failed, hlc.Now()
+		if err := c.mergeSpaces([]*model.Space{&next}); err != nil {
+			t.Fatal(err)
+		}
+		if stored, err := database.GetInstance().GetSpace(space.Id); err != nil || stored.StartFailed != failed {
+			t.Fatalf("stored %+v, %v, want start failed %v", stored, err, failed)
+		}
+	}
+	hub.Broadcast(&sse.Event{Type: "end"})
+	told := 0
+	for msg := range client.Send() {
+		if strings.Contains(string(msg), `"end"`) {
+			break
+		}
+		if strings.Contains(string(msg), space.Id) {
+			told++
+		}
+	}
+	if told != 2 {
+		t.Errorf("told %d times, want 2, once for each change", told)
 	}
 }

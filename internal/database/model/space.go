@@ -146,7 +146,8 @@ type Space struct {
 	VolumeData       VolumeDataMap      `json:"volume_data" db:"volume_data" msgpack:"volume_data"`
 	SSHHostSigner    string             `json:"ssh_host_signer" db:"ssh_host_signer" msgpack:"ssh_host_signer"`
 	IsDeployed       bool               `json:"is_deployed" db:"is_deployed" msgpack:"is_deployed"`
-	IsPending        bool               `json:"is_pending" db:"is_pending" msgpack:"is_pending"` // Flags if the space is pending a state change, starting or stopping
+	IsPending        bool               `json:"is_pending" db:"is_pending" msgpack:"is_pending"`       // Flags if the space is pending a state change, starting or stopping
+	StartFailed      bool               `json:"start_failed" db:"start_failed" msgpack:"start_failed"` // Flags if the latest start ended without the space running, its start-up log says why
 	IsDeleting       bool               `json:"is_deleting" db:"is_deleting" msgpack:"is_deleting"`
 	IsDeleted        bool               `json:"is_deleted" db:"is_deleted" msgpack:"is_deleted"`
 	AltNames         []AltNameEntry     `json:"alt_names" msgpack:"alt_names"`

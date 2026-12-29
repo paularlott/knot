@@ -23,6 +23,9 @@ func stackSpaceStatus(space apiclient.SpaceInfo) string {
 	if space.IsPending {
 		return "Starting"
 	}
+	if space.StartFailed {
+		return "Failed to start"
+	}
 	return "Stopped"
 }
 

@@ -16,6 +16,8 @@ func TestStackSpaceStatus(t *testing.T) {
 		{name: "stopping", space: apiclient.SpaceInfo{IsDeployed: true, IsPending: true}, want: "Stopping"},
 		{name: "deleting", space: apiclient.SpaceInfo{IsDeleting: true}, want: "Deleting"},
 		{name: "starting", space: apiclient.SpaceInfo{IsPending: true}, want: "Starting"},
+		{name: "failed to start", space: apiclient.SpaceInfo{StartFailed: true}, want: "Failed to start"},
+		{name: "deleting after a failed start", space: apiclient.SpaceInfo{IsDeleting: true, StartFailed: true}, want: "Deleting"},
 		{name: "stopped", space: apiclient.SpaceInfo{}, want: "Stopped"},
 	}
 

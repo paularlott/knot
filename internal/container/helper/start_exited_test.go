@@ -310,6 +310,9 @@ func TestStartExitedMarksStoppedWhatCannotStart(t *testing.T) {
 			if e.deployed(id) {
 				t.Fatal("space still recorded as running")
 			}
+			if space, _ := database.GetInstance().GetSpace(id); !space.StartFailed {
+				t.Error("space not recorded as failed to start")
+			}
 		})
 	}
 }
