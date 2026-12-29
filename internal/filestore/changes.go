@@ -510,10 +510,13 @@ func (s *Store) holdContent(txn *badger.Txn, o *Object) error {
 
 // expireHolds releases the holds that have run out.
 func (s *Store) expireHolds() {
-	if s.place != nil && !s.place.MayRelease() {
-		return
+	until := time.Now()
+	if s.place != nil {
+		if t := s.place.ReleaseBefore().Add(contentGrace); t.Before(until) {
+			until = t
+		}
 	}
-	now := uint64(time.Now().UnixNano())
+	now := uint64(until.UnixNano())
 	for {
 		var keys [][]byte
 		s.db.View(func(txn *badger.Txn) error {

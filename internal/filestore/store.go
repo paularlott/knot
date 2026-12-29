@@ -309,6 +309,14 @@ func Open(cfg Config) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.place != nil && s.placed == "" {
+		// From now on content can be neither held nor marked: should the server
+		// stop before the records were gone through, the next start knows.
+		s.placed = placeAgain
+		if err := s.db.Update(func(txn *badger.Txn) error { return txn.Set(placeKey, []byte(placeAgain)) }); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.openChanges(clean); err != nil {
 		return nil, err
 	}
@@ -1025,7 +1033,7 @@ func (s *Store) applyBucketLocked(b *Bucket) (*Bucket, []*Bucket, error) {
 	all := s.sparse.Load() && live(next) && next.AllServers && !(live(cur) && cur.AllServers) && records > 0
 	err := s.db.Update(func(txn *badger.Txn) error {
 		if all {
-			if err := txn.Delete(placeKey); err != nil {
+			if err := txn.Set(placeKey, []byte(placeAgain)); err != nil {
 				return err
 			}
 		}

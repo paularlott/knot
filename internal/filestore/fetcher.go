@@ -37,7 +37,7 @@ type fetchJob struct {
 	sha    string
 	size   int64
 	source string
-	zone   string // the zone that keeps it, when only a reader wants it here
+	zone   string // the other zone that keeps it, for a reader
 	done   chan struct{}
 	err    error
 
@@ -201,7 +201,7 @@ func (f *fetcher) known(sha string) bool {
 }
 
 // wait fetches sha, returning once it is stored locally. zone is the zone that
-// keeps it, if this server isn't to hold it but for this.
+// keeps it, if it is another than this server's.
 func (f *fetcher) wait(ctx context.Context, sha string, size int64, source, zone string) error {
 	if f.s.replicator() == nil {
 		return ErrUnavailable

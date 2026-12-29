@@ -27,6 +27,8 @@ import (
 // Placement decides which servers are to hold the content of files. A server
 // without one holds everything.
 type Placement interface {
+	// Zone returns the zone of this server.
+	Zone() string
 	// ZoneFor returns the zone that a file written here to b belongs to, ""
 	// for all servers. others is the zone of each other file server alive.
 	ZoneFor(b *Bucket, others map[string]string) string
@@ -34,18 +36,24 @@ type Placement interface {
 	// to zone. b is nil if its record has not arrived. What is said of a zone
 	// changes only in Review.
 	Wants(b *Bucket, zone string) bool
+	// Load is given, before anything else, what Review saved last, if anything.
+	Load(saved []byte)
 	// Review is told the servers that are alive at start-up and every
-	// placeTick. It returns a text that differs whenever what Wants says may.
-	Review(others map[string]string) string
-	// MayRelease reports whether content held for a while after its last file
-	// went may be let go. Not while servers are out of touch that could have
-	// given it another file meanwhile, relying on this one to hold it.
-	MayRelease() bool
+	// placeTick. It returns a text that differs whenever what Wants says may,
+	// and is never empty. What it has to know after a restart it saves.
+	Review(others map[string]string, save func([]byte) error) string
+	// ReleaseBefore returns the time up to which content that lost its last file
+	// may be let go. A server out of touch since could have given it another
+	// file, relying on this one to hold it.
+	ReleaseBefore() time.Time
 }
 
 // placeKey holds the last text from Review that the records were gone through
 // for. A database without it has everything that is not held marked as missing.
 var placeKey = []byte("zplace")
+
+// placeSavedKey holds what the Placement saved.
+var placeSavedKey = []byte("zplacesaved")
 
 // placeTick is how often the Placement is asked to look at the servers again. A
 // variable for tests.
@@ -91,6 +99,19 @@ func (s *Store) wantsLocked(o *Object) bool {
 	return s.place == nil || o.Zone == "" || s.place.Wants(s.buckets[o.BucketId], o.Zone)
 }
 
+// zonesInReach returns the zones that have a file server alive, this one's
+// included.
+func (s *Store) zonesInReach() map[string]bool {
+	zones := map[string]bool{}
+	if s.place != nil {
+		zones[s.place.Zone()] = true
+	}
+	for _, zone := range s.otherServers() {
+		zones[zone] = true
+	}
+	return zones
+}
+
 // elsewhereLocked reports whether the content of o is not here on purpose. The
 // caller holds s.mu.
 func (s *Store) elsewhereLocked(o *Object) bool {
@@ -107,7 +128,9 @@ func (s *Store) placer() {
 	for {
 		now := ""
 		if s.place != nil {
-			now = s.place.Review(s.otherServers())
+			now = s.place.Review(s.otherServers(), func(data []byte) error {
+				return s.update(func(txn *badger.Txn) error { return txn.Set(placeSavedKey, data) })
+			})
 		}
 		if now != s.placed || now == "" {
 			// While it runs the only change is in which zones are too weak: what
@@ -208,6 +231,9 @@ func (s *Store) markWanted(state string, drop bool) error {
 	}
 	err = s.update(func(txn *badger.Txn) error {
 		if state == "" {
+			if err := txn.Delete(placeSavedKey); err != nil {
+				return err
+			}
 			return txn.Delete(placeKey)
 		}
 		return txn.Set(placeKey, []byte(state))

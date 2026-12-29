@@ -6,8 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -610,18 +608,15 @@ func (s *Store) openBlob(ctx context.Context, o *Object) (Content, error) {
 	if f, err := s.openContent(o.SHA256); err == nil {
 		return f, nil
 	}
-	zone := "" // the one that keeps it, if it isn't here on purpose
-	s.mu.RLock()
-	if !s.wantsLocked(o) {
+	zone := "" // the one that keeps it, if it is another
+	if s.place != nil && o.Zone != s.place.Zone() {
 		zone = o.Zone
 	}
-	s.mu.RUnlock()
 	if err := s.fetcher.wait(ctx, o.SHA256, o.Size, o.SourceNode, zone); err != nil {
 		if zone == "" || ctx.Err() != nil {
 			return nil, err
 		}
-		others := slices.Collect(maps.Values(s.otherServers()))
-		return nil, &zoneError{zone: zone, gone: !slices.Contains(others, zone)}
+		return nil, &zoneError{zone: zone, gone: !s.zonesInReach()[zone]}
 	}
 	f, err := s.openContent(o.SHA256)
 	if err != nil {

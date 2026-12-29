@@ -282,6 +282,15 @@ func (s *Store) loadState() (bool, error) {
 			return err
 		}
 		s.sparse.Store(s.place != nil || s.placed != "")
+		if s.place != nil {
+			item, err := txn.Get(placeSavedKey)
+			if err == nil {
+				err = item.Value(func(v []byte) error { s.place.Load(v); return nil })
+			}
+			if err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+				return err
+			}
+		}
 
 		clean, err = hasKey(txn, cleanKey)
 		return err

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -95,8 +97,9 @@ type fsckRef struct {
 	key      string
 	size     int64
 	source   string
-	files    int  // how many files use it
-	wanted   bool // whether this server is to hold it, for any of them
+	files    int    // how many files use it
+	wanted   bool   // whether this server is to hold it, for any of them
+	away     string // a zone that keeps it and can't be reached now
 }
 
 // fsckScan is what a pass over the database finds. Content is keyed by its
@@ -164,6 +167,7 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 		haveTombs: make(map[string]bool),
 		holds:     make(map[string]uint32),
 	}
+	inReach := s.zonesInReach()
 	err := s.db.View(func(txn *badger.Txn) error {
 		it := txn.NewIterator(badger.IteratorOptions{PrefetchValues: true, PrefetchSize: 1000, Prefix: []byte{'o'}})
 		for it.Rewind(); it.Valid(); it.Next() {
@@ -199,6 +203,9 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 			}
 			r.files++
 			r.wanted = r.wanted || s.wantsLocked(o)
+			if s.place != nil && o.Zone != "" && !inReach[o.Zone] {
+				r.away = o.Zone
+			}
 		}
 		it.Close()
 
@@ -531,6 +538,7 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	}
 
 	if !opt.Repair {
+		rep.noteAway(sc, missing)
 		return rep, ctx.Err()
 	}
 
@@ -565,19 +573,22 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	}
 	todo := append(append([]string(nil), missing...), corrupt...)
 	if len(todo) > 0 {
-		cluster := s.replicator() != nil
+		cluster, lost := s.replicator() != nil, 0
 		if cluster {
-			for raw := range s.fsckFetch(ctx, sc, todo) {
+			fetched := s.fsckFetch(ctx, sc, todo)
+			for raw := range fetched {
 				if missingSet[raw] {
 					rep.Repaired[FsckMissingContent]++
 				} else {
 					rep.Repaired[FsckCorruptContent]++
 				}
 			}
+			missing = slices.DeleteFunc(missing, func(raw string) bool { return fetched[raw] })
+			lost = len(missing) - rep.noteAway(sc, missing)
 		} else {
 			rep.note("content cannot be fetched: this server has no cluster to fetch from")
 		}
-		if lost := len(missing) - rep.Repaired[FsckMissingContent]; lost > 0 && cluster {
+		if lost > 0 {
 			rep.note("%d contents could not be fetched from any other server; delete the files that use them, or restore the content from a backup", lost)
 		}
 		if kept := len(corrupt) - rep.Repaired[FsckCorruptContent]; kept > 0 {
@@ -588,6 +599,22 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 		}
 	}
 	return rep, ctx.Err()
+}
+
+// noteAway says of which missing contents the zone that keeps them can't be
+// reached, and returns how many those are.
+func (r *FsckReport) noteAway(sc *fsckScan, missing []string) int {
+	total, away := 0, map[string]int{}
+	for _, raw := range missing {
+		if zone := sc.refs[raw].away; zone != "" {
+			away[zone]++
+			total++
+		}
+	}
+	for _, zone := range slices.Sorted(maps.Keys(away)) {
+		r.note("%d missing contents are kept in zone %s, which can't be reached now; they are fetched once it can", away[zone], zone)
+	}
+	return total
 }
 
 // errModeChanged skips a file changed since the check read it.
