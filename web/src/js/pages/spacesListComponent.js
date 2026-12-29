@@ -1108,6 +1108,7 @@ window.spacesListComponent = function (
       target.is_local = space.zone === "" || zone === space.zone;
       target.has_state = space.has_state;
       target.started_at = space.started_at;
+      target.has_ever_started = space.has_ever_started === true;
       target.template_name = space.template_name;
       target.stack = space.stack || "";
       target.uptime = this.formatTimeDiff(space.started_at);
@@ -1269,9 +1270,10 @@ window.spacesListComponent = function (
       if (m < 60) return `${m}m ${String(secs % 60).padStart(2, "0")}s`;
       return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
     },
-    // "3d ago" for a stopped space that has run before, else "".
+    // "3d ago" for a stopped space that has run before, else "": started_at is
+    // then the time it was created.
     lastStartedText(s) {
-      return timeMs(s && s.started_at) ? `${this.formatTimeDiff(s.started_at)} ago` : "";
+      return s && s.has_ever_started && timeMs(s.started_at) ? `${this.formatTimeDiff(s.started_at)} ago` : "";
     },
     canStartStop(s) {
       return !s.pool_id && s.is_local && s.platform !== "manual";

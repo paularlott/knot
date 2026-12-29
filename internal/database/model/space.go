@@ -255,6 +255,13 @@ func NewSpace(name string, description string, userId string, templateId string,
 	return space
 }
 
+// HasEverStarted returns if the space has been started since it was created.
+// StartedAt alone doesn't say so, as a new space has the time it was created.
+// Nothing deploys a manual space, but its agent's connecting sets that.
+func (s *Space) HasEverStarted(template *Template) bool {
+	return s.TemplateHash != "" || template != nil && template.IsManual() && s.StartedAt.After(s.CreatedAt)
+}
+
 func (s *Space) MaxUptimeReached(template *Template) bool {
 	if template.MaxUptimeUnit == "disabled" {
 		return false

@@ -160,6 +160,7 @@ func HandleGetSpaces(w http.ResponseWriter, r *http.Request) {
 		s.StartFailed = space.StartFailed
 		s.IsDeleting = space.IsDeleting
 		s.StartedAt = space.StartedAt.UTC()
+		s.HasEverStarted = space.HasEverStarted(template)
 
 		state := agent_server.GetSession(space.Id)
 		if state == nil {

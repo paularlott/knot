@@ -102,6 +102,7 @@ type SpaceInfo struct {
 	HasVSCodeTunnel bool              `json:"has_vscode_tunnel" msgpack:"has_vscode_tunnel"`
 	VSCodeTunnel    string            `json:"vscode_tunnel_name" msgpack:"vscode_tunnel_name"`
 	StartedAt       time.Time         `json:"started_at" msgpack:"started_at"`
+	HasEverStarted  bool              `json:"has_ever_started" msgpack:"has_ever_started"`
 	IconURL         string            `json:"icon_url" msgpack:"icon_url"`
 	Healthy         bool              `json:"healthy" msgpack:"healthy"`
 	HealthKnown     bool              `json:"health_known" msgpack:"health_known"`

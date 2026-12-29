@@ -3,9 +3,15 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"regexp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/api/api_utils"
@@ -218,5 +224,89 @@ func TestNodeHostname(t *testing.T) {
 				t.Errorf("volume single: node_hostname = %q, want %q", singleVolume.NodeHostname, tt.want)
 			}
 		})
+	}
+}
+
+// The spaces page says when a stopped space was last started, but not of one
+// that never was, whose start time is that of its creation.
+func TestLastStartedText(t *testing.T) {
+	setupDataAccessAudit(t)
+	db := database.GetInstance()
+	role := &model.Role{Id: "role-started", Name: "started", Permissions: []uint16{model.PermissionUseSpaces}}
+	model.SetRoleCache([]*model.Role{role})
+	t.Cleanup(func() { model.SetRoleCache(nil) })
+	owner := &model.User{Id: "u-started", Username: "started", Email: "started@test.local", Roles: []string{role.Id}}
+	if err := db.SaveUser(owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.DeleteUser(owner) })
+
+	want := map[string]string{}
+	for name, tt := range map[string]struct {
+		platform, hash string
+		started        time.Duration // after it was created, 3 hours ago
+		text           string
+	}{
+		"new":         {model.PlatformDocker, "", 0, ""},
+		"has-run":     {model.PlatformDocker, "hash", time.Hour, "2h ago"},
+		"manual-new":  {model.PlatformManual, "", 0, ""},
+		"manual-seen": {model.PlatformManual, "", time.Hour, "2h ago"},
+	} {
+		template := &model.Template{Id: "tmpl-" + name, Name: name, Platform: tt.platform}
+		if err := db.SaveTemplate(template, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DeleteTemplate(template) })
+		space := model.NewSpace(name, "", owner.Id, template.Id, "bash", &[]model.AltNameEntry{}, "", "", nil)
+		space.CreatedAt = space.CreatedAt.Add(-3*time.Hour - time.Minute)
+		space.StartedAt, space.TemplateHash = space.CreatedAt.Add(tt.started), tt.hash
+		if err := db.SaveSpace(space, nil); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.DeleteSpace(space) })
+		single, err := api_utils.GetSpaceDetails(space.Id, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if single.HasEverStarted != (tt.text != "") {
+			t.Errorf("%s: has_ever_started %v", name, single.HasEverStarted)
+		}
+		want[name] = tt.text
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/spaces", nil)
+	req = req.WithContext(context.WithValue(req.Context(), "user", owner))
+	rec := httptest.NewRecorder()
+	HandleGetSpaces(rec, req)
+
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("no node to run spacesListComponent.js with")
+	}
+	source, err := os.ReadFile("../../web/src/js/pages/spacesListComponent.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(node, "--input-type=module", "-")
+	cmd.Stdin = strings.NewReader("globalThis.window = {}; globalThis.sessionStorage = {};\n" +
+		"const sortable = () => ({}), kept = { as: () => kept, using: () => kept }, Alpine = { $persist: () => kept };\n" +
+		regexp.MustCompile(`(?m)^import .*$`).ReplaceAllString(string(source), "") + `
+const page = window.spacesListComponent();
+page.imageExists = () => false;
+const text = {};
+for (const listed of (` + rec.Body.String() + `).spaces) {
+  const row = {};
+  page.applySpaceState(row, listed);
+  text[listed.name] = page.lastStartedText(row);
+}
+console.log(JSON.stringify(text));
+`)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	got := map[string]string{}
+	if err := json.Unmarshal(out, &got); err != nil || !maps.Equal(got, want) {
+		t.Errorf("last started %s, want %v", out, want)
 	}
 }
