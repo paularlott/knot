@@ -549,6 +549,8 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 		return
 	}
 	err = ErrUnavailable
+	var fromPeer *peerError
+	var local error // what failed here, whatever the servers asked after that do
 	for _, node := range nodes {
 		away := slices.Contains(v.away, node)
 		if away {
@@ -568,6 +570,8 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 				err = serr
 				break
 			}
+		} else if !errors.As(err, &fromPeer) {
+			local = err
 		}
 		if f.ctx.Err() != nil {
 			break
@@ -577,14 +581,37 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 	if sink != nil {
 		sink.discard()
 	}
+	if err != nil && local != nil {
+		err = local
+	}
 	if err != nil && f.ctx.Err() == nil {
 		if j.zone != "" {
 			f.s.logger.Warn("unable to fetch a file kept in another zone", "zone", j.zone, "sha", j.sha, "error", err)
 		} else {
 			f.s.logger.Warn("unable to fetch object content", "sha", j.sha, "error", err)
 		}
+		if errors.As(err, &fromPeer) {
+			err = ErrUnavailable // a reader can do nothing with the cause
+		}
 	}
 	f.finish(j, err)
+}
+
+// peerError is a failure of another server to send content, or to be reached.
+type peerError struct{ cause error }
+
+func (e *peerError) Error() string { return e.cause.Error() }
+func (e *peerError) Unwrap() error { return e.cause }
+
+// peerReader reads what another server sends, noting that it is what failed.
+type peerReader struct{ io.Reader }
+
+func (r peerReader) Read(p []byte) (int, error) {
+	n, err := r.Reader.Read(p)
+	if err != nil && err != io.EOF {
+		err = &peerError{err}
+	}
+	return n, err
 }
 
 // newSink returns where to put the content of j as it is fetched: small
@@ -602,12 +629,13 @@ func (f *fetcher) newSink(j *fetchJob) (fetchSink, error) {
 
 // fetchFrom streams the rest of a blob from node into tw: content is
 // identical on every server, so an attempt resumes from what any earlier
-// attempt, on this server or another, already wrote.
+// attempt, on this server or another, already wrote. What is not a peerError
+// failed here.
 func (f *fetcher) fetchFrom(ctx context.Context, repl Replicator, node string, j *fetchJob, tw fetchSink, away bool) error {
 	var err error
 	for failures, opens := 0, 0; failures < fetchAttempts; opens++ {
 		if opens == fetchMaxResumes {
-			return errors.New("too many interrupted transfers")
+			return &peerError{errors.New("too many interrupted transfers")}
 		}
 		if failures > 0 {
 			select {
@@ -618,6 +646,7 @@ func (f *fetcher) fetchFrom(ctx context.Context, repl Replicator, node string, j
 		}
 		var r io.ReadCloser
 		if r, err = repl.OpenContent(ctx, node, j.sha, tw.Size()); err != nil {
+			err = &peerError{err}
 			failures++
 			continue
 		}
@@ -625,7 +654,7 @@ func (f *fetcher) fetchFrom(ctx context.Context, repl Replicator, node string, j
 			r = &crossingReader{ReadCloser: r, f: f, at: j.crossing}
 		}
 		var n int64
-		n, err = io.Copy(tw, r)
+		n, err = io.Copy(tw, peerReader{r})
 		r.Close()
 		if err == nil {
 			return nil
