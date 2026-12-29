@@ -97,7 +97,7 @@ func TestClusterStartFailed(t *testing.T) {
 		t.Fatal("the zone has no leader")
 	}
 	registry := newHeldRegistry(t)
-	space, name := startLogSpace(t, z, a, b, registry.image)
+	space, name := startLogSpace(t, z, a, b, registry.image, "")
 
 	// want waits for a state on both servers, in the space and in the list. No
 	// page may see the space as only stopped on the way to a failed start.
