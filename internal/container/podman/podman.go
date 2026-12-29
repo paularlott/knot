@@ -19,6 +19,9 @@ func NewClient() *PodmanClient {
 		log.WithGroup("podman").Error("failed to create podman client", "error", err)
 		return nil
 	}
+	// As for docker: pulling an image can take long, so the caller's context
+	// is the limit instead of the shared REST default.
+	hc.SetTimeout(0)
 
 	c := &PodmanClient{}
 	c.SetHTTPClient(hc)

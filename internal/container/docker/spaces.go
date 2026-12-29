@@ -25,7 +25,19 @@ import (
 	"go.yaml.in/yaml/v4"
 )
 
-const spaceStartupTimeout = 30 * time.Minute
+// spaceStartupTimeout is more than imagePullTimeout, so that there is time to
+// start the space from the local image when the pull runs out of its own.
+const spaceStartupTimeout = 35 * time.Minute
+
+// Limits for calls to the runtime, whose client has none of its own. They are
+// variables for the tests.
+var (
+	imagePullTimeout = 30 * time.Minute
+	// volumeTimeout is for making or removing one volume: removing a large one
+	// is slow.
+	volumeTimeout = 5 * time.Minute
+	listTimeout   = 30 * time.Second
+)
 
 // ---- job spec (parsed from template YAML) ----
 
@@ -537,7 +549,10 @@ func (c *DockerClient) CreateSpaceJob(user *model.User, template *model.Template
 
 		c.Logger.Debug("pulling image", "image", spec.Image)
 		startlog.Info(space.Id, "Pulling image %s", spec.Image)
-		if err := c.imagePull(ctx, spec.Image, authHeader); err != nil {
+		pullCtx, pullCancel := context.WithTimeout(ctx, imagePullTimeout)
+		err := c.imagePull(pullCtx, spec.Image, authHeader)
+		pullCancel()
+		if err != nil {
 			// A failed pull is fatal only when the image isn't available
 			// locally: the registry may be unreachable or refuse the
 			// daemon's credentials, and a present image (possibly a
@@ -988,8 +1003,11 @@ func (c *DockerClient) CleanupSpaceArtifacts(space *model.Space) error {
 }
 
 func (c *DockerClient) ListRunningSpaceRuntimeRefs() (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), listTimeout)
+	defer cancel()
+
 	var response []containerListResponse
-	code, err := c.httpClient.GetJSON(context.Background(), "/v1.41/containers/json", &response)
+	code, err := c.httpClient.GetJSON(ctx, "/v1.41/containers/json", &response)
 	if err != nil {
 		return nil, fmt.Errorf("container list failed (HTTP %d): %w", code, err)
 	}

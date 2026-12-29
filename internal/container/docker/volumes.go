@@ -22,6 +22,9 @@ type volumeCreateResponse struct {
 // volumeCreate makes a volume, with the volume driver and options the
 // definition gives (e.g. the local driver's nfs type), if any.
 func (c *DockerClient) volumeCreate(ctx context.Context, name string, spec model.LocalVolumeEntry) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, volumeTimeout)
+	defer cancel()
+
 	var resp volumeCreateResponse
 	req := volumeCreateRequest{Name: name, Driver: spec.Driver, DriverOpts: spec.DriverOpts}
 	if req.Driver == "" && len(req.DriverOpts) > 0 {
@@ -35,6 +38,9 @@ func (c *DockerClient) volumeCreate(ctx context.Context, name string, spec model
 }
 
 func (c *DockerClient) volumeRemove(ctx context.Context, name string) error {
+	ctx, cancel := context.WithTimeout(ctx, volumeTimeout)
+	defer cancel()
+
 	// ?force=true matches original SDK behaviour (VolumeRemove called with force=true throughout).
 	code, err := c.httpClient.Delete(ctx, "/v1.41/volumes/"+url.PathEscape(name)+"?force=true", nil, nil, http.StatusNoContent)
 	if err != nil {
