@@ -24,6 +24,7 @@ import (
 	"github.com/paularlott/knot/internal/dns"
 	"github.com/paularlott/knot/internal/middleware"
 	"github.com/paularlott/knot/internal/service"
+	"github.com/paularlott/knot/internal/startlog"
 	"github.com/paularlott/knot/internal/util/crypt"
 
 	"fmt"
@@ -246,6 +247,8 @@ func NewCluster(
 			cluster.trackClusterEndpoints()
 		})
 		cluster.gossipCluster.HandleFunc(ServerForgetMsg, cluster.handleServerForget)
+		cluster.gossipCluster.HandleFuncWithReply(StartLogMsg, cluster.handleStartLog)
+		startlog.SetZone(cluster.startLogServers)
 		cluster.gossipCluster.HandleNodeMetadataChangeFunc(func(node *gossip.Node) {
 			cluster.rememberServer(node)
 			cluster.trackClusterEndpoints()

@@ -4,8 +4,9 @@
 // start failed. The space's log window shows it while the space is starting,
 // until the agent's own log stream takes over.
 //
-// It is node-local and never persisted or gossiped: no database or wire
-// format is involved.
+// It is kept on the server that wrote it and never persisted or gossiped. While
+// someone watches it on another server of the zone, that one asks for it: see
+// FollowZone.
 package startlog
 
 import (
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/agentapi/msg"
 )
 
@@ -26,7 +28,8 @@ const (
 )
 
 type spaceLog struct {
-	entries   []*msg.LogMessage
+	entries   []Entry
+	begun     hlc.Timestamp // when the latest start began; entries before it are of earlier ones
 	listeners map[int]chan *msg.LogMessage
 	updated   time.Time
 }
@@ -61,7 +64,7 @@ func Begin(spaceId, format string, args ...any) {
 	now := time.Now()
 	sweep(now)
 	l := get(spaceId)
-	l.entries = l.entries[:0]
+	l.begun = hlc.Now()
 	mu.Unlock()
 	add(spaceId, msg.LogLevelInfo, fmt.Sprintf(format, args...))
 }
@@ -86,7 +89,7 @@ func add(spaceId string, level msg.LogLevel, text string) {
 	defer mu.Unlock()
 	l := get(spaceId)
 	l.updated = entry.Date
-	l.entries = append(l.entries, entry)
+	l.entries = append(l.entries, Entry{Stamp: hlc.Now(), Log: entry})
 	if len(l.entries) > maxEntries {
 		l.entries = l.entries[len(l.entries)-maxEntries:]
 	}
@@ -116,7 +119,11 @@ func Subscribe(spaceId string) (history []*msg.LogMessage, lines <-chan *msg.Log
 	defer mu.Unlock()
 	l := get(spaceId)
 	l.updated = time.Now()
-	history = append([]*msg.LogMessage(nil), l.entries...)
+	for _, e := range l.entries {
+		if e.Stamp >= l.begun {
+			history = append(history, e.Log)
+		}
+	}
 	id := nextId
 	nextId++
 	c := make(chan *msg.LogMessage, 100)

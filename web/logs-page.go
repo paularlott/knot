@@ -181,15 +181,31 @@ func HandleLogsStream(w http.ResponseWriter, r *http.Request) {
 // returns its session. It returns nil when the websocket closes or the space
 // is deleted. The connection stays open while the space is stopped, so a log
 // window opened early (or left open after a failed start) follows the next
-// start too.
+// start too. In a cluster the start-up log is gathered from the servers of the
+// zone, as the space may start on another one.
 func waitForAgentSession(ws *websocket.Conn, done <-chan struct{}, spaceId, spaceName string, location *time.Location) *agent_server.Session {
-	history, lines, cancel := startlog.Subscribe(spaceId)
-	defer cancel()
-
-	for _, logMessage := range history {
-		if err := writeLogMessage(ws, logMessage, location); err != nil {
-			return nil
+	write := func(logMessages []*msg.LogMessage) bool {
+		for _, logMessage := range logMessages {
+			if err := writeLogMessage(ws, logMessage, location); err != nil {
+				return false
+			}
 		}
+		return true
+	}
+
+	var history []*msg.LogMessage
+	var lines <-chan *msg.LogMessage // none come when following the zone
+	zone := startlog.FollowZone(spaceId)
+	if zone != nil {
+		history = zone.Next()
+	} else {
+		var cancel func()
+		history, lines, cancel = startlog.Subscribe(spaceId)
+		defer cancel()
+	}
+
+	if !write(history) {
+		return nil
 	}
 	// End of history: the window now knows the stream is live.
 	ws.WriteMessage(websocket.TextMessage, []byte{0})
@@ -204,6 +220,10 @@ func waitForAgentSession(ws *websocket.Conn, done <-chan struct{}, spaceId, spac
 	lastState := ""
 	for {
 		if session := agent_server.GetSession(spaceId); session != nil {
+			// What was written up to here
+			if zone != nil && !write(zone.Next()) {
+				return nil
+			}
 			if lastState != "" && !status("Agent connected") {
 				return nil
 			}
@@ -251,6 +271,9 @@ func waitForAgentSession(ws *websocket.Conn, done <-chan struct{}, spaceId, spac
 				}
 			}
 		case <-ticker.C:
+			if zone != nil && !write(zone.Next()) {
+				return nil
+			}
 		}
 	}
 }

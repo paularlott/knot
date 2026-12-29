@@ -60,4 +60,5 @@ const (
 	MCPStateKeyFullSyncMsg
 	MCPStateKeyGossipMsg
 	ServerForgetMsg
+	StartLogMsg
 )
