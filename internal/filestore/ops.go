@@ -833,7 +833,8 @@ func (s *Store) newObjectLocked(b *Bucket, key, sha, etag string, size int64, op
 }
 
 // CopyObject copies an object. Content is shared, so only metadata is
-// written, and the copy belongs to the zone the source does. With opts nil the source metadata is kept.
+// written, and the copy belongs to the zone the source does. With opts nil the
+// source metadata is kept.
 func (s *Store) CopyObject(p *Principal, srcBucket, srcKey, dstBucket, dstKey string, opts *PutOptions) (*Object, error) {
 	return s.CopyObjectIf(p, srcBucket, srcKey, dstBucket, dstKey, opts, PutOptions{})
 }
