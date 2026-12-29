@@ -12,6 +12,7 @@ import (
 	"net"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/paularlott/knot/build"
@@ -54,6 +55,7 @@ type agentServer struct {
 	logConn            net.Conn // Connection for logging messages
 	logChannel         chan *msg.LogMessage
 	authChannel        chan *msg.SSHAuthResultMessage // SSH auth results, sent on logConn by logWorker
+	hadLog             atomic.Bool                    // a log line was sent to the server
 
 	// aliases is the set of addresses this server contributed to the client's
 	// knownServerAddresses set: its dial address plus any canonical endpoint it
@@ -63,6 +65,14 @@ type agentServer struct {
 	aliases map[string]bool
 }
 
+// NewAgentServer returns a server to connect to. The caller must hold
+// agentClient.serverListMutex for writing until it is in the serverList, so
+// that the server gets each line of the space's log once: those so far from the
+// history, the rest from initLogMessages.
+//
+// A server that had lines before is not given the history again. The agent
+// can't tell which of them were forwarded, and Knot Pro's zone leader would
+// forward them a second time.
 func NewAgentServer(address, spaceId string, agentClient *AgentClient) *agentServer {
 	ctx, cancel := context.WithCancel(context.Background())
 	s := &agentServer{
@@ -77,7 +87,13 @@ func NewAgentServer(address, spaceId string, agentClient *AgentClient) *agentSer
 		authChannel:        make(chan *msg.SSHAuthResultMessage, 64),
 		aliases:            map[string]bool{address: true},
 	}
-	go s.logWorker()
+	var backlog []func(net.Conn) error
+	if !agentClient.hadLog[address] {
+		for _, logMsg := range agentClient.logHistory {
+			backlog = append(backlog, s.sendLog(logMsg))
+		}
+	}
+	go s.logWorker(backlog)
 	return s
 }
 
@@ -93,6 +109,9 @@ func (s *agentServer) abandonLocked() {
 	aliases := make([]string, 0, len(s.aliases))
 	for alias := range s.aliases {
 		delete(s.agentClient.knownServerAddresses, alias)
+		if s.hadLog.Load() {
+			s.agentClient.hadLog[alias] = true
+		}
 		aliases = append(aliases, alias)
 	}
 	// Hold a rediscovery cooldown for every address this server answered to so
@@ -557,14 +576,24 @@ const logBacklogLimit = 1000
 // server again.
 const logRetryInterval = 250 * time.Millisecond
 
-func (s *agentServer) logWorker() {
-	var backlog []func(net.Conn) error
-	queue := func(send func(net.Conn) error) {
+// logWorker sends the server the space's log lines and SSH auth results,
+// starting with backlog.
+func (s *agentServer) logWorker(backlog []func(net.Conn) error) {
+	add := func(send func(net.Conn) error) {
 		backlog = append(backlog, send)
 		if len(backlog) > logBacklogLimit {
 			backlog = backlog[len(backlog)-logBacklogLimit:]
 		}
-		backlog = s.flushLogBacklog(backlog)
+	}
+	addLog := func(logMsg *msg.LogMessage) {
+		if logMsg != nil {
+			add(s.sendLog(logMsg))
+		}
+	}
+	addAuth := func(authResult *msg.SSHAuthResultMessage) {
+		if authResult != nil {
+			add(func(conn net.Conn) error { return msg.SendSSHAuthResult(conn, authResult) })
+		}
 	}
 
 	retry := time.NewTicker(logRetryInterval)
@@ -574,40 +603,52 @@ func (s *agentServer) logWorker() {
 		case <-s.ctx.Done():
 			return
 		case logMsg := <-s.logChannel:
-			if logMsg == nil {
-				continue
-			}
-			queue(func(conn net.Conn) error { return msg.SendLogMessage(conn, logMsg) })
+			addLog(logMsg)
 		case authResult := <-s.authChannel:
-			if authResult == nil {
-				continue
-			}
-			queue(func(conn net.Conn) error { return msg.SendSSHAuthResult(conn, authResult) })
+			addAuth(authResult)
 		case <-retry.C:
-			if len(backlog) > 0 {
-				backlog = s.flushLogBacklog(backlog)
+		}
+
+		// In order, until one can't be sent yet. The queues are emptied
+		// meanwhile, so that they don't fill up behind a long backlog.
+		for len(backlog) > 0 && s.sendOnLogConn(backlog[0]) {
+			backlog = backlog[1:]
+			for queued := true; queued; {
+				select {
+				case logMsg := <-s.logChannel:
+					addLog(logMsg)
+				case authResult := <-s.authChannel:
+					addAuth(authResult)
+				default:
+					queued = false
+				}
 			}
+		}
+		if len(backlog) == 0 {
+			backlog = nil // frees what was sent
 		}
 	}
 }
 
-// flushLogBacklog sends the queued messages in order and returns those it
-// couldn't send yet.
-func (s *agentServer) flushLogBacklog(backlog []func(net.Conn) error) []func(net.Conn) error {
-	for len(backlog) > 0 {
-		if !s.sendOnLogConn(backlog[0]) {
-			return backlog
+// sendLog returns what sends a log line on the log stream.
+func (s *agentServer) sendLog(logMsg *msg.LogMessage) func(net.Conn) error {
+	return func(conn net.Conn) error {
+		err := msg.SendLogMessage(conn, logMsg)
+		if err == nil {
+			s.hadLog.Store(true)
 		}
-		backlog = backlog[1:]
+		return err
 	}
-	return nil
 }
 
 // sendOnLogConn delivers a message on this server's log stream, opening the
 // stream lazily. logWorker is the only writer, so frames never interleave;
 // muxSession/logConn are mutated by the connection goroutine under
 // serverListMutex, so they are read under the same lock to observe
-// reconnects and not race the teardown.
+// reconnects and not race the teardown. The lock isn't held while opening the
+// stream or sending: a server that has stopped reading would hold up the
+// agent and the log for the others. The teardown closes the stream, which
+// ends a send.
 //
 // It reports whether the message is done with: sent, or dropped as too
 // large to send. One that wasn't, because the agent isn't connected to the
@@ -615,25 +656,36 @@ func (s *agentServer) flushLogBacklog(backlog []func(net.Conn) error) []func(net
 // connection is back.
 func (s *agentServer) sendOnLogConn(send func(net.Conn) error) bool {
 	s.agentClient.serverListMutex.RLock()
-	defer s.agentClient.serverListMutex.RUnlock()
+	mux, conn := s.muxSession, s.logConn
+	s.agentClient.serverListMutex.RUnlock()
 
-	if s.muxSession == nil || s.muxSession.IsClosed() {
+	if mux == nil || mux.IsClosed() {
 		return false
 	}
-	if s.logConn == nil {
+	if conn == nil {
 		// Logged locally only: copied to the space's log, a failure here
 		// would queue another record to send, and another, without end.
 		log.Local().Debug("opening logging connection to", "agent", s.address)
 
 		var err error
-		s.logConn, err = s.muxSession.Open()
+		conn, err = mux.Open()
 		if err != nil {
 			log.Local().Error("failed to open mux session for server", "server", s.address)
 			return false
 		}
+		s.agentClient.serverListMutex.Lock()
+		current := s.muxSession == mux
+		if current {
+			s.logConn = conn
+		}
+		s.agentClient.serverListMutex.Unlock()
+		if !current { // torn down meanwhile
+			conn.Close()
+			return false
+		}
 	}
 
-	if err := send(s.logConn); err != nil {
+	if err := send(conn); err != nil {
 		// A message too large to send was not written, so the stream is
 		// still good; drop the message rather than keep it at the head of
 		// the backlog, where it would hold back everything after it.
@@ -642,8 +694,12 @@ func (s *agentServer) sendOnLogConn(send func(net.Conn) error) bool {
 			return true
 		}
 		log.Local().Error("failed to send message to server", "server", s.address)
-		s.logConn.Close()
-		s.logConn = nil
+		conn.Close()
+		s.agentClient.serverListMutex.Lock()
+		if s.logConn == conn {
+			s.logConn = nil
+		}
+		s.agentClient.serverListMutex.Unlock()
 		return false
 	}
 	return true

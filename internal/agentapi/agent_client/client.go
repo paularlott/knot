@@ -68,6 +68,9 @@ type AgentClient struct {
 	defaultHttpPort        string // the first http port configured, else the first https port
 	tcpPortMap             map[string]string
 	logChannel             chan *msg.LogMessage
+	logHistory             []*msg.LogMessage // the space's latest log lines: see keepLogMessage
+	logHistoryBytes        int
+	hadLog                 map[string]bool // addresses of servers given up on that had lines of the log; guarded by serverListMutex
 
 	// Health check config — received from server at registration
 	healthCheckMu            sync.RWMutex
@@ -152,6 +155,7 @@ func NewAgentClient(defaultServerAddress, spaceId string) *AgentClient {
 		httpsPortMap:         make(map[string]string),
 		tcpPortMap:           make(map[string]string),
 		logChannel:           make(chan *msg.LogMessage, logChannelBufferSize),
+		hadLog:               make(map[string]bool),
 		healthy:              true,
 		logSinkFormat:        defaultLogSinkFormat(),
 	}

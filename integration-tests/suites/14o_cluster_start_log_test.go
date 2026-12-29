@@ -144,14 +144,14 @@ func startLogServers(t *testing.T, z *lostZone, gossip string) (a, b *startLogSe
 }
 
 // startLogSpace makes a stopped space on a server that the other knows too.
-func startLogSpace(t *testing.T, z *lostZone, on, other *startLogServer, image string) (space, name string) {
+func startLogSpace(t *testing.T, z *lostZone, on, other *startLogServer, image, startupScript string) (space, name string) {
 	t.Helper()
 	template, err := harness.CreateTemplate(on.Server, on.u.Client, uniqueName("it_startlog"), harness.TemplateOptions{Image: image})
 	if err != nil {
 		t.Fatal(err)
 	}
 	name = uniqueName("it-startlog")
-	space, code, err := on.u.Client.CreateSpace(z.ctx, &apiclient.SpaceRequest{Name: name, TemplateId: template, UserId: on.u.Id, Shell: "bash", SelectedNodeId: on.id})
+	space, code, err := on.u.Client.CreateSpace(z.ctx, &apiclient.SpaceRequest{Name: name, TemplateId: template, UserId: on.u.Id, Shell: "bash", SelectedNodeId: on.id, StartupScriptId: startupScript})
 	if err != nil {
 		t.Fatalf("create: %v (status %d)", err, code)
 	}
@@ -175,6 +175,7 @@ func TestClusterStartLog(t *testing.T) {
 			a, b := startLogServers(t, z, gossip)
 			t.Run("failed start", func(t *testing.T) { testStartLogFailed(t, z, a, b) })
 			t.Run("start", func(t *testing.T) { testStartLogRunning(t, z, a, b) })
+			t.Run("restart", func(t *testing.T) { testStartLogRestart(t, z, a, b) })
 		})
 	}
 }
@@ -197,7 +198,7 @@ func testStartLogFailed(t *testing.T, z *lostZone, a, b *startLogServer) {
 		}
 	}()
 	image := fmt.Sprintf("%s:%d/none:latest", harness.LanIP(), registry.Addr().(*net.TCPAddr).Port)
-	space, name := startLogSpace(t, z, a, b, image)
+	space, name := startLogSpace(t, z, a, b, image, "")
 
 	steps := []string{"Starting " + name, "Preparing volumes", "Deploying the space", "Pulling image " + image, "Couldn't pull image " + image}
 	live := startLog(t, z.ctx, b.u, space)
@@ -248,10 +249,37 @@ func testStartLogFailed(t *testing.T, z *lostZone, a, b *startLogServer) {
 	inOrder(t, "knot space logs", []string{string(out)}, steps...)
 }
 
+// startLogScript makes a startup script that prints lines, which it returns.
+func startLogScript(t *testing.T, z *lostZone, on *startLogServer) (script string, lines []string) {
+	t.Helper()
+	const count = 100
+	res, err := on.u.Client.CreateScript(z.ctx, apiclient.ScriptCreateRequest{
+		UserId:     on.u.Id,
+		Name:       uniqueVarName("it_startlog"),
+		Content:    fmt.Sprintf("for i in range(1, %d):\n    print(\"printed at start-up:\", i, \"of all\")\n", count+1),
+		Active:     true,
+		ScriptType: "script",
+	})
+	if err != nil {
+		t.Fatalf("create script: %v", err)
+	}
+	for i := 1; i <= count; i++ {
+		lines = append(lines, fmt.Sprintf("printed at start-up: %d of all", i))
+	}
+	return res.Id, lines
+}
+
+// agentLog is what a log opened now has of the agent's, up to a line of it.
+func agentLog(t *testing.T, z *lostZone, u *harness.User, space, last string) string {
+	t.Helper()
+	return strings.ReplaceAll(strings.Join(readUntil(t, startLog(t, z.ctx, u, space), last, 30*time.Second), ""), "\x00", "")
+}
+
 // testStartLogRunning has a space start and its agent take over the log, for
 // watchers on both servers.
 func testStartLogRunning(t *testing.T, z *lostZone, a, b *startLogServer) {
-	space, name := startLogSpace(t, z, a, b, "")
+	script, printed := startLogScript(t, z, a)
+	space, name := startLogSpace(t, z, a, b, "", script)
 	users := map[string]*harness.User{"a": a.u, "b": b.u}
 	live := map[string]<-chan string{}
 	for on, u := range users {
@@ -271,12 +299,19 @@ func testStartLogRunning(t *testing.T, z *lostZone, a, b *startLogServer) {
 	// The agent's log goes on, with what a log opened now has, up to a line
 	// written in the space.
 	harness.WaitForSpaceReady(t, a.Server, a.u.Client, space)
+	agentLog(t, z, a.u, space, printed[len(printed)-1])
 	last := uniqueName("it-startlog-line")
 	harness.RunCommand(t, a.u.Client, space, 60, "logger", last)
+	// The agent finds the second server only after it has connected to the first
+	onA := agentLog(t, z, a.u, space, last)
+	inOrder(t, "the agent's log on a", []string{onA}, printed...)
+	if onB := agentLog(t, z, b.u, space, last); onB != onA {
+		t.Errorf("the agent's log on b is\n%s\nwant that on a\n%s", onB, onA)
+	}
 	own := func(lines []string) string { return strings.ReplaceAll(strings.Join(lines, ""), "\x00", "") }
 	for on, u := range users {
 		got := own(append(agents[on], readUntil(t, live[on], last, 30*time.Second)...))
-		if want := own(readUntil(t, startLog(t, z.ctx, u, space), last, 10*time.Second)); got != want {
+		if want := agentLog(t, z, u, space, last); got != want {
 			t.Errorf("on %s the agent's log was\n%s\nwant\n%s", on, got, want)
 		}
 		for _, step := range steps {
@@ -284,5 +319,72 @@ func testStartLogRunning(t *testing.T, z *lostZone, a, b *startLogServer) {
 				t.Errorf("on %s %q came again after the agent connected:\n%s", on, step, got)
 			}
 		}
+	}
+}
+
+// testStartLogRestart crashes the second server while a space runs and another
+// starts, and has it come back. The first goes on with their logs. The second
+// has what comes from then on of the log it had before, and the whole of the one
+// that is new to it.
+func testStartLogRestart(t *testing.T, z *lostZone, a, b *startLogServer) {
+	script, printed := startLogScript(t, z, a)
+	space, _ := startLogSpace(t, z, a, b, "", script)
+	started, _ := startLogSpace(t, z, a, b, "", script)
+	if code, err := a.u.Client.StartSpace(z.ctx, space); err != nil {
+		t.Fatalf("start: %v (status %d)", err, code)
+	}
+	harness.WaitForSpaceReady(t, a.Server, a.u.Client, space)
+	write := func(space string) string {
+		t.Helper()
+		line := uniqueName("it-startlog-line")
+		harness.RunCommand(t, a.u.Client, space, 60, "logger", line)
+		return line
+	}
+	agentLog(t, z, a.u, space, printed[len(printed)-1])
+	before := write(space)
+	log := agentLog(t, z, a.u, space, before)
+	inOrder(t, "before the restart", []string{log}, append(printed[:len(printed):len(printed)], before)...)
+	if onB := agentLog(t, z, b.u, space, before); onB != log {
+		t.Fatalf("the agent's log on b is\n%s\nwant that on a\n%s", onB, log)
+	}
+
+	// Gone before the agent of the second space finds it: the first can't start
+	// one on its own, without a majority of the servers
+	if code, err := a.u.Client.StartSpace(z.ctx, started); err != nil {
+		t.Fatalf("start: %v (status %d)", err, code)
+	}
+	ran := false
+	if err := b.CrashWith(func() {
+		ran = waitForCond(120, func() bool {
+			return strings.Contains(strings.Join(spaceLogLines(t, a.u, started), ""), printed[len(printed)-1])
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !ran {
+		t.Fatal("the startup script never ended with the second server down")
+	}
+	// Until the agents have connected to it
+	for _, space := range []string{space, started} {
+		if !waitForCond(90, func() bool {
+			return strings.Contains(strings.Join(spaceLogLines(t, b.u, space), ""), "registered with server")
+		}) {
+			t.Fatal("the agent's log never came to the restarted server")
+		}
+	}
+
+	after := write(space)
+	now := agentLog(t, z, a.u, space, after)
+	inOrder(t, "on the server that stayed up", []string{now}, append(printed[:len(printed):len(printed)], before, after)...)
+	if !strings.HasPrefix(now, log) {
+		t.Errorf("the log on the server that stayed up was\n%s\nand is\n%s", log, now)
+	}
+	inOrder(t, "on the restarted server", []string{agentLog(t, z, b.u, space, after)}, after)
+
+	after = write(started)
+	log = agentLog(t, z, a.u, started, after)
+	inOrder(t, "started with the second server down", []string{log}, append(printed[:len(printed):len(printed)], after)...)
+	if onB := agentLog(t, z, b.u, started, after); onB != log {
+		t.Errorf("the log of the space started while b was down is on b\n%s\nwant that on a\n%s", onB, log)
 	}
 }

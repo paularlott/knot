@@ -202,6 +202,10 @@ func (s *Session) TelemetryLive() bool {
 	return time.Since(last) <= AGENT_LIVENESS_TIMEOUT
 }
 
+// RegisterLogListener returns a channel that gets each log line from now on.
+// For the history up to there, neither missing a line nor having one twice,
+// read LogHistory in the same hold of LogHistoryMutex. An agent sends a server
+// that is new to it the whole log at once, so the channel has room for that.
 func (s *Session) RegisterLogListener() (string, chan *msg.LogMessage) {
 	id, err := uuid.NewV7()
 	if err != nil {
@@ -212,7 +216,7 @@ func (s *Session) RegisterLogListener() (string, chan *msg.LogMessage) {
 	s.LogListenersMutex.Lock()
 	defer s.LogListenersMutex.Unlock()
 
-	s.LogListeners[id.String()] = make(chan *msg.LogMessage, 100)
+	s.LogListeners[id.String()] = make(chan *msg.LogMessage, AGENT_SESSION_LOG_HISTORY)
 
 	return id.String(), s.LogListeners[id.String()]
 }

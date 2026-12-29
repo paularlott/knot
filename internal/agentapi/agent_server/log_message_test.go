@@ -73,3 +73,40 @@ func TestOversizedLogMessageKeepsSession(t *testing.T) {
 	}
 	t.Fatal("the message after the oversized one did not arrive")
 }
+
+// A log opened as a line arrives has it once: the line isn't seen in the history
+// before the logs that are open have been given it, or one that registers in
+// between would have it from both.
+func TestLogLineReachesHistoryAndListenersTogether(t *testing.T) {
+	if config.GetServerConfig() == nil {
+		config.SetServerConfig(&config.ServerConfig{})
+		t.Cleanup(func() { config.SetServerConfig(nil) })
+	}
+	session := NewSession("log-open-test", "")
+	client, server := net.Pipe()
+	done := make(chan struct{})
+	go func() {
+		handleAgentSession(server, session)
+		close(done)
+	}()
+	defer func() {
+		client.Close()
+		<-done
+	}()
+
+	session.LogListenersMutex.Lock() // holds up the giving
+	if err := msg.SendLogMessage(client, &msg.LogMessage{Message: "line"}); err != nil {
+		t.Fatal(err)
+	}
+	early := false
+	for until := time.Now().Add(300 * time.Millisecond); !early && time.Now().Before(until); time.Sleep(time.Millisecond) {
+		if session.LogHistoryMutex.TryRLock() {
+			early = len(session.LogHistory) > 0
+			session.LogHistoryMutex.RUnlock()
+		}
+	}
+	session.LogListenersMutex.Unlock()
+	if early {
+		t.Error("the line is in the history before the open logs have it")
+	}
+}

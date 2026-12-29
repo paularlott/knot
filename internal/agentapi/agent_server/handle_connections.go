@@ -566,9 +566,9 @@ func handleAgentSession(stream net.Conn, session *Session) {
 			if len(session.LogHistory) > AGENT_SESSION_LOG_HISTORY {
 				session.LogHistory = session.LogHistory[len(session.LogHistory)-AGENT_SESSION_LOG_HISTORY:]
 			}
-			session.LogHistoryMutex.Unlock()
 
-			// Notify all log sinks
+			// Notify all log sinks, before the history is unlocked: see
+			// RegisterLogListener
 			session.LogListenersMutex.RLock()
 			for _, c := range session.LogListeners {
 				select {
@@ -578,6 +578,7 @@ func handleAgentSession(stream net.Conn, session *Session) {
 				}
 			}
 			session.LogListenersMutex.RUnlock()
+			session.LogHistoryMutex.Unlock()
 
 			// Mirror to the owner's log sinks (Pro; hook nil in Core). The
 			// leader gating lives inside the Pro implementation.

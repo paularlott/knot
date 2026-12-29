@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 	_ "time/tzdata"
 
@@ -138,23 +139,24 @@ func HandleLogsStream(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Register a notification channel with the session
+	// Register a notification channel with the session, for the lines after
+	// the history
+	agentSession.LogHistoryMutex.RLock()
 	listenerId, channel := agentSession.RegisterLogListener()
+	history := slices.Clone(agentSession.LogHistory)
+	agentSession.LogHistoryMutex.RUnlock()
 	if channel == nil {
 		return
 	}
 	defer agentSession.UnregisterLogListener(listenerId)
 
 	// Write the log history to the websocket
-	agentSession.LogHistoryMutex.RLock()
-	for _, logMessage := range agentSession.LogHistory {
+	for _, logMessage := range history {
 		if err := writeLogMessage(ws, logMessage, location); err != nil {
 			logger.WithError(err).Error("error writing message")
-			agentSession.LogHistoryMutex.RUnlock()
 			return
 		}
 	}
-	agentSession.LogHistoryMutex.RUnlock()
 
 	// Send a marker to indicate the end of the history
 	ws.WriteMessage(websocket.TextMessage, []byte{0})
