@@ -84,8 +84,8 @@ func (h *Helper) createClientFor(template *model.Template) (container.ContainerM
 	return h.createClient(platform)
 }
 
-// spaceMuxes has a mutex for each space, held while it is marked as starting
-// and while what it left here when it moved is removed.
+// spaceMuxes has a mutex for each space, held while it is marked as starting or
+// stopping and while what it left here when it moved is removed.
 var spaceMuxes sync.Map
 
 func lockSpace(id string) (unlock func()) {
@@ -337,47 +337,11 @@ func clearPendingAfterRefusal(space *model.Space) {
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 }
 
-// afterStart leaves a stop or restart of a space that is being started here to
-// when that has ended: act then gets the space as it is by then. A start that is
-// still fetching its image is given up. It reports false if there is no start to
-// wait for, with space brought up to date if it was read during one.
-func afterStart(space *model.Space, restart bool, act func(space *model.Space, next *container.Start, gaveUp bool) error) bool {
-	if space.IsDeployed && !space.IsPending {
-		container.WaitStart(space.Id)
-	}
-	own := *space
-	current := func(space *model.Space) {
-		if now, err := database.GetInstance().GetSpace(space.Id); err == nil {
-			*space = *now
-		}
-	}
-	if container.AfterStart(space.Id, restart, func(next *container.Start, gaveUp bool) {
-		current(&own)
-		if err := act(&own, next, gaveUp); err != nil {
-			log.WithError(err).Error("failed to stop or restart a space that was starting", "space_id", own.Id, "restart", restart)
-		}
-	}) {
-		return true
-	}
-	if space.IsPending && !space.IsDeployed {
-		current(space)
-	}
-	return false
-}
-
 func (h *Helper) StopSpace(space *model.Space) error {
-	if afterStart(space, false, func(space *model.Space, _ *container.Start, gaveUp bool) error {
-		if gaveUp { // there is nothing to stop
-			return spaceutil.MarkSpaceStopped(space)
-		}
-		return h.stopSpace(space)
-	}) {
-		return nil
-	}
-	return h.stopSpace(space)
+	return h.stopSpace(space, container.NewTicket())
 }
 
-func (h *Helper) stopSpace(space *model.Space) error {
+func (h *Helper) stopSpace(space *model.Space, ticket uint64) error {
 	db := database.GetInstance()
 
 	// Get the template
@@ -401,17 +365,14 @@ func (h *Helper) stopSpace(space *model.Space) error {
 	}
 
 	// Mark the space as pending and save it
-	space.IsPending = true
-	space.StartFailed = false
-	space.UpdatedAt = hlc.Now()
-	if err = db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
+	stop, err := h.beginStop(space, ticket, nil)
+	if err != nil {
 		log.WithError(err).Error("StopSpace: failed to save space")
 		return err
 	}
-	if transport := service.GetTransport(); transport != nil {
-		transport.GossipSpace(space)
+	if stop == nil {
+		return nil
 	}
-	sse.PublishSpaceChanged(space.Id, space.UserId)
 
 	// Run the shutdown script (bounded by ShutdownScriptTimeout so a hung agent
 	// script can't block the stop) while the agent is still alive, then tear down
@@ -421,7 +382,7 @@ func (h *Helper) stopSpace(space *model.Space) error {
 	}
 	flushSpaceSyncs(space)
 
-	if err := containerClient.DeleteSpaceJob(space, nil); err != nil {
+	if err := containerClient.DeleteSpaceJob(space, func() { h.stopEnded(space, stop) }); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()
 		db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
@@ -462,18 +423,11 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		return err
 	}
 
-	if afterStart(space, true, func(space *model.Space, next *container.Start, gaveUp bool) error {
-		if gaveUp {
-			return h.startSpace(space, template, user, next)
-		}
-		return h.restartSpace(space, template, user)
-	}) {
-		return nil
-	}
-	return h.restartSpace(space, template, user)
+	return h.restartSpace(space, &startFor{template, user}, container.NewTicket())
 }
 
-func (h *Helper) restartSpace(space *model.Space, template *model.Template, user *model.User) error {
+func (h *Helper) restartSpace(space *model.Space, restart *startFor, ticket uint64) error {
+	template, user := restart.template, restart.user
 	db := database.GetInstance()
 
 	containerClient, err := h.createClientFor(template)
@@ -483,17 +437,14 @@ func (h *Helper) restartSpace(space *model.Space, template *model.Template, user
 	}
 
 	// Mark the space as pending and save it
-	space.IsPending = true
-	space.StartFailed = false
-	space.UpdatedAt = hlc.Now()
-	if err = db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
+	stop, err := h.beginStop(space, ticket, restart)
+	if err != nil {
 		log.WithError(err).Error("RestartSpace: failed to save space")
 		return err
 	}
-	if transport := service.GetTransport(); transport != nil {
-		transport.GossipSpace(space)
+	if stop == nil {
+		return nil
 	}
-	sse.PublishSpaceChanged(space.Id, space.UserId)
 
 	// Run the shutdown script (bounded by ShutdownScriptTimeout) while the agent
 	// is still alive, then tear down the job; DeleteSpaceJob's callback starts the
@@ -503,14 +454,7 @@ func (h *Helper) restartSpace(space *model.Space, template *model.Template, user
 	}
 	flushSpaceSyncs(space)
 
-	if err := containerClient.DeleteSpaceJob(space, func() {
-		// Start the container again. Nothing waits on this, so a
-		// failure is logged; StartSpace leaves the space not pending
-		// whether it refused or failed.
-		if err := h.StartSpace(space, template, user); err != nil {
-			log.WithError(err).Warn("RestartSpace: the space was stopped but could not be started again", "space_id", space.Id, "space_name", space.Name)
-		}
-	}); err != nil {
+	if err := containerClient.DeleteSpaceJob(space, func() { h.stopEnded(space, stop) }); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()
 		db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
@@ -567,14 +511,7 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 				return
 			}
 
-			// Its owner may be deleted while it starts
-			if underWay, gaveUp := container.GiveUpStart(space.Id); underWay {
-				if now, err := db.GetSpace(space.Id); err == nil {
-					space.IsPending, space.IsDeployed = now.IsPending && !gaveUp, now.IsDeployed
-					space.ContainerId, space.NomadNamespace = now.ContainerId, now.NomadNamespace
-					db.SaveSpace(space, []string{"IsPending"})
-				}
-			}
+			endForDelete(space)
 
 			// If the space is deployed, stop the job. So may Nomad have one to
 			// run for a space that is starting, whose owner was deleted.

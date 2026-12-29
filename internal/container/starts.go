@@ -3,6 +3,7 @@ package container
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 )
 
 // starts has the start under way of each space on this server, by space ID. It
@@ -10,7 +11,14 @@ import (
 var (
 	startsMux sync.Mutex
 	starts    = map[string]*Start{}
+	tickets   atomic.Uint64
 )
+
+// NewTicket gives a request to start, stop or restart a space its place in the
+// order they are made in: one that comes too late to a newer one is dropped.
+func NewTicket() uint64 {
+	return tickets.Add(1)
+}
 
 // Start is a space's start, which a stop gives up while the image is fetched.
 // Once the container or VM is being made the start runs its course, and what
@@ -18,6 +26,7 @@ var (
 // last is done, once it has ended.
 type Start struct {
 	spaceId string
+	ticket  uint64
 	given   chan struct{} // closed once the start is to be given up
 	over    chan struct{} // closed once it has ended
 	done    chan struct{} // closed once nothing waits for that any more
@@ -32,12 +41,13 @@ type Start struct {
 
 // startRequest is a stop or restart asked for during a start.
 type startRequest struct {
+	ticket  uint64
 	restart bool
 	act     func(next *Start, gaveUp bool)
 }
 
-func newStart(spaceId string) *Start {
-	s := &Start{spaceId: spaceId, given: make(chan struct{}), over: make(chan struct{}), done: make(chan struct{})}
+func newStart(spaceId string, ticket uint64) *Start {
+	s := &Start{spaceId: spaceId, ticket: ticket, given: make(chan struct{}), over: make(chan struct{}), done: make(chan struct{})}
 	starts[spaceId] = s
 	return s
 }
@@ -53,6 +63,12 @@ func (s *Start) giveUp() {
 // was asked for as the start before ended is done first; one that is somehow
 // still under way is given up, and what was asked for during it is forgotten.
 func BeginStart(spaceId string) *Start {
+	return BeginStartFor(spaceId, NewTicket())
+}
+
+// BeginStartFor is BeginStart for the request with ticket. It returns nil if the
+// space is being started for a newer one.
+func BeginStartFor(spaceId string, ticket uint64) *Start {
 	startsMux.Lock()
 	defer startsMux.Unlock()
 	for {
@@ -61,6 +77,9 @@ func BeginStart(spaceId string) *Start {
 			break
 		}
 		if !s.ended {
+			if s.ticket > ticket {
+				return nil
+			}
 			s.request = nil
 			s.giveUp()
 			break
@@ -69,7 +88,7 @@ func BeginStart(spaceId string) *Start {
 		<-s.done
 		startsMux.Lock()
 	}
-	return newStart(spaceId)
+	return newStart(spaceId, ticket)
 }
 
 // CurrentStart returns the start under way of a space, or a new one.
@@ -79,7 +98,7 @@ func CurrentStart(spaceId string) *Start {
 	if s := starts[spaceId]; s != nil {
 		return s
 	}
-	return newStart(spaceId)
+	return newStart(spaceId, NewTicket())
 }
 
 // FetchContext is ctx for fetching the image: it ends when the start is given up.
@@ -142,13 +161,20 @@ func (s *Start) doRequests() {
 		if request.restart && s.gaveUp {
 			// In place at once, so that what is asked for next is of this start
 			s.finish()
-			next := newStart(s.spaceId)
+			next := newStart(s.spaceId, request.ticket)
 			startsMux.Unlock()
 			request.act(next, true)
 			return
 		}
+		if !s.gaveUp {
+			// An ordinary stop or restart from here on
+			s.finish()
+			startsMux.Unlock()
+			request.act(nil, false)
+			return
+		}
 		startsMux.Unlock()
-		request.act(nil, s.gaveUp)
+		request.act(nil, true)
 	}
 }
 
@@ -156,16 +182,17 @@ func (s *Start) doRequests() {
 // it has ended, instead of what was asked for before. It reports false, and act
 // isn't called, if the space isn't being started. gaveUp says that the start
 // made nothing and left the space's record as it was; a restart then gets next,
-// already begun, for the start it makes.
-func AfterStart(spaceId string, restart bool, act func(next *Start, gaveUp bool)) bool {
+// already begun, for the start it makes. A request older than the start, or than
+// the last one, is dropped.
+func AfterStart(spaceId string, ticket uint64, restart bool, act func(next *Start, gaveUp bool)) bool {
 	startsMux.Lock()
 	defer startsMux.Unlock()
 	s := starts[spaceId]
 	if s == nil {
 		return false
 	}
-	if !s.deleting {
-		s.request = &startRequest{restart: restart, act: act}
+	if !s.deleting && ticket > s.ticket && (s.request == nil || ticket > s.request.ticket) {
+		s.request = &startRequest{ticket: ticket, restart: restart, act: act}
 		s.giveUp()
 	}
 	return true

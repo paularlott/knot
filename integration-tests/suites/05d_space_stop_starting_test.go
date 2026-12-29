@@ -9,9 +9,11 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ type heldDocker struct {
 	path    string
 	release chan struct{}
 	waiting chan struct{}
+	made    atomic.Int32 // the containers asked for
 }
 
 func newHeldDocker(t *testing.T, host string) *heldDocker {
@@ -48,6 +51,9 @@ func newHeldDocker(t *testing.T, host string) *heldDocker {
 	d := &heldDocker{}
 	d.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		d.mu.Lock()
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/containers/create") {
+			d.made.Add(1)
+		}
 		release, waiting := d.release, d.waiting
 		held := release != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, d.path)
 		d.mu.Unlock()
@@ -93,21 +99,33 @@ func (d *heldDocker) reached(t *testing.T) {
 	select {
 	case <-waiting:
 	case <-time.After(time.Minute):
-		t.Fatal("the start didn't get to Docker")
+		t.Fatal("the call that is held wasn't made")
 	}
 }
 
 // TestSpaceStopWhileStarting stops, restarts and deletes a space whose image is
 // still being pulled or whose container is about to run. The start that was
-// under way must leave nothing behind, nor undo what was asked for after it.
+// under way must leave nothing behind, nor undo what was asked for after it. The
+// same goes for a running space that is being stopped, for a restart or not.
 func TestSpaceStopWhileStarting(t *testing.T) {
 	harness.Feature(t, "space-lifecycle")
-	if cfg.Runtime != "docker" {
-		t.Skip("holds up calls to docker")
+	host := cfg.DockerHost
+	switch cfg.Runtime {
+	case "docker":
+	case "podman": // is called as docker is
+		if host = os.Getenv("KNOT_PODMAN_HOST"); host == "" {
+			t.Skip("KNOT_PODMAN_HOST must name podman's socket")
+		}
+	default:
+		t.Skip("holds up calls to docker or podman")
 	}
-	docker := newHeldDocker(t, cfg.DockerHost)
+	docker := newHeldDocker(t, host)
 	held := *cfg
-	held.DockerHost = "tcp://" + docker.Listener.Addr().String()
+	if through := "tcp://" + docker.Listener.Addr().String(); cfg.Runtime == "podman" {
+		t.Setenv("KNOT_PODMAN_HOST", through)
+	} else {
+		held.DockerHost = through
+	}
 	s, err := harness.StartServer(&held, bins, "stopstart")
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +143,7 @@ func TestSpaceStopWhileStarting(t *testing.T) {
 	defer cancel()
 
 	containers := func(user, name string) string {
-		out, err := exec.Command("docker", "ps", "-a", "--filter", "name=^/?"+user+"-"+name+"$", "--format", "{{.ID}} {{.State}}").Output()
+		out, err := exec.Command(cfg.Runtime, "ps", "-a", "--filter", "name=^/?"+user+"-"+name+"$", "--format", "{{.ID}} {{.State}}").Output()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -236,6 +254,82 @@ func TestSpaceStopWhileStarting(t *testing.T) {
 			})
 		}
 	}
+
+	for _, tt := range []struct {
+		requests string
+		runs     bool
+	}{
+		{"restart stop", false},
+		{"restart stop restart", true},
+		{"stop restart", true},
+		{"stop restart stop", false},
+	} {
+		t.Run("running "+tt.requests, func(t *testing.T) {
+			name := uniqueName("it-stopstart")
+			id := harness.CreateSpace(t, u.Client, name, template, u.Id)
+			t.Cleanup(func() {
+				harness.DeleteSpaceAndWaitGone(t, u.Client, id)
+				harness.RemoveSpaceContainer(cfg, "admin-"+name)
+			})
+			if !waitForCond(120, func() bool { now := space(id); return now.IsDeployed && !now.IsPending }) {
+				t.Fatalf("not started: %+v", space(id))
+			}
+			made := docker.made.Load()
+			release := docker.hold("/stop")
+			defer release()
+			for i, request := range strings.Fields(tt.requests) {
+				if request == "stop" {
+					do(request, u.Client.StopSpace, id)
+				} else {
+					do(request, u.Client.RestartSpace, id)
+				}
+				if i == 0 {
+					docker.reached(t)
+				}
+				if now := space(id); !now.IsPending || !now.IsDeployed {
+					t.Fatalf("after %s, while it stops: %+v", request, now)
+				}
+			}
+			release()
+			if !waitForCond(60, func() bool { now := space(id); return now.IsDeployed == tt.runs && !now.IsPending }) {
+				t.Errorf("deployed isn't %v: %+v", tt.runs, space(id))
+			}
+			stays(t, id, name, tt.runs)
+			// Nor is it started only to be stopped again
+			if made = docker.made.Load() - made; (made == 1) != tt.runs || made > 1 {
+				t.Errorf("%d containers made, runs %v", made, tt.runs)
+			}
+		})
+	}
+
+	t.Run("running restart owner deleted", func(t *testing.T) {
+		owner, err := harness.CreateUser(s, u, "restartowner", []uint16{model.PermissionUseSpaces})
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := uniqueName("it-stopstart")
+		t.Cleanup(func() { harness.RemoveSpaceContainer(cfg, owner.Username+"-"+name) })
+		id := harness.CreateSpace(t, owner.Client, name, template, owner.Id)
+		if !waitForCond(120, func() bool { now := space(id); return now.IsDeployed && !now.IsPending }) {
+			t.Fatalf("not started: %+v", space(id))
+		}
+		made := docker.made.Load()
+		release := docker.hold("/stop")
+		defer release()
+		do("restart", owner.Client.RestartSpace, id)
+		docker.reached(t)
+		if err := u.Client.DeleteUser(ctx, owner.Id); err != nil {
+			t.Fatal(err)
+		}
+		release()
+		time.Sleep(8 * time.Second)
+		if got := containers(owner.Username, name); got != "" {
+			t.Fatalf("left behind: %s", got)
+		}
+		if made = docker.made.Load() - made; made != 0 {
+			t.Errorf("%d containers made for the deleted space", made)
+		}
+	})
 
 	t.Run("pull stop of a pool", func(t *testing.T) {
 		release := docker.hold("/images/create")

@@ -30,8 +30,8 @@ func TestRequestsAfterStart(t *testing.T) {
 	}
 
 	s, hold := BeginStart(id), make(chan struct{})
-	AfterStart(id, false, stop("forgotten", nil))
-	AfterStart(id, false, stop("first", hold))
+	AfterStart(id, NewTicket(), false, stop("forgotten", nil))
+	AfterStart(id, NewTicket(), false, stop("first", hold))
 	if s.GoOn() {
 		t.Fatal("not given up")
 	}
@@ -41,7 +41,7 @@ func TestRequestsAfterStart(t *testing.T) {
 	}
 	// The first is being dealt with
 	restarted := make(chan *Start, 1)
-	if !AfterStart(id, true, func(n *Start, gaveUp bool) { restarted <- n }) {
+	if !AfterStart(id, NewTicket(), true, func(n *Start, gaveUp bool) { restarted <- n }) {
 		t.Fatal("not left to the start that has just ended")
 	}
 	begun := make(chan *Start)
@@ -63,11 +63,11 @@ func TestRequestsAfterStart(t *testing.T) {
 	}
 
 	// A delete is the end of it
-	AfterStart(id, false, stop("forgotten", nil))
+	AfterStart(id, NewTicket(), false, stop("forgotten", nil))
 	over := make(chan struct{})
 	go func() { GiveUpStart(id); close(over) }()
 	time.Sleep(50 * time.Millisecond)
-	AfterStart(id, true, func(*Start, bool) { did <- "restarted a deleted space" })
+	AfterStart(id, NewTicket(), true, func(*Start, bool) { did <- "restarted a deleted space" })
 	last.End()
 	<-over
 	select {
@@ -75,7 +75,7 @@ func TestRequestsAfterStart(t *testing.T) {
 		t.Fatal(name)
 	case <-time.After(50 * time.Millisecond):
 	}
-	if AfterStart(id, false, nil) {
+	if AfterStart(id, NewTicket(), false, nil) {
 		t.Fatal("left something behind")
 	}
 }

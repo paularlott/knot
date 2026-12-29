@@ -25,6 +25,9 @@ type startFailedDocker struct {
 	creates atomic.Int32
 	create  chan struct{} // the same for the container's making
 	removes atomic.Int32
+	stops   atomic.Int32
+	stop    chan struct{} // the same for the container's stop
+	noStop  atomic.Bool   // it can't be stopped
 }
 
 func newStartFailedDocker(t *testing.T) *startFailedDocker {
@@ -57,6 +60,12 @@ func newStartFailedDocker(t *testing.T) *startFailedDocker {
 			}
 			w.WriteHeader(201)
 			w.Write([]byte(`{"Id":"made"}`))
+		case strings.HasSuffix(r.URL.Path, "/stop") && d.stop != nil:
+			d.stops.Add(1)
+			<-d.stop
+			w.WriteHeader(204)
+		case strings.HasSuffix(r.URL.Path, "/stop") && d.noStop.Load():
+			w.WriteHeader(500)
 		case strings.HasSuffix(r.URL.Path, "/start"), strings.HasSuffix(r.URL.Path, "/stop"), r.Method == http.MethodDelete:
 			if r.Method == http.MethodDelete && strings.HasSuffix(r.URL.Path, "/made") {
 				d.removes.Add(1)
