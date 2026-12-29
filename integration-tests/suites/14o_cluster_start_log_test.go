@@ -272,7 +272,12 @@ func startLogScript(t *testing.T, z *lostZone, on *startLogServer) (script strin
 // agentLog is what a log opened now has of the agent's, up to a line of it.
 func agentLog(t *testing.T, z *lostZone, u *harness.User, space, last string) string {
 	t.Helper()
-	return strings.ReplaceAll(strings.Join(readUntil(t, startLog(t, z.ctx, u, space), last, 30*time.Second), ""), "\x00", "")
+	log := strings.ReplaceAll(strings.Join(readUntil(t, startLog(t, z.ctx, u, space), last, 30*time.Second), ""), "\x00", "")
+	// Opened before the agent had found this server, it has the start-up log first
+	if _, rest, ok := strings.Cut(log, "Agent connected"); ok {
+		_, log, _ = strings.Cut(rest, "\n")
+	}
+	return log
 }
 
 // testStartLogRunning has a space start and its agent take over the log, for
