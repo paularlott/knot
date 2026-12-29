@@ -33,6 +33,7 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/diskspace"
 	"github.com/paularlott/knot/internal/dns"
+	"github.com/paularlott/knot/internal/httpstop"
 	knotlmchatkit "github.com/paularlott/knot/internal/lmchatkit"
 	internal_mcp "github.com/paularlott/knot/internal/mcp"
 	"github.com/paularlott/knot/internal/methods"
@@ -1490,7 +1491,7 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 
 	// Every reply says which version answered, and a knot command from
 	// another minor version is turned away.
-	router = middleware.KnotVersion(router)
+	router = httpstop.Handler(middleware.KnotVersion(router))
 
 	var tlsConfig *tls.Config = nil
 
@@ -1578,8 +1579,11 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	service.SetTransport(cluster)
 	service.SetContainerService(cluster.ContainerService(service.GetContainerService(), routes))
 
-	// Create a cancellable context for the server to enable fast shutdown of SSE connections
+	// serverCtx ends as the server begins to stop, and with it the background work
+	// and the connections that would never end by themselves; requestCtx once
+	// the other requests have had time to finish.
 	serverCtx, serverCancel := context.WithCancel(context.Background())
+	requestCtx, requestCancel := httpstop.Context(serverCtx)
 
 	// Warn when a disk holding a BadgerDB database runs low on space
 	go diskspace.Watch(serverCtx, logger, badgerDirs(cfg)...)
@@ -1594,13 +1598,13 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig:         tlsConfig,
 		BaseContext: func(l net.Listener) context.Context {
-			return serverCtx
+			return requestCtx
 		},
 	}
 	// Restricted spaces reach the server URL through their egress proxy;
 	// those connections are served by this handler in process, behind the
 	// restricted spaces' allowlist.
-	agent_server.SetInProcessAPI(server, middleware.RestrictedChannel)
+	inProcessServer := agent_server.SetInProcessAPI(server, middleware.RestrictedChannel)
 
 	// No agent can connect before agent_server.ListenAndServe, which says how
 	// long they are expected for from then on
@@ -1608,15 +1612,16 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 
 	go func() {
 		for {
+			var err error
 			if cfg.TLS.UseTLS {
-				if err := server.ListenAndServeTLS("", ""); err != http.ErrServerClosed {
-					logger.WithError(err).Error("web server")
-				}
+				err = server.ListenAndServeTLS("", "")
 			} else {
-				if err := server.ListenAndServe(); err != http.ErrServerClosed {
-					logger.WithError(err).Error("web server")
-				}
+				err = server.ListenAndServe()
 			}
+			if err == http.ErrServerClosed {
+				return
+			}
+			logger.WithError(err).Error("web server")
 		}
 	}()
 
@@ -1771,23 +1776,18 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	case <-quit:
 	}
 
-	// Cancel the server context to immediately close all SSE connections
+	// Stop the background work, and close the event streams and websockets
 	serverCancel()
-
-	// Shutdown SSE hub to close all browser connections immediately
-	sse.GetHub().Shutdown()
 
 	// Shutdown response worker pool
 	openai.ShutdownResponseWorker()
 
-	// Shutdown the HTTP server with a short timeout
-	// If graceful shutdown takes too long, the timeout will force it
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	if err := server.Shutdown(ctx); err != nil {
-		// Force close if graceful shutdown fails
-		server.Close()
-	}
-	cancel()
+	// Shutdown the HTTP server, giving the requests under way a short time to
+	// finish. All they use, the cluster included, must still be up.
+	httpstop.Shutdown(5*time.Second, requestCancel, server, inProcessServer)
+
+	// Not before the event streams have ended: they leave the hub as they do
+	sse.GetHub().Shutdown()
 
 	// Then shutdown the server cluster
 	cluster.Stop()

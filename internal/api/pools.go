@@ -12,6 +12,7 @@ import (
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/httpstop"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/util/rest"
 )
@@ -338,7 +339,10 @@ func HandlePoolAcquire(w http.ResponseWriter, r *http.Request) {
 		rest.WriteResponse(http.StatusBadRequest, w, r, ErrorResponse{Error: err.Error()})
 		return
 	}
-	lease, err := service.GetPoolService().Acquire(r.Context(), pool, user, request.DurationSeconds, request.WaitSeconds)
+	// It may wait minutes for a member to be free
+	ctx, cancel := httpstop.UntilStop(r.Context())
+	defer cancel()
+	lease, err := service.GetPoolService().Acquire(ctx, pool, user, request.DurationSeconds, request.WaitSeconds)
 	if err != nil {
 		writeLeaseError(w, r, err)
 		return

@@ -67,10 +67,11 @@ var (
 // timeouts, TLS certificate and base context serve the knot server URL
 // connections of restricted spaces, behind gate. Each request carries the
 // space in its context ("space_channel"): everything on the channel is the
-// space's, whatever token it sends. Call it once the server is built.
-func SetInProcessAPI(srv *http.Server, gate func(http.Handler) http.Handler) {
+// space's, whatever token it sends. Call it once the server is built. It
+// returns the server of those connections, to shut down with srv.
+func SetInProcessAPI(srv *http.Server, gate func(http.Handler) http.Handler) *http.Server {
 	if srv == nil || srv.Handler == nil {
-		return
+		return nil
 	}
 	cfg := config.GetServerConfig()
 	host, scheme := "", "https"
@@ -113,6 +114,7 @@ func SetInProcessAPI(srv *http.Server, gate func(http.Handler) http.Handler) {
 	inProcessMu.Lock()
 	inProcess = api
 	inProcessMu.Unlock()
+	return api.server
 }
 
 func getInProcessAPI() *inProcessAPI {

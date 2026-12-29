@@ -7,6 +7,7 @@ import (
 
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
+	"github.com/paularlott/knot/internal/httpstop"
 	"github.com/paularlott/knot/internal/log"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/spaceconn"
@@ -93,8 +94,9 @@ func HandleSSE(w http.ResponseWriter, r *http.Request) {
 	flusher.Flush()
 
 	// Create a context that cancels when the client disconnects, or a space
-	// loses the use of its credential
-	ctx := r.Context()
+	// loses the use of its credential, or the server begins to stop
+	ctx, cancel := httpstop.UntilStop(r.Context())
+	defer cancel()
 
 	// Main event loop. Session validity is enforced by:
 	//   - The API middleware on every polling/API call (returns 401 → client
