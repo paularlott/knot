@@ -124,6 +124,7 @@ func (s *Store) placer() {
 		case <-s.stop:
 			return
 		case <-s.placeKick:
+			s.placed = placeAgain
 		case <-ticker.C:
 		}
 	}

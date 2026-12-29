@@ -604,7 +604,7 @@ func (s *Store) OpenObject(ctx context.Context, p *Principal, bucket, key string
 
 // replacedWait is how long a read waits for the newer version of a file
 // whose content its writer no longer holds.
-const replacedWait = 5 * time.Second
+var replacedWait = 5 * time.Second
 
 func (s *Store) openBlob(ctx context.Context, o *Object) (Content, error) {
 	if f, err := s.openContent(o.SHA256); err == nil {
