@@ -510,6 +510,9 @@ func (s *Store) holdContent(txn *badger.Txn, o *Object) error {
 
 // expireHolds releases the holds that have run out.
 func (s *Store) expireHolds() {
+	if s.place != nil && !s.place.MayRelease() {
+		return
+	}
 	now := uint64(time.Now().UnixNano())
 	for {
 		var keys [][]byte

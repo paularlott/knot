@@ -606,7 +606,7 @@ func (s *Store) restoreFiles(p *Principal, bucketId string, limit int64, from, b
 		o := src.clone()
 		o.Key = key
 		o.Writer = p.Writer
-		if !s.isMissing(src.SHA256) {
+		if !s.isMissing(src.SHA256) && !s.elsewhereLocked(src) {
 			o.SourceNode = s.nodeId
 		}
 		writes = append(writes, objectOp{

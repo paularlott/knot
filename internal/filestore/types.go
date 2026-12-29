@@ -97,6 +97,9 @@ type Bucket struct {
 	IsDeleted bool          `json:"is_deleted" msgpack:"is_deleted"`
 	// Schedules are the snapshots taken of the bucket by the clock.
 	Schedules []SnapshotSchedule `json:"schedules,omitempty" msgpack:"schedules"`
+	// AllServers has every server hold the bucket's files, whatever zone they
+	// belong to (see Placement).
+	AllServers bool `json:"all_servers,omitempty" msgpack:"all_servers"`
 }
 
 // Object is the replicated object record.
@@ -113,6 +116,9 @@ type Object struct {
 	SourceNode  string            `json:"source_node,omitempty" msgpack:"source_node"`
 	UpdatedAt   hlc.Timestamp     `json:"updated_at" msgpack:"updated_at"`
 	IsDeleted   bool              `json:"is_deleted" msgpack:"is_deleted"`
+	// Zone is the zone whose servers hold the content, "" for all servers (see
+	// Placement).
+	Zone string `json:"zone,omitempty" msgpack:"zone"`
 
 	// Writer is the client that made this change here, from
 	// Principal.Writer, so a change report can say who made it. It is

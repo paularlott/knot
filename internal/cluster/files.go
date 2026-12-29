@@ -217,6 +217,15 @@ func (c *Cluster) SameZone(nodeId string) bool {
 	return node != nil && node.Metadata.GetString("zone") == c.gossipCluster.LocalMetadata().GetString("zone")
 }
 
+// ZoneOf implements filestore.Replicator.
+func (c *Cluster) ZoneOf(nodeId string) string {
+	node := c.gossipCluster.GetNodeByIDString(nodeId)
+	if node == nil {
+		return ""
+	}
+	return node.Metadata.GetString("zone")
+}
+
 // OpenContent implements filestore.Replicator: the content is streamed
 // directly from the node.
 func (c *Cluster) OpenContent(ctx context.Context, nodeId, sha string, offset int64) (io.ReadCloser, error) {

@@ -28,6 +28,7 @@ type otherServer map[string]string
 func (otherServer) BroadcastFiles([]*filestore.Bucket, []*filestore.Object) {}
 func (otherServer) FileNodes() []string                                     { return []string{"other"} }
 func (otherServer) SameZone(string) bool                                    { return true }
+func (otherServer) ZoneOf(string) string                                    { return "" }
 func (o otherServer) OpenContent(_ context.Context, _, sha string, offset int64) (io.ReadCloser, error) {
 	c, ok := o[sha]
 	if !ok {

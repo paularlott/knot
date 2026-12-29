@@ -189,7 +189,7 @@ func (s *Store) snapshotOnce(p *Principal, srcBucket, from, dstBucket, to string
 		if !ValidKey(o.Key) {
 			return nil, nil, nil, fmt.Errorf("%w: the path of %s is too long to copy below %s", ErrInvalidKey, src.Key, to)
 		}
-		if !s.isMissing(src.SHA256) {
+		if !s.isMissing(src.SHA256) && !s.elsewhereLocked(src) {
 			o.SourceNode = s.nodeId
 		}
 		if strings.HasSuffix(o.Key, "/") {

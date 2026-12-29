@@ -57,6 +57,8 @@ type Replicator interface {
 	FileNodes() []string
 	// SameZone reports whether another server is in this one's zone.
 	SameZone(nodeId string) bool
+	// ZoneOf returns the zone of another server, "" if it isn't known.
+	ZoneOf(nodeId string) string
 	// OpenContent streams a blob from another server, starting at offset.
 	OpenContent(ctx context.Context, nodeId, sha string, offset int64) (io.ReadCloser, error)
 	// OpenContentBatch streams several small blobs from another server over one
@@ -92,6 +94,10 @@ type Config struct {
 	// server alone loses nothing). Tests and tools use it, and a server with
 	// files.no_sync set.
 	NoSync bool
+
+	// Placement, when set, decides which servers hold a file's content. With
+	// none this server holds everything.
+	Placement Placement
 }
 
 // bucketStats is what the store keeps alongside each bucket's records.
@@ -179,6 +185,13 @@ type Store struct {
 	// sweepPaused holds sweeping back, for tests of resuming one.
 	sweepPaused atomic.Bool
 
+	place Placement
+	// sparse is set while content can be neither held nor marked as missing.
+	sparse    atomic.Bool
+	placed    string        // the state the records were last gone through for; the placer's own
+	placeGen  uint64        // counts changes to buckets that call for it again, guarded by mu
+	placeKick chan struct{} // has the placer look at once
+
 	replMu sync.RWMutex
 	repl   Replicator
 
@@ -255,6 +268,8 @@ func Open(cfg Config) (*Store, error) {
 		sweepQueue:  make(map[string]struct{}),
 		sweepKick:   make(chan struct{}, 1),
 		bcKick:      make(chan struct{}, 1),
+		place:       cfg.Placement,
+		placeKick:   make(chan struct{}, 1),
 		stop:        make(chan struct{}),
 		now:         time.Now,
 	}
@@ -309,6 +324,10 @@ func Open(cfg Config) (*Store, error) {
 	go s.sweeper()
 	go s.refetcher()
 	go s.snapshotScheduler()
+	if s.sparse.Load() {
+		s.wg.Add(1)
+		go s.placer()
+	}
 	for _, name := range queued {
 		s.kickSweep(name)
 	}
@@ -1001,7 +1020,15 @@ func (s *Store) applyBucketLocked(b *Bucket) (*Bucket, []*Bucket, error) {
 	}
 
 	sweep := !sameState && next.IsDeleted && records > 0
+	// All its files are wanted from now on: they are looked for, if need be
+	// after a restart.
+	all := s.sparse.Load() && live(next) && next.AllServers && !(live(cur) && cur.AllServers) && records > 0
 	err := s.db.Update(func(txn *badger.Txn) error {
+		if all {
+			if err := txn.Delete(placeKey); err != nil {
+				return err
+			}
+		}
 		if err := txn.Set(bucketKey(next.Id), encodeRecord(next)); err != nil {
 			return err
 		}
@@ -1034,6 +1061,10 @@ func (s *Store) applyBucketLocked(b *Bucket) (*Bucket, []*Bucket, error) {
 	}
 	if sweep {
 		s.kickSweep(next.Id)
+	}
+	if all {
+		s.placeGen++
+		s.kickPlacer()
 	}
 	return next, renamed, nil
 }
@@ -1273,16 +1304,11 @@ func (s *Store) applyOne(txn *badger.Txn, op objectOp, seq uint64) (applied, err
 		case contentFile:
 			a.held = true
 		default:
-			if refs == 0 {
-				held, err := hasKey(txn, shaKey('c', n.SHA256))
-				if err != nil {
+			// What other files share is held or marked already, unless none of
+			// them wants it here.
+			if (refs == 0 || s.sparse.Load()) && s.wantsLocked(n) {
+				if a.missing, err = s.markIfMissing(txn, n); err != nil {
 					return applied{}, err
-				}
-				if !held && !s.blobs.has(n.SHA256) {
-					if err := txn.Set(shaKey('m', n.SHA256), encodeRecord(n)); err != nil {
-						return applied{}, err
-					}
-					a.missing = true
 				}
 			}
 		}

@@ -37,6 +37,7 @@ type fetchJob struct {
 	sha    string
 	size   int64
 	source string
+	zone   string // the zone that keeps it, when only a reader wants it here
 	done   chan struct{}
 	err    error
 
@@ -120,7 +121,7 @@ func (f *fetcher) claimLocked(j *fetchJob) bool {
 }
 
 // job returns the in-flight job for sha, starting one if needed.
-func (f *fetcher) job(sha string, size int64, source string, block bool) *fetchJob {
+func (f *fetcher) job(sha string, size int64, source, zone string, block bool) *fetchJob {
 	f.mu.Lock()
 	if j := f.inflight[sha]; j != nil && !(block && j.asking && !j.reader) {
 		if block {
@@ -135,7 +136,7 @@ func (f *fetcher) job(sha string, size int64, source string, block bool) *fetchJ
 	}
 	// A reader replaces a job whose zone is being asked, along with other
 	// files, by servers that may be slow to answer.
-	j := &fetchJob{sha: sha, size: size, source: source, done: make(chan struct{}), running: block, reader: block}
+	j := &fetchJob{sha: sha, size: size, source: source, zone: zone, done: make(chan struct{}), running: block, reader: block}
 	f.inflight[sha] = j
 	f.mu.Unlock()
 
@@ -161,7 +162,7 @@ func (f *fetcher) enqueue(sha string, size int64, source string) {
 	if f.s.replicator() == nil {
 		return
 	}
-	f.job(sha, size, source, false)
+	f.job(sha, size, source, "", false)
 }
 
 // busy reports whether the queue is more than half full, so there is no need
@@ -199,12 +200,13 @@ func (f *fetcher) known(sha string) bool {
 	return f.inflight[sha] != nil
 }
 
-// wait fetches sha, returning once it is stored locally.
-func (f *fetcher) wait(ctx context.Context, sha string, size int64, source string) error {
+// wait fetches sha, returning once it is stored locally. zone is the zone that
+// keeps it, if this server isn't to hold it but for this.
+func (f *fetcher) wait(ctx context.Context, sha string, size int64, source, zone string) error {
 	if f.s.replicator() == nil {
 		return ErrUnavailable
 	}
-	j := f.job(sha, size, source, true)
+	j := f.job(sha, size, source, zone, true)
 	select {
 	case <-j.done:
 		return j.err
@@ -523,6 +525,18 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 	if v.far(j.source) {
 		nodes = slices.Concat(away, near)
 	}
+	if j.zone != "" {
+		// Its other servers have it if the writer is gone.
+		var kept, rest []string
+		for _, n := range nodes {
+			if repl.ZoneOf(n) == j.zone {
+				kept = append(kept, n)
+			} else {
+				rest = append(rest, n)
+			}
+		}
+		nodes = append(kept, rest...)
+	}
 	for _, first := range []string{j.source, j.holder} {
 		if i := slices.Index(nodes, first); i > 0 {
 			nodes = slices.Insert(slices.Delete(nodes, i, i+1), 0, first)
@@ -540,7 +554,7 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 		if away {
 			f.setCrossing(j)
 		}
-		if err = f.fetchFrom(repl, node, j, sink, away); err == nil {
+		if err = f.fetchFrom(f.ctx, repl, node, j, sink, away); err == nil {
 			if err = f.install(j, sink); err == nil && away {
 				f.crossed(j, node)
 			}
@@ -564,7 +578,11 @@ func (f *fetcher) fetch(repl Replicator, v zoneView, j *fetchJob) {
 		sink.discard()
 	}
 	if err != nil && f.ctx.Err() == nil {
-		f.s.logger.Warn("unable to fetch object content", "sha", j.sha, "error", err)
+		if j.zone != "" {
+			f.s.logger.Warn("unable to fetch a file kept in another zone", "zone", j.zone, "sha", j.sha, "error", err)
+		} else {
+			f.s.logger.Warn("unable to fetch object content", "sha", j.sha, "error", err)
+		}
 	}
 	f.finish(j, err)
 }
@@ -585,7 +603,7 @@ func (f *fetcher) newSink(j *fetchJob) (fetchSink, error) {
 // fetchFrom streams the rest of a blob from node into tw: content is
 // identical on every server, so an attempt resumes from what any earlier
 // attempt, on this server or another, already wrote.
-func (f *fetcher) fetchFrom(repl Replicator, node string, j *fetchJob, tw fetchSink, away bool) error {
+func (f *fetcher) fetchFrom(ctx context.Context, repl Replicator, node string, j *fetchJob, tw fetchSink, away bool) error {
 	var err error
 	for failures, opens := 0, 0; failures < fetchAttempts; opens++ {
 		if opens == fetchMaxResumes {
@@ -593,13 +611,13 @@ func (f *fetcher) fetchFrom(repl Replicator, node string, j *fetchJob, tw fetchS
 		}
 		if failures > 0 {
 			select {
-			case <-f.ctx.Done():
-				return f.ctx.Err()
+			case <-ctx.Done():
+				return ctx.Err()
 			case <-time.After(time.Duration(failures) * 200 * time.Millisecond):
 			}
 		}
 		var r io.ReadCloser
-		if r, err = repl.OpenContent(f.ctx, node, j.sha, tw.Size()); err != nil {
+		if r, err = repl.OpenContent(ctx, node, j.sha, tw.Size()); err != nil {
 			failures++
 			continue
 		}

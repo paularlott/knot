@@ -45,6 +45,7 @@ type zoneReplicator struct {
 }
 
 func (r *zoneReplicator) SameZone(id string) bool { return id[0] == r.self[0] }
+func (r *zoneReplicator) ZoneOf(id string) string { return id[:1] }
 
 func (r *zoneReplicator) FileNodes() []string {
 	r.z.zmu.Lock()

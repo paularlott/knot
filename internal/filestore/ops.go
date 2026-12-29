@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -573,7 +575,8 @@ func (s *Store) OpenObject(ctx context.Context, p *Principal, bucket, key string
 		if err == nil {
 			return o, f, nil
 		}
-		if !errors.Is(err, ErrUnavailable) {
+		var kept *zoneError
+		if !errors.Is(err, ErrUnavailable) || (errors.As(err, &kept) && kept.gone) {
 			return nil, nil, err
 		}
 		// Wait for a newer record, if one comes.
@@ -607,8 +610,18 @@ func (s *Store) openBlob(ctx context.Context, o *Object) (Content, error) {
 	if f, err := s.openContent(o.SHA256); err == nil {
 		return f, nil
 	}
-	if err := s.fetcher.wait(ctx, o.SHA256, o.Size, o.SourceNode); err != nil {
-		return nil, err
+	zone := "" // the one that keeps it, if it isn't here on purpose
+	s.mu.RLock()
+	if !s.wantsLocked(o) {
+		zone = o.Zone
+	}
+	s.mu.RUnlock()
+	if err := s.fetcher.wait(ctx, o.SHA256, o.Size, o.SourceNode, zone); err != nil {
+		if zone == "" || ctx.Err() != nil {
+			return nil, err
+		}
+		others := slices.Collect(maps.Values(s.otherServers()))
+		return nil, &zoneError{zone: zone, gone: !slices.Contains(others, zone)}
 	}
 	f, err := s.openContent(o.SHA256)
 	if err != nil {
@@ -815,11 +828,12 @@ func (s *Store) newObjectLocked(b *Bucket, key, sha, etag string, size int64, op
 		ModifiedAt:  modified.UTC(),
 		ModifiedBy:  opts.ModifiedBy,
 		SourceNode:  s.nodeId,
+		Zone:        s.zoneFor(b),
 	}
 }
 
 // CopyObject copies an object. Content is shared, so only metadata is
-// written. With opts nil the source metadata is kept.
+// written, and the copy belongs to the zone the source does. With opts nil the source metadata is kept.
 func (s *Store) CopyObject(p *Principal, srcBucket, srcKey, dstBucket, dstKey string, opts *PutOptions) (*Object, error) {
 	return s.CopyObjectIf(p, srcBucket, srcKey, dstBucket, dstKey, opts, PutOptions{})
 }
@@ -869,7 +883,7 @@ func (s *Store) CopyObjectIf(p *Principal, srcBucket, srcKey, dstBucket, dstKey 
 	o.Writer = p.Writer
 	o.BucketId = b.Id
 	o.Key = dstKey
-	if !s.isMissing(src.SHA256) {
+	if !s.isMissing(src.SHA256) && !s.elsewhereLocked(src) {
 		o.SourceNode = s.nodeId
 	}
 	if opts != nil {
@@ -1137,7 +1151,7 @@ func (s *Store) moveChunkLocked(p *Principal, bucket string, pairs []movePair, t
 				if err != nil {
 					return err
 				}
-				if !missing {
+				if !missing && !s.elsewhereLocked(src) {
 					src.SourceNode = s.nodeId
 				}
 				src.Key = m.to

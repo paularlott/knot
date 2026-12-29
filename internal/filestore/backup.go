@@ -103,6 +103,10 @@ func (s *Store) RestoreObjects(objects []*Object) (int, error) {
 		if o == nil || !ValidBucketId(o.BucketId) || !ValidKey(o.Key) || (!o.IsDeleted && !validSHA(o.SHA256)) {
 			continue
 		}
+		// Of no zone, so that every server holds it: this may be another
+		// cluster, without the zone it was in.
+		o = o.clone()
+		o.Zone = ""
 		ops = append(ops, objectOp{obj: o})
 	}
 	s.mu.RLock()
@@ -167,16 +171,19 @@ func (s *Store) RecheckContent(sha string) error {
 // ReadContent opens the content of sha for a backup, fetching it from
 // another server first if this one does not hold it, or holds a corrupt copy.
 // That is given only if there is no other: the backup refuses it, and says
-// which files it is of.
+// which files it is of. Content that another zone keeps isn't kept here for it.
 func (s *Store) ReadContent(ctx context.Context, sha string) (Content, error) {
 	if s.holdsGood(sha) {
 		if c, err := s.openContent(sha); err == nil {
 			return c, nil
 		}
 	}
+	if s.sparse.Load() && !s.isMissing(sha) {
+		return s.passThrough(ctx, sha)
+	}
 	// The size is not known here; anything over the inline limit goes through
 	// a temporary file, which is right for content of any size.
-	ferr := s.fetcher.wait(ctx, sha, inlineMax+1, "")
+	ferr := s.fetcher.wait(ctx, sha, inlineMax+1, "", "")
 	c, err := s.openContent(sha)
 	if err != nil {
 		if ferr != nil {

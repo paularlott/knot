@@ -649,6 +649,7 @@ func (r *memReplicator) FileNodes() []string {
 }
 
 func (r *memReplicator) SameZone(string) bool { return true }
+func (r *memReplicator) ZoneOf(string) string { return "" }
 
 func (r *memReplicator) OpenContent(ctx context.Context, nodeId, sha string, offset int64) (io.ReadCloser, error) {
 	r.c.mu.Lock()

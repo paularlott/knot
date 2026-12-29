@@ -26,6 +26,8 @@ import (
 //	t<updated><id><key>             index of tombstones, oldest first
 //	q<id>                           deleted bucket with records left to sweep
 //	s<id>                           bucket statistics saved at a clean close
+//	zplace                          what the records were last gone through for to
+//	                                find the content to hold (see placement.go)
 //	zclean                          present when the statistics are current
 //
 // A bucket id is its UUID as 16 raw bytes, and a sha is 32 raw bytes, so the
@@ -272,7 +274,15 @@ func (s *Store) loadState() (bool, error) {
 		}
 		it.Close()
 
-		var err error
+		item, err := txn.Get(placeKey)
+		if err == nil {
+			err = item.Value(func(v []byte) error { s.placed = string(v); return nil })
+		}
+		if err != nil && !errors.Is(err, badger.ErrKeyNotFound) {
+			return err
+		}
+		s.sparse.Store(s.place != nil || s.placed != "")
+
 		clean, err = hasKey(txn, cleanKey)
 		return err
 	})

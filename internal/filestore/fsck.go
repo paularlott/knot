@@ -95,7 +95,8 @@ type fsckRef struct {
 	key      string
 	size     int64
 	source   string
-	files    int // how many files use it
+	files    int  // how many files use it
+	wanted   bool // whether this server is to hold it, for any of them
 }
 
 // fsckScan is what a pass over the database finds. Content is keyed by its
@@ -191,11 +192,13 @@ func (s *Store) fsckScanLocked() (*fsckScan, error) {
 				sc.modes = append(sc.modes, fsckMode{bucketId: o.BucketId, key: o.Key, updated: o.UpdatedAt, decimal: o.Meta["mode"], octal: octal})
 			}
 			raw := string(rawSha(o.SHA256))
-			if r := sc.refs[raw]; r != nil {
-				r.files++
-			} else {
-				sc.refs[raw] = &fsckRef{bucketId: o.BucketId, key: o.Key, size: o.Size, source: o.SourceNode, files: 1}
+			r := sc.refs[raw]
+			if r == nil {
+				r = &fsckRef{bucketId: o.BucketId, key: o.Key, size: o.Size, source: o.SourceNode}
+				sc.refs[raw] = r
 			}
+			r.files++
+			r.wanted = r.wanted || s.wantsLocked(o)
 		}
 		it.Close()
 
@@ -341,7 +344,7 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 
 	// Content.
 	var missing, corrupt []string
-	otherSize := 0
+	otherSize, elsewhere := 0, 0
 	shas := make([]string, 0, len(sc.refs))
 	for raw := range sc.refs {
 		shas = append(shas, raw)
@@ -357,6 +360,10 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 			}
 		}
 		where := fmt.Sprintf("content %s used by %d files", hexSha[:12], ref.files)
+		if !held && !ref.wanted {
+			elsewhere++
+			continue
+		}
 		if !held {
 			if now := s.contentNow(hexSha, s.blobMu.RLocker()); now.held || now.goneSince(sc, raw) {
 				continue // it came, or its files went, during the check
@@ -393,6 +400,10 @@ func (s *Store) Fsck(ctx context.Context, opt FsckOptions) (*FsckReport, error) 
 	}
 	if otherSize > 0 {
 		rep.note("%d contents match their checksum but are not the size their files' records say", otherSize)
+	}
+
+	if elsewhere > 0 {
+		rep.note("%d contents are kept in other zones, and fetched when a file is opened", elsewhere)
 	}
 
 	// Reference counts, queued content and the deletion index.
@@ -636,7 +647,7 @@ func (s *Store) fsckFetch(ctx context.Context, sc *fsckScan, todo []string) map[
 			defer func() { <-sem }()
 			ref := sc.refs[raw]
 			sha := hex.EncodeToString([]byte(raw))
-			if err := s.fetcher.wait(ctx, sha, ref.size, ref.source); err == nil && s.holdsGood(sha) {
+			if err := s.fetcher.wait(ctx, sha, ref.size, ref.source, ""); err == nil && s.holdsGood(sha) {
 				mu.Lock()
 				fetched[raw] = true
 				mu.Unlock()
@@ -741,6 +752,9 @@ func (s *Store) fsckRepairStructure(rep *FsckReport) error {
 		_, inline := sc.inline[raw]
 		if !sc.corrupt[raw] && (inline || s.blobs.has(hex.EncodeToString([]byte(raw)))) {
 			continue
+		}
+		if !ref.wanted && !sc.markers[raw] {
+			continue // kept in another zone
 		}
 		wanted[raw] = true
 		if !sc.markers[raw] {
