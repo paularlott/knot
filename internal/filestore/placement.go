@@ -42,6 +42,9 @@ type Placement interface {
 	// placeTick. It returns a text that differs whenever what Wants says may,
 	// and is never empty. What it has to know after a restart it saves.
 	Review(others map[string]string, save func([]byte) error) string
+	// Reconciled is told of every exchange of all records with another server
+	// that had no failure on either side, and when it began.
+	Reconciled(node string, began time.Time)
 	// ReleaseBefore returns the time up to which content that lost its last file
 	// may be let go. A server out of touch since could have given it another
 	// file, relying on this one to hold it.

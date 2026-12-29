@@ -713,7 +713,7 @@ func antiEntropy(a, b *Store) int {
 				continue
 			}
 			for after := ""; ; {
-				page, next := from.ObjectPage(name, after, 2, slots)
+				page, next, _ := from.ObjectPage(name, after, 2, slots)
 				to.Merge(nil, page)
 				moved += len(page)
 				if next == "" {
@@ -813,7 +813,7 @@ func TestReadFetchesMissingContent(t *testing.T) {
 	cl.setDown("node1", false)
 	da, _ := a.Digests("", 0)
 	b.Merge(digestBuckets(da), nil)
-	page, _ := a.ObjectPage(bid(a, "lazy"), "", 10, nil)
+	page, _, _ := a.ObjectPage(bid(a, "lazy"), "", 10, nil)
 	b.forgetContent(o.SHA256)
 	b.Merge(nil, page)
 
@@ -976,12 +976,12 @@ func TestDeletedBucketDropsRecords(t *testing.T) {
 	s.DeleteBucket(alice, "gone", true)
 
 	waitFor(t, "records of the deleted bucket swept", func() bool {
-		page, _ := s.ObjectPage(b.Id, "", 10, nil)
+		page, _, _ := s.ObjectPage(b.Id, "", 10, nil)
 		return len(page) == 0
 	})
 	// A late update for the deleted generation is ignored.
 	s.Merge(nil, []*Object{{BucketId: b.Id, Key: "late", SHA256: strings.Repeat("b", 64), UpdatedAt: b.UpdatedAt + 100}})
-	if page, _ := s.ObjectPage(b.Id, "", 10, nil); len(page) != 0 {
+	if page, _, _ := s.ObjectPage(b.Id, "", 10, nil); len(page) != 0 {
 		t.Errorf("late object for deleted bucket stored")
 	}
 }
@@ -1443,7 +1443,7 @@ func TestFetchResumesBrokenStreams(t *testing.T) {
 
 	da, _ := a.Digests("", 0)
 	b.Merge(digestBuckets(da), nil)
-	page, _ := a.ObjectPage(bid(a, "resume"), "", 10, nil)
+	page, _, _ := a.ObjectPage(bid(a, "resume"), "", 10, nil)
 	b.Merge(nil, page)
 
 	if got := read(t, b, alice, "resume", "f"); got != content {

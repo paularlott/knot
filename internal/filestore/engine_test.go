@@ -147,7 +147,7 @@ func TestTombstonesExpire(t *testing.T) {
 	if _, ok := d[oldId]; ok {
 		t.Error("long deleted bucket remembered")
 	}
-	if page, _ := s.ObjectPage(b.Id, "", 10, nil); len(page) != 2 {
+	if page, _, _ := s.ObjectPage(b.Id, "", 10, nil); len(page) != 2 {
 		t.Errorf("page holds %d records", len(page))
 	}
 	if got := read(t, s, alice, "exp", "keep"); got != "1" {
@@ -243,7 +243,7 @@ func TestSweepResumesAfterRestart(t *testing.T) {
 	if err := s.DeleteBucket(alice, "resume", true); err != nil {
 		t.Fatal(err)
 	}
-	if page, _ := s.ObjectPage(rid, "", 100, nil); len(page) != 20 {
+	if page, _, _ := s.ObjectPage(rid, "", 100, nil); len(page) != 20 {
 		t.Fatalf("records swept early: %d", len(page))
 	}
 	s.Close()
@@ -251,7 +251,7 @@ func TestSweepResumesAfterRestart(t *testing.T) {
 	s = openStore(t, dir, nil)
 	defer s.Close()
 	waitFor(t, "records swept", func() bool {
-		page, _ := s.ObjectPage(rid, "", 100, nil)
+		page, _, _ := s.ObjectPage(rid, "", 100, nil)
 		return len(page) == 0
 	})
 	for _, sha := range shas {
@@ -331,7 +331,7 @@ func TestLargeBucketTransferAndList(t *testing.T) {
 	if _, err := s.GetBucket(alice, "big"); !errors.Is(err, ErrNoSuchBucket) {
 		t.Errorf("old name still resolves: %v", err)
 	}
-	if page, _ := s.ObjectPage(id, "", 10, nil); len(page) != 10 {
+	if page, _, _ := s.ObjectPage(id, "", 10, nil); len(page) != 10 {
 		t.Error("records moved by a transfer")
 	}
 	if got := read(t, s, carol, "carol--big", "d0/f00000"); got != "c0" {
@@ -596,7 +596,7 @@ func TestMetadataSurvivesLostContent(t *testing.T) {
 		t.Fatalf("deleting the bucket: %v", err)
 	}
 	waitFor(t, "records swept", func() bool {
-		page, _ := s.ObjectPage(bid(s, "lost"), "", 10, nil)
+		page, _, _ := s.ObjectPage(bid(s, "lost"), "", 10, nil)
 		return len(page) == 0
 	})
 	if u := s.Usage("alice"); u.Objects != 0 || u.UsedBytes != 0 || u.Buckets != 0 {
@@ -627,7 +627,7 @@ func TestSmallContentFetchedInBatches(t *testing.T) {
 	want["empty"] = ""
 	da, _ := a.Digests("", 0)
 	b.Merge(digestBuckets(da), nil)
-	page, _ := a.ObjectPage(bid(a, "batch"), "", 1000, nil)
+	page, _, _ := a.ObjectPage(bid(a, "batch"), "", 1000, nil)
 	b.Merge(nil, page)
 	cl.setDown("node1", false)
 
@@ -670,7 +670,7 @@ func TestBatchFallsBackToOtherServers(t *testing.T) {
 	}
 	da, _ := a.Digests("", 0)
 	b.Merge(digestBuckets(da), nil)
-	page, _ := a.ObjectPage(bid(a, "fallback"), "", 10, nil)
+	page, _, _ := a.ObjectPage(bid(a, "fallback"), "", 10, nil)
 
 	// The record says the content was written on c, which never had it.
 	for _, p := range page {

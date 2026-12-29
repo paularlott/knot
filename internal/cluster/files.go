@@ -54,6 +54,7 @@ type filesDigestRequest struct {
 type filesDigestPage struct {
 	Buckets map[string]filestore.BucketDigest `msgpack:"buckets"`
 	Next    string                            `msgpack:"next"`
+	Failed  bool                              `msgpack:"failed"` // no answer to the request
 }
 
 type filesSlotsRequest struct {
@@ -76,6 +77,7 @@ type filesPage struct {
 	Buckets []*filestore.Bucket `msgpack:"buckets"`
 	Objects []*filestore.Object `msgpack:"objects"`
 	Next    string              `msgpack:"next"`
+	Failed  bool                `msgpack:"failed"` // some could not be read
 }
 
 type filesContentRequest struct {
@@ -87,7 +89,9 @@ type filesContentBatchRequest struct {
 	SHA256s []string `msgpack:"sha256s"`
 }
 
-type filesAck struct{}
+type filesAck struct {
+	Failed bool `msgpack:"failed"` // not all the records were stored
+}
 
 // initFiles connects the file store to the cluster.
 func (c *Cluster) initFiles() {
@@ -276,7 +280,7 @@ func (c *Cluster) handleFilesDigest(sender *gossip.Node, packet *gossip.Packet) 
 	var req filesDigestRequest
 	store, err := filesRequest(c, sender, packet, &req)
 	if store == nil {
-		return &filesDigestPage{}, err
+		return &filesDigestPage{Failed: true}, err
 	}
 	buckets, next := store.Digests(req.After, filesDigestPageSize)
 	return &filesDigestPage{Buckets: buckets, Next: next}, nil
@@ -296,19 +300,20 @@ func (c *Cluster) handleFilesPage(sender *gossip.Node, packet *gossip.Packet) (i
 	var req filesPageRequest
 	store, err := filesRequest(c, sender, packet, &req)
 	if store == nil {
-		return &filesPage{}, err
+		return &filesPage{Failed: true}, err
 	}
-	objects, next := store.ObjectPage(req.Bucket, req.After, filesPageSize, slotsOrAll(req.Slots))
-	return &filesPage{Objects: objects, Next: next}, nil
+	objects, next, err := store.ObjectPage(req.Bucket, req.After, filesPageSize, slotsOrAll(req.Slots))
+	return &filesPage{Objects: objects, Next: next, Failed: err != nil}, nil
 }
 
 func (c *Cluster) handleFilesPush(sender *gossip.Node, packet *gossip.Packet) (interface{}, error) {
 	var page filesPage
 	store, err := filesRequest(c, sender, packet, &page)
+	failed := store == nil
 	if store != nil {
-		store.Merge(page.Buckets, page.Objects)
+		failed = store.Merge(page.Buckets, page.Objects) != nil
 	}
-	return &filesAck{}, err
+	return &filesAck{Failed: failed}, err
 }
 
 func (c *Cluster) handleFilesContent(sender *gossip.Node, packet *gossip.Packet, w io.Writer) error {
@@ -366,6 +371,8 @@ func (c *Cluster) syncFilesWith(node *gossip.Node) {
 		return
 	}
 	defer filesSyncing.Delete(node.ID)
+	began := time.Now()
+	complete := true // every record either has the other has too, as far as is known
 
 	// The peer's bucket digests, a page at a time.
 	remote := make(map[string]filestore.BucketDigest)
@@ -378,6 +385,7 @@ func (c *Cluster) syncFilesWith(node *gossip.Node) {
 		for name, d := range page.Buckets {
 			remote[name] = d
 		}
+		complete = complete && !page.Failed
 		if page.Next == "" {
 			break
 		}
@@ -392,14 +400,18 @@ func (c *Cluster) syncFilesWith(node *gossip.Node) {
 			records = append(records, d.Bucket)
 		}
 	}
-	store.Merge(records, nil)
+	if store.Merge(records, nil) != nil {
+		complete = false
+	}
 	newer := store.NewerBuckets(remote)
 	for len(newer) > 0 {
 		n := min(len(newer), filesDigestPageSize)
-		if err := c.gossipCluster.SendToWithResponse(node, FilesPushMsg, &filesPage{Buckets: newer[:n]}, &filesAck{}); err != nil {
+		var ack filesAck
+		if err := c.gossipCluster.SendToWithResponse(node, FilesPushMsg, &filesPage{Buckets: newer[:n]}, &ack); err != nil {
 			c.logger.WithError(err).Debug("file bucket push failed", "node", node.ID.String())
 			return
 		}
+		complete = complete && !ack.Failed
 		newer = newer[n:]
 	}
 
@@ -414,14 +426,18 @@ func (c *Cluster) syncFilesWith(node *gossip.Node) {
 		if !known && l.Count == 0 {
 			continue
 		}
-		in, out, err := c.syncFilesBucket(store, node, name, known)
+		in, out, err := c.syncFilesBucket(store, node, name, known, &complete)
 		pulled += in
 		pushed += out
 		if err != nil {
 			c.logger.WithError(err).Debug("file bucket sync failed", "bucket", name, "node", node.ID.String())
+			complete = false
 			continue
 		}
 		buckets++
+	}
+	if complete {
+		store.Reconciled(node.ID.String(), began)
 	}
 
 	if buckets > 0 {
@@ -431,11 +447,12 @@ func (c *Cluster) syncFilesWith(node *gossip.Node) {
 }
 
 // syncFilesBucket reconciles one bucket's records with node, exchanging only
-// the digest slots that differ, and returns the records pulled and pushed.
-func (c *Cluster) syncFilesBucket(store *filestore.Store, node *gossip.Node, bucket string, known bool) (int, int, error) {
+// the digest slots that differ, and returns the records pulled and pushed. It
+// clears complete if either side failed to read or store some of them.
+func (c *Cluster) syncFilesBucket(store *filestore.Store, node *gossip.Node, bucket string, known bool, complete *bool) (int, int, error) {
 	if !known {
 		// The peer has no records for it: send them all.
-		n, err := c.pushFilesSlots(store, node, bucket, nil)
+		n, err := c.pushFilesSlots(store, node, bucket, nil, complete)
 		return 0, n, err
 	}
 
@@ -461,20 +478,20 @@ func (c *Cluster) syncFilesBucket(store *filestore.Store, node *gossip.Node, buc
 	if len(slots) == 0 {
 		return 0, 0, nil
 	}
-	pulled, err := c.pullFilesSlots(store, node, bucket, slots)
+	pulled, err := c.pullFilesSlots(store, node, bucket, slots, complete)
 	if err != nil {
 		return pulled, 0, err
 	}
 	// Whatever still differs from what the peer had, the peer lacks.
 	pushed := 0
 	if slots = differ(); len(slots) > 0 {
-		pushed, err = c.pushFilesSlots(store, node, bucket, slots)
+		pushed, err = c.pushFilesSlots(store, node, bucket, slots, complete)
 	}
 	return pulled, pushed, err
 }
 
 // pullFilesSlots pages a bucket's records in the given slots from node.
-func (c *Cluster) pullFilesSlots(store *filestore.Store, node *gossip.Node, bucket string, slots []int) (int, error) {
+func (c *Cluster) pullFilesSlots(store *filestore.Store, node *gossip.Node, bucket string, slots []int, complete *bool) (int, error) {
 	total := 0
 	for after := ""; ; {
 		var page filesPage
@@ -482,7 +499,9 @@ func (c *Cluster) pullFilesSlots(store *filestore.Store, node *gossip.Node, buck
 		if err := c.gossipCluster.SendToWithResponse(node, FilesPageMsg, &req, &page); err != nil {
 			return total, err
 		}
-		store.Merge(nil, page.Objects)
+		if store.Merge(nil, page.Objects) != nil || page.Failed {
+			*complete = false
+		}
 		total += len(page.Objects)
 		if page.Next == "" {
 			return total, nil
@@ -493,13 +512,20 @@ func (c *Cluster) pullFilesSlots(store *filestore.Store, node *gossip.Node, buck
 
 // pushFilesSlots pages a bucket's records in the given slots (all when nil)
 // to node.
-func (c *Cluster) pushFilesSlots(store *filestore.Store, node *gossip.Node, bucket string, slots []int) (int, error) {
+func (c *Cluster) pushFilesSlots(store *filestore.Store, node *gossip.Node, bucket string, slots []int, complete *bool) (int, error) {
 	total := 0
 	for after := ""; ; {
-		objects, next := store.ObjectPage(bucket, after, filesPageSize, slots)
+		objects, next, err := store.ObjectPage(bucket, after, filesPageSize, slots)
+		if err != nil {
+			*complete = false
+		}
 		if len(objects) > 0 {
-			if err := c.gossipCluster.SendToWithResponse(node, FilesPushMsg, &filesPage{Objects: objects}, &filesAck{}); err != nil {
+			var ack filesAck
+			if err := c.gossipCluster.SendToWithResponse(node, FilesPushMsg, &filesPage{Objects: objects}, &ack); err != nil {
 				return total, err
+			}
+			if ack.Failed {
+				*complete = false
 			}
 			total += len(objects)
 		}

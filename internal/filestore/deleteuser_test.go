@@ -63,7 +63,7 @@ func TestDeleteUserKeepsTransferredBucket(t *testing.T) {
 				b.DeleteUser("alice")
 				a.DeleteUser("alice")
 			}
-			waitFor(t, "b to clear its copy", func() bool { page, _ := b.ObjectPage(id, "", 10, nil); return len(page) == 0 })
+			waitFor(t, "b to clear its copy", func() bool { page, _, _ := b.ObjectPage(id, "", 10, nil); return len(page) == 0 })
 			cl.setDown("node1", false)
 			settle(t, a, b)
 
@@ -98,14 +98,14 @@ func TestDeleteUserKeepsContentHeldOnlyHere(t *testing.T) {
 	large := strings.Repeat("L", inlineMax+1)
 	put(t, b, alice, "alice--work", "small", "small")
 	put(t, b, alice, "alice--work", "large", large)
-	page, _ := b.ObjectPage(id, "", 10, nil)
+	page, _, _ := b.ObjectPage(id, "", 10, nil)
 	a.Merge(nil, page) // the records arrive, the content does not
 	if _, err := a.TransferBucket(alice, "alice--work", "bob", "bob", false); err != nil {
 		t.Fatal(err)
 	}
 	a.DeleteUser("alice")
 	b.DeleteUser("alice")
-	waitFor(t, "b to clear its copy", func() bool { page, _ := b.ObjectPage(id, "", 10, nil); return len(page) == 0 })
+	waitFor(t, "b to clear its copy", func() bool { page, _, _ := b.ObjectPage(id, "", 10, nil); return len(page) == 0 })
 	b.flushUnlinks()
 	cl.setDown("node1", false)
 	settle(t, a, b)

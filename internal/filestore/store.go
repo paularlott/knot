@@ -1372,8 +1372,10 @@ func (s *Store) release(txn *badger.Txn, sha string) (bool, error) {
 // ---------------------------------------------------------------------------
 
 // Merge applies bucket and object records received from another server,
-// buckets first so objects land against their bucket.
-func (s *Store) Merge(buckets []*Bucket, objects []*Object) {
+// buckets first so objects land against their bucket. An error says that not
+// all of them could be stored.
+func (s *Store) Merge(buckets []*Bucket, objects []*Object) error {
+	var failed error
 	// Records received are not gossiped on, but a bucket renamed because its
 	// name clashed with another's is a new record the others need.
 	var changedB []*Bucket
@@ -1385,6 +1387,7 @@ func (s *Store) Merge(buckets []*Bucket, objects []*Object) {
 		stored, renamed, err := s.applyBucketLocked(b)
 		if err != nil {
 			s.fail("failed to apply bucket", err)
+			failed = err
 			continue
 		}
 		if stored != nil && stored.UpdatedAt != b.UpdatedAt {
@@ -1409,9 +1412,19 @@ func (s *Store) Merge(buckets []*Bucket, objects []*Object) {
 	s.mu.RUnlock()
 	if err != nil {
 		s.fail("failed to apply objects", err)
+		failed = err
 	}
 	s.noteChanged(nil, changedO)
 	s.flushUnlinks()
+	return failed
+}
+
+// Reconciled notes that all records were exchanged with another server, both
+// ways and without a failure, beginning at began.
+func (s *Store) Reconciled(node string, began time.Time) {
+	if s.place != nil {
+		s.place.Reconciled(node, began)
+	}
 }
 
 // applyReceived is applyObjects for records whose content is not sent with
@@ -1513,8 +1526,8 @@ func (s *Store) NewerBuckets(remote map[string]BucketDigest) []*Bucket {
 // ObjectPage returns up to limit object records of a bucket, tombstones
 // included, in key order after the given key, and the key to continue after
 // ("" at the end). With slots given only records in those digest slots are
-// returned.
-func (s *Store) ObjectPage(bucket, after string, limit int, slots []int) ([]*Object, string) {
+// returned. With an error it is what could be read.
+func (s *Store) ObjectPage(bucket, after string, limit int, slots []int) ([]*Object, string, error) {
 	limit = max(limit, 1)
 	var want [DigestSlots]bool
 	for _, sl := range slots {
@@ -1526,7 +1539,7 @@ func (s *Store) ObjectPage(bucket, after string, limit int, slots []int) ([]*Obj
 	base := objectPrefix(bucket)
 	var page []*Object
 	next := ""
-	s.db.View(func(txn *badger.Txn) error {
+	err := s.db.View(func(txn *badger.Txn) error {
 		it := txn.NewIterator(badger.IteratorOptions{PrefetchValues: true, PrefetchSize: 100, Prefix: base})
 		defer it.Close()
 		for it.Seek(append(append([]byte(nil), base...), after...)); it.Valid(); it.Next() {
@@ -1546,7 +1559,7 @@ func (s *Store) ObjectPage(bucket, after string, limit int, slots []int) ([]*Obj
 		}
 		return nil
 	})
-	return page, next
+	return page, next, err
 }
 
 // ---------------------------------------------------------------------------

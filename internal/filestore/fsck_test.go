@@ -243,7 +243,7 @@ func TestFsckDeletedBucketAndOrphanFiles(t *testing.T) {
 		t.Errorf("report %+v", r)
 	}
 	waitFor(t, "dead records swept", func() bool {
-		page, _ := s.ObjectPage(bid(s, "dead"), "", 10, nil)
+		page, _, _ := s.ObjectPage(bid(s, "dead"), "", 10, nil)
 		return len(page) == 0 && !s.blobs.has(orphan)
 	})
 }
