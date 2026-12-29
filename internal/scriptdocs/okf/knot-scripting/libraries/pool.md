@@ -135,6 +135,7 @@ Each member in `members` contains:
 - `memory_percent` - Memory usage
 - `healthy` - Whether the member is healthy
 - `is_pending` - Whether the member is pending creation
+- `start_failed` - Whether the latest start of the member failed
 - `is_deleting` - Whether the member is being deleted
 - `is_deployed` - Whether the member is deployed (running)
 - `lease_state` - Lease state: `""` free, `"active"` exclusively leased, `"draining"` lease ended and waiting for in-flight work to finish

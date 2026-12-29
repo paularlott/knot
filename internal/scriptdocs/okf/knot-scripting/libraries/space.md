@@ -669,6 +669,7 @@ Get detailed information about a space.
 - `is_running` (bool): Whether the space is running
 - `has_state` (bool): Whether the space's agent is connected to the server (see `is_ready`)
 - `is_pending` (bool): Whether the space is pending
+- `start_failed` (bool): Whether the latest start of the space failed. Its start-up log says why
 - `is_deleting` (bool): Whether the space is being deleted
 - `node_id` (string): ID of the node assigned to host the space
 - `node_hostname` (string): Hostname of the node assigned to host the space
