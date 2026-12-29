@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"fmt"
 	"maps"
 	"strings"
@@ -763,9 +764,13 @@ func (h *Helper) CleanupOnBoot() {
 
 		running := spaceutil.RuntimeRefRunning(space, template, refs)
 
-		// The start ended with the server that was making it. Nomad goes on
-		// with its jobs by itself, and any server may be waiting for them.
-		if space.IsPending && !space.IsDeployed && template.IsNodeRuntime() {
+		// Nomad goes on with its jobs by itself: WatchPendingJobs sees to them
+		if space.IsPending && !space.IsDeployed && !template.IsNodeRuntime() {
+			continue
+		}
+
+		// The start ended with the server that was making it
+		if space.IsPending && !space.IsDeployed {
 			logger.Info("found space pending start, marking it as failed to start...", "space_name", space.Name)
 			if err := finishPendingStart(containerClient, space, running); err != nil {
 				logger.WithError(err).Error("failed to stop space pending start", "space_name", space.Name)
@@ -810,6 +815,78 @@ func (h *Helper) CleanupOnBoot() {
 	}
 
 	logger.Info("finished cleaning spaces...")
+}
+
+// jobMadeWithin is how long a server may take from a start to its Nomad job.
+var jobMadeWithin = 5 * time.Minute
+
+// WatchPendingJobs watches the Nomad jobs of the spaces that are starting or
+// stopping, as the server that did may be this one before it was restarted.
+// More than one server may watch the same job. Call it once the space records
+// are as up to date with the cluster as they can be.
+func (h *Helper) WatchPendingJobs() {
+	logger := log.WithGroup("server")
+	db := database.GetInstance()
+	spaces, err := db.GetSpaces()
+	if err != nil {
+		logger.WithError(err).Error("failed to get the spaces with a Nomad job to watch")
+		return
+	}
+	for _, space := range spaces {
+		if space.IsDeleted || space.IsDeleting || !space.IsPending || space.Zone != config.GetServerConfig().Zone {
+			continue
+		}
+		template, err := db.GetTemplate(space.TemplateId)
+		if err != nil || template.Platform != model.PlatformNomad {
+			continue
+		}
+		client, err := h.createClientFor(template)
+		if err != nil {
+			logger.WithError(err).Error("failed to create container client to watch a job", "space_name", space.Name)
+			continue
+		}
+		if nomad, ok := client.(nomadJobs); ok {
+			go watchPendingJob(nomad, space.Id)
+		}
+	}
+}
+
+// nomadJobs is what watchPendingJob needs of the Nomad client.
+type nomadJobs interface {
+	ReadJob(ctx context.Context, jobId string, namespace string) (int, map[string]interface{}, error)
+	MonitorJobState(space *model.Space, onDone func())
+}
+
+// watchPendingJob watches the job of a pending space. If it is starting and has
+// no job, or an ended one that may be of the start before, another server may be
+// about to make it, so that says nothing until jobMadeWithin has passed.
+func watchPendingJob(client nomadJobs, spaceId string) {
+	for {
+		space, err := database.GetInstance().GetSpace(spaceId)
+		if err != nil || space.IsDeleted || !space.IsPending {
+			return
+		}
+		if space.IsDeployed {
+			client.MonitorJobState(space, nil)
+			return
+		}
+		overdue := time.Since(space.UpdatedAt.Time()) > jobMadeWithin
+		if space.ContainerId != "" {
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+			code, job, _ := client.ReadJob(ctx, space.ContainerId, space.NomadNamespace)
+			cancel()
+			if overdue || code == 200 && job["Status"] != "dead" {
+				client.MonitorJobState(space, nil)
+				return
+			}
+		} else if overdue {
+			if err := spaceutil.MarkOldSpaceStartFailed(space); err != nil {
+				log.WithError(err).Error("failed to mark a space as failed to start", "space_name", space.Name)
+			}
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
 }
 
 // finishPendingStop stops a space that this server was stopping when it went

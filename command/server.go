@@ -1744,6 +1744,7 @@ func RunServer(cmd *cli.Command, quit <-chan struct{}) error {
 	// this server is up.
 	go func() {
 		if cluster.WaitSpacesSynced(serverCtx) {
+			containerHelper.NewContainerHelper().WatchPendingJobs()
 			containerHelper.NewContainerHelper().StartExitedSpaces(serverCtx)
 		}
 	}()

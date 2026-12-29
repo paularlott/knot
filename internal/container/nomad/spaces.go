@@ -13,9 +13,15 @@ import (
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
 	"github.com/paularlott/knot/internal/sse"
+	"github.com/paularlott/knot/internal/startlog"
 )
 
-const jobMonitorTimeout = 30 * time.Minute
+// jobMonitorTimeout is how long Nomad may take to run a job before it is given
+// up. A job that must be watched for longer is looked at every jobSlowPoll.
+var (
+	jobMonitorTimeout = 30 * time.Minute
+	jobSlowPoll       = 30 * time.Second
+)
 
 // volumeDeleteJobWaitTimeout is the maximum time to wait for a Nomad job to
 // reach a terminal state before attempting volume deletion. Nomad will not
@@ -435,7 +441,7 @@ func (client *NomadClient) CreateSpaceJob(user *model.User, template *model.Temp
 	space.Zone = cfg.Zone
 	space.StartedAt = time.Now().UTC()
 	space.UpdatedAt = hlc.Now()
-	err = db.SaveSpace(space, []string{"NomadNamespace", "ContainerId", "IsPending", "IsDeployed", "IsDeleting", "TemplateHash", "Zone", "UpdatedAt", "StartedAt"})
+	err = db.SaveSpace(space, []string{"NomadNamespace", "ContainerId", "IsPending", "IsDeployed", "StartFailed", "IsDeleting", "TemplateHash", "Zone", "UpdatedAt", "StartedAt"})
 	if err != nil {
 		client.logger.Error("creating space job  error", "space_id", space.Id)
 		return err
@@ -534,25 +540,25 @@ func (client *NomadClient) ListRunningSpaceRuntimeRefs(namespaces []string) (map
 	return refs, nil
 }
 
+// MonitorJobState watches the job of a space that is starting or stopping, and
+// records what comes of it. One that doesn't run within jobMonitorTimeout, as
+// Nomad has nowhere to place it, is stopped: Nomad would otherwise run it
+// whenever it can, with the space recorded as failed.
 func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 	go func() {
 		client.logger.Info("watching job  status for change", "nomad", space.ContainerId)
 
-		// Job startup can include large image pulls on the client, so keep watching longer.
-		ctx, cancel := context.WithTimeout(context.Background(), jobMonitorTimeout)
-		defer cancel()
 		oldSpace := *space
+		since := time.Now()
+		if !space.IsDeployed && !space.StartedAt.IsZero() {
+			since = space.StartedAt // another server, or this one before a restart, began it
+		}
 
 		for {
-			// Check if context has been cancelled
-			select {
-			case <-ctx.Done():
-				client.logger.Warn("job monitoring cancelled due to timeout", "space_id", space.Id, "nomad_job", space.ContainerId, "timeout", jobMonitorTimeout)
-				return
-			default:
-			}
-
+			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			code, data, err := client.ReadJob(ctx, space.ContainerId, space.NomadNamespace)
+			cancel()
+			stopped, _ := data["Stop"].(bool)
 			if err != nil && code != 404 {
 				client.logger.WithError(err).Error("reading space job error", "space", space.ContainerId)
 			} else {
@@ -562,7 +568,7 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 					client.logger.Debug("reading space job status", "space", space.ContainerId)
 				}
 
-				if code == 200 && data["Status"] == "running" {
+				if code == 200 && data["Status"] == "running" && !stopped {
 					// If waiting for job to start then done
 					if space.IsPending && !space.IsDeployed {
 						client.logger.Info("space job  is running", "space", space.ContainerId)
@@ -578,12 +584,32 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 					// A job that was to start and ended by itself failed to.
 					// One that somebody stopped, on any server, or removed
 					// didn't.
-					stopped, _ := data["Stop"].(bool)
 					space.StartFailed = !space.IsDeployed && code == 200 && !stopped
 					space.IsPending = false
 					space.IsDeployed = false
 					break
 				}
+			}
+
+			if time.Since(since) > jobMonitorTimeout {
+				// Somebody else may have dealt with the space by now. A database
+				// may keep no more of the time than its seconds.
+				now, dbErr := database.GetInstance().GetSpace(space.Id)
+				if dbErr == nil && (now.IsDeleted || !now.IsPending || now.StartedAt.After(space.StartedAt.Add(time.Second))) {
+					return
+				}
+				if err == nil && code == 200 && !space.IsDeployed && !stopped {
+					if _, err := client.DeleteJob(space.ContainerId, space.NomadNamespace); err == nil {
+						client.logger.Warn("space job didn't run in time, stopped it", "space_id", space.Id, "nomad_job", space.ContainerId, "timeout", jobMonitorTimeout)
+						startlog.Error(space.Id, "Gave up: Nomad didn't run the job within %s", jobMonitorTimeout)
+						space.StartFailed = true
+						space.IsPending = false
+						break
+					}
+					client.logger.WithError(err).Error("stopping a space job that didn't run in time", "space_id", space.Id, "nomad_job", space.ContainerId)
+				}
+				time.Sleep(jobSlowPoll)
+				continue
 			}
 
 			// Sleep for a bit
