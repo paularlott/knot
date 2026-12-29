@@ -1,6 +1,7 @@
 package nomad
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -43,6 +44,7 @@ func TestMonitorGivesUpOnStuckJob(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var deletions, reads atomic.Int32
 			var stopped atomic.Bool
+			id := uuid.NewString()
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.Method == http.MethodDelete {
@@ -55,15 +57,20 @@ func TestMonitorGivesUpOnStuckJob(t *testing.T) {
 					return
 				}
 				n := reads.Add(1)
+				job := func(status string, stop bool) {
+					job := map[string]any{"Status": status, "Stop": stop}
+					setOwner(job, id)
+					json.NewEncoder(w).Encode(job)
+				}
 				switch {
 				case stopped.Load() || tt.stopping && n > 3:
-					fmt.Fprint(w, `{"Status":"dead","Stop":true}`)
+					job("dead", true)
 				case tt.stopping:
-					fmt.Fprint(w, `{"Status":"running","Stop":true}`)
+					job("running", true)
 				case tt.late && deletions.Load() > 0:
-					fmt.Fprint(w, `{"Status":"running","Stop":false}`)
+					job("running", false)
 				default:
-					fmt.Fprint(w, `{"Status":"pending","Stop":false}`)
+					job("pending", false)
 				}
 			}))
 			defer srv.Close()
@@ -71,8 +78,7 @@ func TestMonitorGivesUpOnStuckJob(t *testing.T) {
 			config.SetServerConfig(&config.ServerConfig{BadgerDB: config.BadgerDBConfig{Enabled: true, Path: t.TempDir()}, Nomad: config.NomadConfig{Host: srv.URL}})
 			defer config.SetServerConfig(prev)
 
-			id := uuid.NewString()
-			space := &model.Space{Id: id, Name: id, UserId: "u", ContainerId: "job", IsPending: true, IsDeleted: tt.gone, StartedAt: time.Now().Add(-tt.started)}
+			space := &model.Space{Id: id, Name: id, UserId: "u", ContainerId: "job-" + id, IsPending: true, IsDeleted: tt.gone, StartedAt: time.Now().Add(-tt.started)}
 			db := database.GetInstance()
 			stored := *space
 			stored.StartedAt = space.StartedAt.Round(time.Second) // as MySQL keeps it

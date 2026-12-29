@@ -116,8 +116,18 @@ func (d *stampingDriver) SaveToken(token *model.Token) error {
 	return saveStamped(d, token, token.Id, nil, d.cachingDriver.GetToken, func() error { return d.cachingDriver.SaveToken(token) })
 }
 
+// SaveSpace has what was last asked of a Nomad space outlive the save of a copy
+// read before that: see model.Space.TakeAsked. The caller's copy is given it
+// too, which would otherwise undo it on the servers it is gossiped to.
 func (d *stampingDriver) SaveSpace(space *model.Space, updateFields []string) error {
-	return saveStamped(d, space, space.Id, updateFields, d.cachingDriver.GetSpace, func() error { return d.cachingDriver.SaveSpace(space, updateFields) })
+	get := func(id string) (*model.Space, error) {
+		held, err := d.cachingDriver.GetSpace(id)
+		if err == nil && held != nil {
+			space.TakeAsked(held)
+		}
+		return held, err
+	}
+	return saveStamped(d, space, space.Id, updateFields, get, func() error { return d.cachingDriver.SaveSpace(space, updateFields) })
 }
 
 func (d *stampingDriver) SaveSpaceUsageSample(sample *model.SpaceUsageSample) error {

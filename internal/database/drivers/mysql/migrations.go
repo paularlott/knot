@@ -193,6 +193,9 @@ var migrations = []string{
 	`ALTER TABLE tokens ADD COLUMN IF NOT EXISTS audience VARCHAR(2048) NOT NULL DEFAULT ''`,
 	// 98: whether a space's latest start failed
 	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS start_failed TINYINT(1) NOT NULL DEFAULT 0`,
+	// 99: when the last start, stop, restart or delete of a Nomad space was asked for, and whether it was to run
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS asked_at BIGINT UNSIGNED NOT NULL DEFAULT 0`,
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS asked_to_run TINYINT(1) NOT NULL DEFAULT 0`,
 }
 
 func (db *MySQLDriver) runMigrations() error {

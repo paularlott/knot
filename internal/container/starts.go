@@ -3,7 +3,8 @@ package container
 import (
 	"context"
 	"sync"
-	"sync/atomic"
+
+	"github.com/paularlott/gossip/hlc"
 )
 
 // starts has the start under way of each space on this server, by space ID. It
@@ -11,13 +12,13 @@ import (
 var (
 	startsMux sync.Mutex
 	starts    = map[string]*Start{}
-	tickets   atomic.Uint64
 )
 
 // NewTicket gives a request to start, stop or restart a space its place in the
-// order they are made in: one that comes too late to a newer one is dropped.
+// order they are made in: one that comes too late to a newer one is dropped. It
+// is a time, as the requests for a Nomad space may be made on several servers.
 func NewTicket() uint64 {
-	return tickets.Add(1)
+	return uint64(hlc.Now())
 }
 
 // Start is a space's start, which a stop gives up while the image is fetched.
@@ -51,6 +52,9 @@ func newStart(spaceId string, ticket uint64) *Start {
 	starts[spaceId] = s
 	return s
 }
+
+// Ticket returns that of the request the start is for.
+func (s *Start) Ticket() uint64 { return s.ticket }
 
 func (s *Start) giveUp() {
 	if !s.toGiveUp {

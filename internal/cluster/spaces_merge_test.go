@@ -368,3 +368,46 @@ func TestMergeStartFailedToldToBrowsers(t *testing.T) {
 		t.Errorf("told %d times, want 2, once for each change", told)
 	}
 }
+
+// What was asked last of a Nomad space is kept whichever version of its record
+// has it, and so is its job's name. The version itself stays the later one.
+func TestMergeKeepsLastAsked(t *testing.T) {
+	c := responsesCluster(t)
+	base := hlc.Now()
+	for name, tt := range map[string]struct {
+		here, other model.Space
+		toRun       bool
+		deleted     bool
+		state       string // the description, of the version that is kept
+	}{
+		"older record, later stop":      {here: model.Space{UpdatedAt: base + 9, AskedAt: base + 1, AskedToRun: true}, other: model.Space{UpdatedAt: base + 5, AskedAt: base + 5}, state: "here"},
+		"later record, earlier restart": {here: model.Space{UpdatedAt: base + 5, AskedAt: base + 5}, other: model.Space{UpdatedAt: base + 9, AskedAt: base + 1, AskedToRun: true}, state: "other"},
+		"older record, earlier stop":    {here: model.Space{UpdatedAt: base + 9, AskedAt: base + 5, AskedToRun: true}, other: model.Space{UpdatedAt: base + 5, AskedAt: base + 1}, toRun: true, state: "here"},
+		"later record, later restart":   {here: model.Space{UpdatedAt: base + 5, AskedAt: base + 1}, other: model.Space{UpdatedAt: base + 9, AskedAt: base + 9, AskedToRun: true}, toRun: true, state: "other"},
+		"older record, deletion":        {here: model.Space{UpdatedAt: base + 9, AskedAt: base + 1, AskedToRun: true}, other: model.Space{UpdatedAt: base + 5, AskedAt: base + 5, IsDeleted: true}, deleted: true, state: "here"},
+		"later record, not deleted":     {here: model.Space{UpdatedAt: base + 5, AskedAt: base + 5, IsDeleted: true}, other: model.Space{UpdatedAt: base + 9, AskedAt: base + 1, AskedToRun: true}, deleted: true, state: "other"},
+	} {
+		for _, jobHere := range []bool{false, true} {
+			id := newId()
+			here, other := tt.here, tt.other
+			for s, state := range map[*model.Space]string{&here: "here", &other: "other"} {
+				s.Id, s.Name, s.UserId, s.Description = id, id, "owner", state
+				if (state == "here") == jobHere {
+					s.NomadNamespace, s.ContainerId = "default", "job"
+				}
+			}
+			for _, s := range []*model.Space{&here, &other, &other} {
+				if err := c.mergeSpaces([]*model.Space{s}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now, err := database.GetInstance().GetSpace(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if now.AskedToRun != tt.toRun || now.IsDeleted != tt.deleted || now.UpdatedAt != base+9 || now.ContainerId != "job" || now.Description != tt.state {
+				t.Errorf("%s, job named here %v: %+v", name, jobHere, now)
+			}
+		}
+	}
+}

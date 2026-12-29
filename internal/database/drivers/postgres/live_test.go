@@ -924,3 +924,37 @@ func TestLiveSpaceStartFailed(t *testing.T) {
 		}
 	}
 }
+
+// A database from before gets the columns of what was last asked of a space,
+// empty for the spaces it has, and they are saved with the rest or by themselves.
+func TestLiveSpaceAsked(t *testing.T) {
+	db := newLiveDriver(t)
+
+	space := &model.Space{Id: "s-asked", UserId: "u1", Name: "app", StartedAt: time.Now(), CreatedAt: time.Now(), UpdatedAt: hlc.Now()}
+	if err := db.SaveSpace(space, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range []string{"ALTER TABLE spaces DROP COLUMN asked_at", "ALTER TABLE spaces DROP COLUMN asked_to_run", "DELETE FROM schema_migrations WHERE version >= 15"} {
+		if _, err := db.connection.Exec(sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := db.initialize(); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if got, err := db.GetSpace(space.Id); err != nil || got.AskedAt != 0 || got.AskedToRun {
+		t.Fatalf("after the upgrade: %+v %v", got, err)
+	}
+
+	for _, fields := range [][]string{{"AskedAt", "AskedToRun"}, nil} {
+		for _, toRun := range []bool{true, false} {
+			space.AskedAt, space.AskedToRun = hlc.Now(), toRun
+			if err := db.SaveSpace(space, fields); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := db.GetSpace(space.Id); err != nil || got.AskedAt != space.AskedAt || got.AskedToRun != toRun {
+				t.Errorf("saved %v by %v: %+v %v", toRun, fields, got, err)
+			}
+		}
+	}
+}

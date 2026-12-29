@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -42,6 +43,7 @@ func TestDeleteWhileJobStarts(t *testing.T) {
 		t.Run(fmt.Sprintf("elsewhere %v", elsewhere), func(t *testing.T) {
 			e := newExitedTest(t)
 			var made, stopped atomic.Bool
+			var job atomic.Value
 			parsing, release := make(chan struct{}), make(chan struct{})
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -49,8 +51,12 @@ func TestDeleteWhileJobStarts(t *testing.T) {
 				case r.URL.Path == "/v1/jobs/parse":
 					close(parsing)
 					<-release
-					fmt.Fprint(w, `{"ID":"job","Namespace":"default"}`)
+					fmt.Fprint(w, `{"ID":"job","Namespace":"default","TaskGroups":[{"Tasks":[{"Name":"t"}]}]}`)
 				case r.Method == http.MethodPost:
+					var body struct{ Job map[string]any }
+					json.NewDecoder(r.Body).Decode(&body)
+					groups, _ := json.Marshal(body.Job["TaskGroups"]) // with the agent's key
+					job.Store(string(groups))
 					made.Store(true)
 					fmt.Fprint(w, `{}`)
 				case r.Method == http.MethodDelete:
@@ -61,7 +67,7 @@ func TestDeleteWhileJobStarts(t *testing.T) {
 				case stopped.Load():
 					fmt.Fprint(w, `{"Status":"dead","Stop":true}`)
 				default:
-					fmt.Fprint(w, `{"Status":"pending","Stop":false}`)
+					fmt.Fprintf(w, `{"Status":"pending","Stop":false,"TaskGroups":%s}`, job.Load())
 				}
 			}))
 			defer srv.Close()

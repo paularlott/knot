@@ -538,6 +538,14 @@ func restoreSaver(kind string, result *apiclient.RestoreResult, fail func(error,
 			if space.StartedAt.IsZero() {
 				space.StartedAt = time.Now().UTC()
 			}
+			// Its deletion is the last thing asked of a deleted Nomad space, and
+			// would win again, here or on another server. The restore is asked for
+			// later; the job went with the deletion.
+			if err == nil && existing != nil && existing.IsDeleted && !space.IsDeleted && (existing.AskedAt != 0 || existing.NomadNamespace != "" || space.NomadNamespace != "") {
+				space.AskedAt, space.AskedToRun = database.StampAfter(existing.AskedAt), false
+				space.UpdatedAt = database.StampAfter(existing.UpdatedAt)
+				space.IsDeployed, space.IsPending, space.IsDeleting = false, false, false
+			}
 			return db.SaveSpace(space, nil)
 		})
 	case "file-buckets":

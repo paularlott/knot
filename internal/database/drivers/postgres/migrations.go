@@ -34,6 +34,9 @@ var migrations = []string{
 	`ALTER TABLE tokens ADD COLUMN IF NOT EXISTS audience VARCHAR(2048) NOT NULL DEFAULT ''`,
 	// 14: whether a space's latest start failed
 	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS start_failed BOOLEAN NOT NULL DEFAULT FALSE`,
+	// 15: when the last start, stop, restart or delete of a Nomad space was asked for, and whether it was to run
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS asked_at BIGINT NOT NULL DEFAULT 0`,
+	`ALTER TABLE spaces ADD COLUMN IF NOT EXISTS asked_to_run BOOLEAN NOT NULL DEFAULT FALSE`,
 }
 
 func (db *PostgresDriver) runMigrations() error {

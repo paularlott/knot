@@ -148,6 +148,8 @@ type Space struct {
 	IsDeployed       bool               `json:"is_deployed" db:"is_deployed" msgpack:"is_deployed"`
 	IsPending        bool               `json:"is_pending" db:"is_pending" msgpack:"is_pending"`       // Flags if the space is pending a state change, starting or stopping
 	StartFailed      bool               `json:"start_failed" db:"start_failed" msgpack:"start_failed"` // Flags if the latest start ended without the space running, its start-up log says why
+	AskedAt          hlc.Timestamp      `json:"asked_at" db:"asked_at" msgpack:"asked_at"`             // When the last start, stop, restart or delete was asked for. Nomad spaces only, as any server may be asked
+	AskedToRun       bool               `json:"asked_to_run" db:"asked_to_run" msgpack:"asked_to_run"` // Flags if that was a start or restart
 	IsDeleting       bool               `json:"is_deleting" db:"is_deleting" msgpack:"is_deleting"`
 	IsDeleted        bool               `json:"is_deleted" db:"is_deleted" msgpack:"is_deleted"`
 	AltNames         []AltNameEntry     `json:"alt_names" msgpack:"alt_names"`
@@ -190,6 +192,46 @@ func (s *Space) LeaseClear() {
 	s.LeaseUserId = ""
 	s.LeaseExpiresAt = nil
 	s.LeaseExtensions = 0
+}
+
+// StopAsked reports whether the last thing asked of a Nomad space, on any
+// server, was to stop it or delete it.
+func (s *Space) StopAsked() bool {
+	return s.AskedAt != 0 && !s.AskedToRun
+}
+
+// StopIgnored reports whether a Nomad space runs, and isn't being stopped, though
+// the last thing asked was a stop: a server started it before it heard of that.
+func (s *Space) StopIgnored() bool {
+	return s.StopAsked() && s.IsDeployed && !s.IsPending && !s.IsDeleting && !s.IsDeleted
+}
+
+// WithdrawStop records that a stop couldn't be made, so that the space may run
+// on. What was asked for since, here or on another server, still counts.
+func (s *Space) WithdrawStop() {
+	if s.StopAsked() && s.IsDeployed {
+		s.AskedAt, s.AskedToRun = s.AskedAt+1, true
+	}
+}
+
+// TakeAsked takes from another version of the record of a Nomad space, be it
+// the older one, what must not be lost to the later: the last thing asked for,
+// with the deletion that it may be, and the name of the job, which only the
+// server that made it knows at first. It reports whether there was any.
+func (s *Space) TakeAsked(other *Space) bool {
+	took := false
+	if other.AskedAt.After(s.AskedAt) {
+		s.AskedAt, s.AskedToRun = other.AskedAt, other.AskedToRun
+		if other.IsDeleted {
+			s.IsDeleted, s.Name = true, other.Name
+		}
+		took = true
+	}
+	if s.NomadNamespace == "" && other.NomadNamespace != "" {
+		s.NomadNamespace, s.ContainerId = other.NomadNamespace, other.ContainerId
+		took = true
+	}
+	return took
 }
 
 // DropTemporaryForwards removes the temporary forwards from the space's

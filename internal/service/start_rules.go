@@ -142,5 +142,5 @@ func startsAgain(space *model.Space) bool { return space.IsDeployed || space.IsP
 // stop asked for meanwhile has ended it already, and such a start hasn't failed.
 func StartUnderWay(spaceId string) bool {
 	space, err := database.GetInstance().GetSpace(spaceId)
-	return err != nil || space.IsPending
+	return err != nil || space.IsPending && !space.StopAsked()
 }

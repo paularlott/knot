@@ -426,6 +426,10 @@ func (client *NomadClient) CreateSpaceJob(user *model.User, template *model.Temp
 	space.NomadNamespace = namespace
 	space.ContainerId = jobJSON["ID"].(string)
 
+	if space.AskedAt != 0 {
+		setJobAsked(jobJSON, space.AskedAt)
+	}
+
 	// Launch the job
 	_, err = client.CreateJob(&jobJSON)
 	if err != nil {
@@ -505,8 +509,7 @@ func (client *NomadClient) StopSpaceRuntime(space *model.Space) error {
 		return nil
 	}
 
-	_, err := client.DeleteJob(space.ContainerId, space.NomadNamespace)
-	return err
+	return client.stopJobOf(space)
 }
 
 func (client *NomadClient) ListRunningSpaceRuntimeRefs(namespaces []string) (map[string]bool, error) {
@@ -543,7 +546,8 @@ func (client *NomadClient) ListRunningSpaceRuntimeRefs(namespaces []string) (map
 // MonitorJobState watches the job of a space that is starting or stopping, and
 // records what comes of it. One that doesn't run within jobMonitorTimeout, as
 // Nomad has nowhere to place it, is stopped: Nomad would otherwise run it
-// whenever it can, with the space recorded as failed.
+// whenever it can, with the space recorded as failed. So is one that a stop was
+// asked for, of any server, as it was being made.
 func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 	go func() {
 		client.logger.Info("watching job  status for change", "nomad", space.ContainerId)
@@ -558,28 +562,43 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 			// Its owner may be deleted while it starts, on any server, and no
 			// job may outlive it. The others may have been sent the space as
 			// this one had it, so they are told again.
-			if !oldSpace.IsDeployed {
-				if now, err := database.GetInstance().GetSpace(space.Id); err == nil && now.IsDeleted {
-					if _, err := client.DeleteJob(space.ContainerId, space.NomadNamespace); err != nil {
-						client.logger.WithError(err).Error("stopping the job of a deleted space", "space_id", space.Id, "nomad_job", space.ContainerId)
-						time.Sleep(jobSlowPoll)
-						continue
-					}
-					now.UpdatedAt = hlc.Now()
-					if err := database.GetInstance().SaveSpace(now, []string{"UpdatedAt"}); err != nil {
-						client.logger.WithError(err).Error("saving a deleted space", "space_id", space.Id)
-					}
-					if transport := service.GetTransport(); transport != nil {
-						transport.GossipSpace(now)
-					}
-					return
+			now, dbErr := database.GetInstance().GetSpace(space.Id)
+			if dbErr == nil && now.IsDeleted && !oldSpace.IsDeployed {
+				had := *space // by the job's name, which now may lack
+				had.IsDeleted = true
+				if err := client.stopJobOf(&had); err != nil {
+					client.logger.WithError(err).Error("stopping the job of a deleted space", "space_id", space.Id, "nomad_job", space.ContainerId)
+					time.Sleep(jobSlowPoll)
+					continue
 				}
+				now.UpdatedAt = hlc.Now()
+				if err := database.GetInstance().SaveSpace(now, []string{"UpdatedAt"}); err != nil {
+					client.logger.WithError(err).Error("saving a deleted space", "space_id", space.Id)
+				}
+				if transport := service.GetTransport(); transport != nil {
+					transport.GossipSpace(now)
+				}
+				return
 			}
 
 			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 			code, data, err := client.ReadJob(ctx, space.ContainerId, space.NomadNamespace)
 			cancel()
 			stopped, _ := data["Stop"].(bool)
+			if err == nil && code == 200 && dbErr == nil {
+				if jobToStop(data, now) && ownsJob(data, space) {
+					wait := 500 * time.Millisecond
+					if _, err := client.DeleteJob(space.ContainerId, space.NomadNamespace); err != nil {
+						client.logger.WithError(err).Error("stopping the job of a space that is to stop", "space_id", space.Id, "nomad_job", space.ContainerId)
+						wait = jobSlowPoll
+					}
+					time.Sleep(wait)
+					continue
+				}
+				if oldSpace.IsDeployed && !(now.IsPending && now.IsDeployed) && data["Status"] == "running" && !stopped && jobWanted(data, now) {
+					return // stopped, and started again since, which the server that did sees to
+				}
+			}
 			if err != nil && code != 404 {
 				client.logger.WithError(err).Error("reading space job error", "space", space.ContainerId)
 			} else {
@@ -620,7 +639,11 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 					return
 				}
 				if err == nil && code == 200 && !space.IsDeployed && !stopped {
-					if _, err := client.DeleteJob(space.ContainerId, space.NomadNamespace); err == nil {
+					var err error
+					if ownsJob(data, space) {
+						_, err = client.DeleteJob(space.ContainerId, space.NomadNamespace)
+					}
+					if err == nil {
 						client.logger.Warn("space job didn't run in time, stopped it", "space_id", space.Id, "nomad_job", space.ContainerId, "timeout", jobMonitorTimeout)
 						startlog.Error(space.Id, "Gave up: Nomad didn't run the job within %s", jobMonitorTimeout)
 						space.StartFailed = true
@@ -638,13 +661,21 @@ func (client *NomadClient) MonitorJobState(space *model.Space, onDone func()) {
 		}
 
 		client.logger.Info("update space job  status", "space", space.ContainerId)
-		space.UpdatedAt = hlc.Now()
-		err := database.GetInstance().SaveSpace(space, []string{"IsPending", "IsDeployed", "StartFailed", "UpdatedAt"})
+		// The others are sent the space as it is now: it may have been deleted
+		// since it was first watched
+		saved := space
+		if now, err := database.GetInstance().GetSpace(space.Id); err == nil {
+			now.IsPending, now.IsDeployed, now.StartFailed = space.IsPending, space.IsDeployed, space.StartFailed
+			saved = now
+		}
+		saved.UpdatedAt = hlc.Now()
+		err := database.GetInstance().SaveSpace(saved, []string{"IsPending", "IsDeployed", "StartFailed", "UpdatedAt"})
 		if err != nil {
 			client.logger.Error("updating space job  error", "space", space.ContainerId)
 		}
+		space.UpdatedAt = saved.UpdatedAt
 		if transport := service.GetTransport(); transport != nil {
-			transport.GossipSpace(space)
+			transport.GossipSpace(saved)
 		}
 		sse.PublishSpaceChanged(space.Id, space.UserId)
 		service.CheckSpaceLifecycleEvents(&oldSpace, space)

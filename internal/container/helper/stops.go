@@ -36,10 +36,24 @@ type startFor struct {
 // record then says that it isn't stopping.
 var spaceStops sync.Map
 
+// onNomad reports whether a space is run by Nomad. Any server of its zone may
+// act on such a space, so what is asked of one is recorded for the others.
+func onNomad(space *model.Space) bool {
+	template, err := database.GetInstance().GetTemplate(space.TemplateId)
+	return err == nil && template.Platform == model.PlatformNomad
+}
+
+// newTicket is container.NewTicket for a request made of this server now, which
+// is later than what it holds as last asked whatever the servers' clocks say.
+func newTicket(space *model.Space) uint64 {
+	return uint64(database.StampAfter(space.AskedAt))
+}
+
 // beginStop marks a space as pending and returns its stop, with space brought up
 // to date. It returns nil if there is nothing more to do: the space is being
 // stopped already, or is starting, and what was asked for follows that. restart
-// is nil for a stop.
+// is nil for a stop. What was asked is recorded for a Nomad space, as any server
+// may be asked next.
 func (h *Helper) beginStop(space *model.Space, ticket uint64, restart *startFor) (*spaceStop, error) {
 	if space.IsDeployed && !space.IsPending {
 		container.WaitStart(space.Id)
@@ -50,14 +64,35 @@ func (h *Helper) beginStop(space *model.Space, ticket uint64, restart *startFor)
 	if now, err := db.GetSpace(space.Id); err == nil {
 		*space = *now
 	}
+	nomad, lastAsked := onNomad(space), uint64(space.AskedAt)
+	if nomad {
+		if lastAsked > ticket {
+			return nil, nil // the server that was asked since sees to it
+		}
+		space.AskedAt, space.AskedToRun = hlc.Timestamp(ticket), restart != nil
+	}
+	record := func(fields ...string) error {
+		space.UpdatedAt = hlc.Now()
+		if err := db.SaveSpace(space, append(fields, "AskedAt", "AskedToRun", "UpdatedAt")); err != nil {
+			return err
+		}
+		if transport := service.GetTransport(); transport != nil {
+			transport.GossipSpace(space)
+		}
+		return nil
+	}
 
 	if v, ok := spaceStops.Load(space.Id); ok {
 		stop := v.(*spaceStop)
 		if stop.deleting || stop.ticket > ticket {
 			return nil, nil
 		}
-		if space.IsPending && space.IsDeployed {
+		// On Nomad it may be another server's by now
+		if space.IsPending && space.IsDeployed && (!nomad || lastAsked == stop.ticket) {
 			stop.ticket, stop.restart = ticket, restart
+			if nomad {
+				return nil, record()
+			}
 			return nil, nil
 		}
 	}
@@ -66,10 +101,15 @@ func (h *Helper) beginStop(space *model.Space, ticket uint64, restart *startFor)
 	own := *space
 	if container.AfterStart(space.Id, ticket, restart != nil, func(next *container.Start, gaveUp bool) {
 		var err error
+		nothing := !gaveUp && startMadeNothing(&own)
 		switch {
+		case nothing && restart != nil:
+			if next = container.BeginStartFor(own.Id, ticket); next != nil {
+				err = h.startSpace(&own, restart.template, restart.user, next)
+			}
 		case gaveUp && restart != nil:
 			err = h.startSpace(&own, restart.template, restart.user, next)
-		case gaveUp: // there is nothing to stop
+		case gaveUp || nothing: // there is nothing to stop
 			err = spaceutil.MarkSpaceStopped(&own)
 		case restart != nil:
 			err = h.restartSpace(&own, restart, ticket)
@@ -80,22 +120,33 @@ func (h *Helper) beginStop(space *model.Space, ticket uint64, restart *startFor)
 			log.WithError(err).Error("failed to stop or restart a space that was starting", "space_id", own.Id, "restart", restart != nil)
 		}
 	}) {
+		if nomad {
+			return nil, record()
+		}
 		return nil, nil
 	}
 
 	space.IsPending = true
 	space.StartFailed = false
-	space.UpdatedAt = hlc.Now()
-	if err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"}); err != nil {
+	if err := record("IsPending", "StartFailed"); err != nil {
 		return nil, err
 	}
 	stop := &spaceStop{ticket: ticket, restart: restart}
 	spaceStops.Store(space.Id, stop)
-	if transport := service.GetTransport(); transport != nil {
-		transport.GossipSpace(space)
-	}
 	sse.PublishSpaceChanged(space.Id, space.UserId)
 	return stop, nil
+}
+
+// startMadeNothing reports whether a Nomad space, whose start on this server has
+// ended, has no job to stop, and brings space up to date if so.
+func startMadeNothing(space *model.Space) bool {
+	defer lockSpace(space.Id)()
+	now, err := database.GetInstance().GetSpace(space.Id)
+	if err != nil || !onNomad(now) || now.IsPending || now.IsDeployed || now.ContainerId != "" || now.IsDeleted {
+		return false
+	}
+	*space = *now
+	return true
 }
 
 // stopEnded is called once a space has stopped, and starts it again if that is
@@ -106,8 +157,9 @@ func (h *Helper) stopEnded(space *model.Space, stop *spaceStop) {
 		unlock()
 		return
 	}
-	// Its owner may have been deleted through another server
-	if now, err := database.GetInstance().GetSpace(space.Id); err == nil && (now.IsDeleted || now.IsDeleting) {
+	// Its owner may have been deleted through another server, or something else
+	// have been asked of one for a Nomad space, which that server then sees to
+	if now, err := database.GetInstance().GetSpace(space.Id); err == nil && (now.IsDeleted || now.IsDeleting || uint64(now.AskedAt) > stop.ticket) {
 		unlock()
 		return
 	}

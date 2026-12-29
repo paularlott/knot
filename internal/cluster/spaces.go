@@ -2,6 +2,7 @@ package cluster
 
 import (
 	"context"
+	"errors"
 	"math/rand"
 	"net/url"
 	"slices"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
+	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/container/helper"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
@@ -271,7 +273,7 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 
 	// Merge the spaces
 	var agentUpdates []spaceAgentUpdate
-	var cleanups, orphans, stopped []*model.Space
+	var cleanups, orphans, stopped, ignored []*model.Space
 	for _, space := range spaces {
 		if localSpace, ok := localSpacesMap[space.Id]; ok {
 			// If the remote space is newer than the local space then use its data
@@ -349,6 +351,10 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					stopped = append(stopped, space)
 				}
 
+				if space.StopIgnored() {
+					ignored = append(ignored, space)
+				}
+
 				if shouldQueueCleanup {
 					cleanups = append(cleanups, cleanupSpace)
 				}
@@ -368,6 +374,20 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					}
 				} else if stateChanged {
 					sse.PublishSpaceChanged(space.Id, space.UserId)
+				}
+			} else if known := *localSpace; known.TakeAsked(space) {
+				// Changed later here, but by who hadn't heard of what was asked
+				now, err := takeAsked(db, space)
+				if err != nil {
+					c.mergeFailed(err, "Failed to save what was asked of a space", "name", space.Name)
+					continue
+				}
+				if now.StopIgnored() {
+					ignored = append(ignored, now)
+				}
+				if now.IsDeleted && !localSpace.IsDeleted {
+					spaceconn.SpaceChanged(now.Id)
+					sse.PublishSpaceDeleted(now.Id, now.UserId)
 				}
 			}
 		} else {
@@ -394,6 +414,11 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	for _, space := range stopped {
 		service.GetContainerService().StopOrphanedSpace(space)
 	}
+	for _, space := range ignored {
+		if space.Zone == config.GetServerConfig().Zone {
+			go helper.NewContainerHelper().StopAsAsked(space.Id)
+		}
+	}
 
 	// An agent may not be answering, and the clean-up queue may be full, so
 	// none of these waits for another.
@@ -407,6 +432,22 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 	wg.Wait()
 
 	return nil
+}
+
+// takeAsked saves, with the version of a Nomad space held here, what was asked of
+// it that only an older version has, and returns the result. The stamp stays, as
+// the others do the same.
+func takeAsked(db database.DbDriver, older *model.Space) (*model.Space, error) {
+	for {
+		now, err := db.GetSpace(older.Id)
+		if err != nil || !now.TakeAsked(older) {
+			return now, err
+		}
+		err = db.SaveSpace(now, []string{"AskedAt", "AskedToRun", "IsDeleted", "Name", "NomadNamespace", "ContainerId", "UpdatedAt"})
+		if !errors.Is(err, database.ErrNewerHeld) { // changed in between
+			return now, err
+		}
+	}
 }
 
 // spaceAgentUpdate is what a merged change to a space has its agent told.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/dgraph-io/badger/v4"
 
+	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/knot/internal/config"
 	"github.com/paularlott/knot/internal/database/model"
 )
@@ -373,6 +374,21 @@ func TestSpaceStartFailedSaved(t *testing.T) {
 		}
 		if space, err := db.GetSpace("s1"); err != nil || space.StartFailed != failed || space.Name != "app" {
 			t.Errorf("saved %v: %+v %v", failed, space, err)
+		}
+	}
+}
+
+func TestSpaceAskedSaved(t *testing.T) {
+	db := newNameTestDriver(t)
+	mustSaveNamed(t, db, "s1", "u1", "app", nil)
+	for i, toRun := range []bool{true, false} {
+		at := hlc.Now()
+		fields := [][]string{{"AskedAt", "AskedToRun"}, nil}[i]
+		if err := db.SaveSpace(&model.Space{Id: "s1", UserId: "u1", Name: "app", AskedAt: at, AskedToRun: toRun}, fields); err != nil {
+			t.Fatal(err)
+		}
+		if space, err := db.GetSpace("s1"); err != nil || space.AskedAt != at || space.AskedToRun != toRun {
+			t.Errorf("saved %v: %+v %v", toRun, space, err)
 		}
 	}
 }

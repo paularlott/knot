@@ -216,7 +216,9 @@ func (h *Helper) startSpace(space *model.Space, template *model.Template, user *
 		return err
 	}
 	if start == nil {
-		start = container.BeginStart(space.Id)
+		if start = container.BeginStartFor(space.Id, newTicket(space)); start == nil {
+			return nil // it is being started for a later request
+		}
 	}
 
 	db := database.GetInstance()
@@ -227,8 +229,11 @@ func (h *Helper) startSpace(space *model.Space, template *model.Template, user *
 	unlock := lockSpace(space.Id)
 	space.IsPending = true
 	space.StartFailed = false
+	if template.Platform == model.PlatformNomad {
+		space.AskedAt, space.AskedToRun = hlc.Timestamp(start.Ticket()), true
+	}
 	space.UpdatedAt = hlc.Now()
-	err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
+	err := db.SaveSpace(space, []string{"IsPending", "StartFailed", "AskedAt", "AskedToRun", "UpdatedAt"})
 	unlock()
 	if err != nil {
 		start.End()
@@ -338,7 +343,7 @@ func clearPendingAfterRefusal(space *model.Space) {
 }
 
 func (h *Helper) StopSpace(space *model.Space) error {
-	return h.stopSpace(space, container.NewTicket())
+	return h.stopSpace(space, newTicket(space))
 }
 
 func (h *Helper) stopSpace(space *model.Space, ticket uint64) error {
@@ -382,10 +387,16 @@ func (h *Helper) stopSpace(space *model.Space, ticket uint64) error {
 	}
 	flushSpaceSyncs(space)
 
+	if watchJobToCome(containerClient, space) {
+		return nil
+	}
 	if err := containerClient.DeleteSpaceJob(space, func() { h.stopEnded(space, stop) }); err != nil {
 		space.IsPending = false
+		if uint64(space.AskedAt) == ticket {
+			space.WithdrawStop()
+		}
 		space.UpdatedAt = hlc.Now()
-		db.SaveSpace(space, []string{"IsPending", "StartFailed", "UpdatedAt"})
+		db.SaveSpace(space, []string{"IsPending", "StartFailed", "AskedAt", "AskedToRun", "UpdatedAt"})
 		if transport := service.GetTransport(); transport != nil {
 			transport.GossipSpace(space)
 		}
@@ -423,7 +434,7 @@ func (h *Helper) RestartSpace(space *model.Space) error {
 		return err
 	}
 
-	return h.restartSpace(space, &startFor{template, user}, container.NewTicket())
+	return h.restartSpace(space, &startFor{template, user}, newTicket(space))
 }
 
 func (h *Helper) restartSpace(space *model.Space, restart *startFor, ticket uint64) error {
@@ -454,6 +465,9 @@ func (h *Helper) restartSpace(space *model.Space, restart *startFor, ticket uint
 	}
 	flushSpaceSyncs(space)
 
+	if watchJobToCome(containerClient, space) {
+		return nil
+	}
 	if err := containerClient.DeleteSpaceJob(space, func() { h.stopEnded(space, stop) }); err != nil {
 		space.IsPending = false
 		space.UpdatedAt = hlc.Now()
@@ -471,6 +485,15 @@ func (h *Helper) restartSpace(space *model.Space, restart *startFor, ticket uint
 }
 
 func (h *Helper) DeleteSpace(space *model.Space) {
+	// Nothing asked before this, of any server, may start it again. The others
+	// are told with the deletion.
+	if onNomad(space) {
+		space.AskedAt, space.AskedToRun = hlc.Timestamp(newTicket(space)), false
+		space.UpdatedAt = hlc.Now()
+		if err := database.GetInstance().SaveSpace(space, []string{"AskedAt", "AskedToRun", "UpdatedAt"}); err != nil {
+			log.WithError(err).Error("saving that a space is to be deleted", "space_id", space.Id)
+		}
+	}
 	go func() {
 		logger := log.WithGroup("server")
 		logger.Info("deleting space", "space_id", space.Id)
@@ -545,8 +568,9 @@ func (h *Helper) DeleteSpace(space *model.Space) {
 				if err != nil {
 					logger.WithError(err).Error("delete space job")
 					space.IsDeleting = false
+					space.WithdrawStop()
 					space.UpdatedAt = hlc.Now()
-					db.SaveSpace(space, []string{"IsDeleting", "UpdatedAt"})
+					db.SaveSpace(space, []string{"IsDeleting", "AskedAt", "AskedToRun", "UpdatedAt"})
 					if transport := service.GetTransport(); transport != nil {
 						transport.GossipSpace(space)
 					}
@@ -702,8 +726,9 @@ func (h *Helper) CleanupOnBoot() {
 
 		running := spaceutil.RuntimeRefRunning(space, template, refs)
 
-		// Nomad goes on with its jobs by itself: WatchPendingJobs sees to them
-		if space.IsPending && !space.IsDeployed && !template.IsNodeRuntime() {
+		// Nomad goes on with its jobs by itself, and another server may have been
+		// asked for something else since: WatchPendingJobs sees to them
+		if space.IsPending && !template.IsNodeRuntime() {
 			continue
 		}
 
@@ -732,12 +757,6 @@ func (h *Helper) CleanupOnBoot() {
 			continue
 		}
 
-		if space.IsPending && space.IsDeployed && running {
-			logger.Info("found space  pending stop with live runtime, stopping...", "space_name", space.Name)
-			h.StopSpace(space)
-			continue
-		}
-
 		if space.IsDeployed && !space.IsPending && !running && startsExited(template) {
 			// StartExitedSpaces queues the reconcile once it has dealt with the
 			// space: a reconcile may recreate the runtime, which would lose
@@ -763,6 +782,16 @@ var jobMadeWithin = 5 * time.Minute
 // More than one server may watch the same job. Call it once the space records
 // are as up to date with the cluster as they can be.
 func (h *Helper) WatchPendingJobs() {
+	h.watchPendingJobs(0)
+}
+
+// watchedJobs has the version of each space's record, by ID, that its job was
+// last watched for: that goes on for as long as the record stays the same.
+var watchedJobs sync.Map
+
+// watchPendingJobs watches those of the spaces whose records haven't changed for
+// unchanged, and has a space stopped that runs though it was asked to stop.
+func (h *Helper) watchPendingJobs(unchanged time.Duration) {
 	logger := log.WithGroup("server")
 	db := database.GetInstance()
 	spaces, err := db.GetSpaces()
@@ -771,7 +800,14 @@ func (h *Helper) WatchPendingJobs() {
 		return
 	}
 	for _, space := range spaces {
-		if space.IsDeleted || space.IsDeleting || !space.IsPending || space.Zone != config.GetServerConfig().Zone {
+		if space.IsDeleted || space.IsDeleting || space.Zone != config.GetServerConfig().Zone {
+			continue
+		}
+		if space.StopIgnored() {
+			go h.StopAsAsked(space.Id)
+			continue
+		}
+		if !space.IsPending || time.Since(space.UpdatedAt.Time()) < unchanged {
 			continue
 		}
 		template, err := db.GetTemplate(space.TemplateId)
@@ -784,7 +820,9 @@ func (h *Helper) WatchPendingJobs() {
 			continue
 		}
 		if nomad, ok := client.(nomadJobs); ok {
-			go watchPendingJob(nomad, space.Id)
+			if last, ok := watchedJobs.Swap(space.Id, space.UpdatedAt); !ok || last != space.UpdatedAt {
+				go watchPendingJob(nomad, space.Id)
+			}
 		}
 	}
 }
@@ -818,13 +856,29 @@ func watchPendingJob(client nomadJobs, spaceId string) {
 				return
 			}
 		} else if overdue {
-			if err := spaceutil.MarkOldSpaceStartFailed(space); err != nil {
+			mark := spaceutil.MarkOldSpaceStartFailed
+			if space.StopAsked() {
+				mark = spaceutil.MarkOldSpaceStopped
+			}
+			if err := mark(space); err != nil {
 				log.WithError(err).Error("failed to mark a space as failed to start", "space_name", space.Name)
 			}
 			return
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+}
+
+// watchJobToCome reports whether a space that is to stop has no job yet, as the
+// server that is starting it is about to make one. There is nothing to stop
+// then: the job is watched for, and stopped if that is what was last asked.
+func watchJobToCome(client container.ContainerManager, space *model.Space) bool {
+	nomad, ok := client.(nomadJobs)
+	if !ok || space.ContainerId != "" {
+		return false
+	}
+	go watchPendingJob(nomad, space.Id)
+	return true
 }
 
 // finishPendingStop stops a space that this server was stopping when it went
