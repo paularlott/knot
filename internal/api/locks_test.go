@@ -8,6 +8,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/paularlott/gossip"
@@ -125,6 +126,13 @@ func (l *losingTransport) LockResource(id string) (string, error) {
 	return "lock", nil
 }
 
+// refused is how many locks were asked for after the last it gave.
+func (l *losingTransport) refused() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return max(0, -l.give)
+}
+
 func (*losingTransport) UnlockResource(string, string) {}
 
 func (*losingTransport) GossipSpaceUsageSample(*model.SpaceUsageSample) {}
@@ -182,7 +190,8 @@ func TestStackRestartWithoutLocks(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			service.SetTransport(&losingTransport{give: tt.give, then: tt.then}) // put back by setupDataAccessAudit
+			locks := &losingTransport{give: tt.give, then: tt.then}
+			service.SetTransport(locks) // put back by setupDataAccessAudit
 			var stops atomic.Int32
 			service.SetContainerService(stoppingContainer{stops: &stops})
 			req := filesRequest("POST", "/restart", "", user)
@@ -196,6 +205,13 @@ func TestStackRestartWithoutLocks(t *testing.T) {
 			}
 			if got := stops.Load() != 0; got != tt.stopped {
 				t.Errorf("stopped %v, want %v", got, tt.stopped)
+			}
+			// The answer comes with the first start refused: see the other one off
+			// too, before what it uses is put back.
+			for deadline := time.Now().Add(5 * time.Second); tt.stopped && locks.refused() < 2; time.Sleep(time.Millisecond) {
+				if time.Now().After(deadline) {
+					t.Fatal("the other space's start wasn't tried")
+				}
 			}
 		})
 	}
