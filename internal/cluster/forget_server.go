@@ -116,24 +116,9 @@ func (c *Cluster) serverForgotten(forget serverForget) {
 	c.forgottenMux.Unlock()
 
 	if c.election != nil && dead {
-		c.stopCounting(forget.Id)
+		c.election.ForgetNodeLocal(forget.Id)
 		c.serverNames.Delete(forget.Id)
 	}
-}
-
-// stopCounting takes a server out of the node list and the election. ForgetNodeLocal lowers
-// the number of servers that a majority is of for any server in the node list. That number
-// need not have had this one in it: it may be of another zone, have been replaced, or have
-// been lost before this server started. Too low, each half of a split zone could elect a
-// leader. So it must not go below the number of servers that are left.
-func (c *Cluster) stopCounting(id gossip.NodeID) {
-	c.stopCountingMux.Lock()
-	defer c.stopCountingMux.Unlock()
-	members, _, _ := c.election.Members()
-	if !slices.Contains(members, id) || c.election.BaselineSize() <= len(members)-1 {
-		c.gossipCluster.ForgetNode(id) // out of the node list first: then it doesn't lower the number
-	}
-	c.election.ForgetNodeLocal(id)
 }
 
 // forgottenStateChange has a forgotten server that is back count again. Any server that is

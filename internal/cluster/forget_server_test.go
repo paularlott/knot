@@ -119,6 +119,19 @@ func TestForgetServerMajority(t *testing.T) {
 			kill()
 			forget(t, c, id, 2)
 		},
+		"two of the zone, lost more than an hour ago": func(t *testing.T, c *Cluster, addr string) {
+			first, killFirst := otherServer(t, c, addr, "here")
+			second, killSecond := otherServer(t, c, addr, "here")
+			counted(t, c, 3)
+			killFirst()
+			killSecond()
+			for _, id := range []string{first, second} {
+				c.gossipCluster.ForgetNode(gossip.NodeID(uuid.MustParse(id))) // as then
+			}
+			counted(t, c, 3)
+			forget(t, c, first, 2)
+			forget(t, c, second, 1)
+		},
 		"one that was replaced": func(t *testing.T, c *Cluster, addr string) {
 			id, kill := otherServer(t, c, addr, "here")
 			counted(t, c, 2)

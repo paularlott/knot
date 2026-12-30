@@ -12,7 +12,7 @@ import (
 
 	"github.com/paularlott/gossip"
 	"github.com/paularlott/gossip/codec/shamaton"
-	"github.com/paularlott/gossip/compression/snappy"
+	"github.com/paularlott/gossip/compression/s2"
 	"github.com/paularlott/gossip/encryption/aes"
 	"github.com/paularlott/gossip/hlc"
 	"github.com/paularlott/gossip/leader"
@@ -86,10 +86,9 @@ type Cluster struct {
 	poolMergeMux            sync.Mutex
 	conversationMergeMux    sync.Mutex
 
-	serverNames     sync.Map // hostnames by gossip.NodeID, see rememberServer
-	forgottenMux    sync.Mutex
-	forgotten       map[gossip.NodeID]*forgottenServer // see ForgetServer
-	stopCountingMux sync.Mutex
+	serverNames  sync.Map // hostnames by gossip.NodeID, see rememberServer
+	forgottenMux sync.Mutex
+	forgotten    map[gossip.NodeID]*forgottenServer // see ForgetServer
 }
 
 func NewCluster(
@@ -148,7 +147,7 @@ func NewCluster(
 			gossipConfig.Transport = gossip.NewSocketTransport(gossipConfig)
 
 			if compress {
-				gossipConfig.Compressor = snappy.New()
+				gossipConfig.Compressor = s2.New()
 			}
 		} else {
 			cfg := config.GetServerConfig()
