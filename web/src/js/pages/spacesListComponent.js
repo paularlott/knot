@@ -1641,28 +1641,29 @@ window.spacesListComponent = function (
         perUser === true,
       );
     },
-    // The port the space's single port button opens: its default web host
-    // when it has a default web port, else its only port.
-    primaryHttpPort(space) {
-      if (space.default_http_port) {
-        return "";
-      }
-      return Object.keys(space.http_ports || {})[0] || "";
+    // The entry of http_ports the space's web button opens: the default web
+    // port when it is one of them, else the first.
+    primaryHttpKey(space) {
+      const ports = space.http_ports || {};
+      return ports[space.default_http_port] !== undefined
+        ? space.default_http_port
+        : Object.keys(ports)[0] || "";
     },
-    // The web ports of a space for its ports menu, the default web port
-    // first, opened at the host without a port, then the others, then the
-    // alt names.
+    // The port to open for the web button, "" being the default web host,
+    // which has no port.
+    primaryHttpPort(space) {
+      const key = this.primaryHttpKey(space);
+      return key === space.default_http_port ? "" : key;
+    },
+    // The web entries of a space's ports menu: the ports the web button
+    // doesn't open, then the alt names.
     getHttpPortEntries(space) {
       const entries = [];
       const routeName = space.pool_name || space.name;
       if (space.http_ports) {
-        const def = space.default_http_port;
-        if (def && space.http_ports[def] !== undefined) {
-          const value = space.http_ports[def];
-          entries.push({ key: "", value, name: routeName, label: (def == value ? def : value + ' (' + def + ')') + ' (default)' });
-        }
+        const primary = this.primaryHttpKey(space);
         for (const [key, value] of Object.entries(space.http_ports)) {
-          if (key === def) {
+          if (key === primary) {
             continue;
           }
           entries.push({ key, value, name: routeName, label: key == value ? key : value + ' (' + key + ')' });
