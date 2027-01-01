@@ -18,6 +18,7 @@ import (
 	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
+	"github.com/paularlott/knot/internal/util"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -377,7 +378,7 @@ func BuildContainerYAML(spec *apiclient.UnifiedSpec, originalJob, originalVolume
 	// Try to patch the original text (preserves comments on scalar fields).
 	// Comments inside replaced list blocks (ports, volumes, environment) are
 	// lost — the user accepted this tradeoff.
-	if strings.TrimSpace(originalJob) != "" {
+	if !util.YAMLIsEmpty(originalJob) {
 		_, reason, inspectErr := inspectContainerYAML(originalJob)
 		switch {
 		case inspectErr != nil:

@@ -106,7 +106,7 @@ func validateNomadJob(job string, parseNomadJob NomadJobParser) []Issue {
 // spec by walking the decoded YAML node tree so every issue can carry the line
 // of the offending content.
 func validateLocalContainerJob(job string) []Issue {
-	if strings.TrimSpace(job) == "" {
+	if util.YAMLIsEmpty(job) {
 		return []Issue{{Field: "job", Message: "container specification is required"}}
 	}
 
@@ -476,7 +476,7 @@ func checkRestrictions(node *yaml.Node, allowTemplated bool) []Issue {
 // validateKvmJob validates a KVM virtual machine spec by walking the decoded
 // YAML node tree so every issue can carry the line of the offending content.
 func validateKvmJob(job string) []Issue {
-	if strings.TrimSpace(job) == "" {
+	if util.YAMLIsEmpty(job) {
 		return []Issue{{Field: "job", Message: "virtual machine specification is required"}}
 	}
 
@@ -841,7 +841,7 @@ func validateSyncBlock(field, volumes string) ([]Issue, bool) {
 }
 
 func validateLocalVolumeDefinitions(platform, field, volumes string, requireSingle bool) []Issue {
-	if strings.TrimSpace(volumes) == "" {
+	if util.YAMLIsEmpty(volumes) {
 		if requireSingle {
 			return []Issue{{Field: field, Message: "volume definition is required"}}
 		}
@@ -895,7 +895,7 @@ func validateLocalVolumeDefinitions(platform, field, volumes string, requireSing
 }
 
 func validateNomadVolumes(field, volumes string, requireSingle bool) []Issue {
-	if strings.TrimSpace(volumes) == "" {
+	if util.YAMLIsEmpty(volumes) {
 		if requireSingle {
 			return []Issue{{Field: field, Message: "volume definition is required"}}
 		}

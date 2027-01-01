@@ -6,6 +6,7 @@ import (
 
 	"github.com/paularlott/knot/apiclient"
 	"github.com/paularlott/knot/internal/egress"
+	"github.com/paularlott/knot/internal/util"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -64,13 +65,14 @@ func networkFromSpec(n *apiclient.SpecKvmNetwork) *networkBlock {
 }
 
 // ParseKvmYAML converts a KVM VM spec into UnifiedSpec. KVM templates cannot
-// define volumes, so any volume text makes the spec non-wizardable.
+// define volumes, so any volume text but comments makes the spec
+// non-wizardable.
 func ParseKvmYAML(job, volumes string) (spec *apiclient.UnifiedSpec, wizardable bool, reason string) {
-	if strings.TrimSpace(volumes) != "" {
+	if !util.YAMLIsEmpty(volumes) {
 		return nil, false, "KVM templates cannot define volumes"
 	}
 
-	if strings.TrimSpace(job) == "" {
+	if util.YAMLIsEmpty(job) {
 		// An empty job is parseable — the wizard writes a fresh spec,
 		// seeded with an empty network block for the VM Network inputs.
 		return &apiclient.UnifiedSpec{KvmNetwork: &apiclient.SpecKvmNetwork{}}, true, ""

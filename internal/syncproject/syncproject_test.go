@@ -109,3 +109,11 @@ func TestGitignorePatterns(t *testing.T) {
 		t.Errorf("skipped = %q", skipped)
 	}
 }
+
+func TestFromVolumesCommentsOnly(t *testing.T) {
+	for _, volumes := range []string{"", "# no sync", "# no\n\n# sync\n", "---\n# no sync\n"} {
+		if p, err := FromVolumes(volumes); p != nil || err != nil {
+			t.Errorf("%q: %v, %v", volumes, p, err)
+		}
+	}
+}
