@@ -281,11 +281,11 @@
       <div x-show="!loading && (spaces.length || visiblePools().length)" x-cloak class="relative overflow-x-auto rounded-lg">
         <table aria-label="Spaces" class="w-full text-sm text-left rtl:text-right text-gray-500 dark:text-gray-400">
           <colgroup>
-            <col class="w-1/1.1 lg:w-1/3.5 xl:w-1/3" />
+            <col class="w-1/1.1 xl:w-1/3" />
             <!-- Each col is hidden at the same breakpoints as its column, so the
                  visible cells and cols line up and no empty column is left. -->
             <col class="w-auto hidden md:table-column" /> <!-- Services -->
-            <col class="w-auto hidden lg:table-column" /> <!-- Status -->
+            <col class="w-auto hidden xl:table-column" /> <!-- Status -->
             <col class="w-auto hidden 2xl:table-column" /> <!-- Share -->
             <col class="w-auto hidden xl:table-column" /> <!-- Template -->
             <col class="w-1" />
@@ -294,7 +294,7 @@
             <tr>
               {{ template "sort-th" (map "key" "name" "label" "Space") }}
               <th scope="col" class="px-4 py-3 hidden md:table-cell">Connect</th>
-              {{ template "sort-th" (map "key" "status" "label" "Status" "class" "hidden lg:table-cell") }}
+              {{ template "sort-th" (map "key" "status" "label" "Status" "class" "hidden xl:table-cell") }}
               <th scope="col" class="px-4 py-3 hidden 2xl:table-cell">Shared</th>
               {{ template "sort-th" (map "key" "template" "label" "Template" "class" "hidden xl:table-cell") }}
               <th scope="col" class="px-4 py-3"><span class="sr-only">Actions</span></th>

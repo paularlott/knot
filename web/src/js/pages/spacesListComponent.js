@@ -1682,6 +1682,14 @@ window.spacesListComponent = function (
       }
       return entries;
     },
+    // Whether the space has a web button, and whether it has other ports to
+    // list in a menu; with both, the two are shown as one control.
+    hasWebPort(space) {
+      return Object.keys(space.http_ports || {}).length > 0;
+    },
+    hasPortsMenu(space) {
+      return this.getHttpPortEntries(space).length > 0 || Object.keys(space.tcp_ports || {}).length > 0;
+    },
     openWindowForVNC(spaceUsername, spaceId, spaceName) {
       popup.openVNC(
         spaceId,

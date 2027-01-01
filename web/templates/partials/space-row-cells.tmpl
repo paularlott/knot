@@ -1,6 +1,6 @@
 {{/* Row cells for one space in the spaces table (spaces.tmpl), used inside an
      element with x-data="{ s: space }". Columns: Space, Connect (md+),
-     Status (lg+), Shared (2xl+), Template (xl+), Actions. */}}
+     Status (xl+), Shared (2xl+), Template (xl+), Actions. */}}
 
 {{/* The space's state: icon + text (never colour alone), then the start-up
      elapsed time, uptime or when it last started. */}}
@@ -32,7 +32,7 @@
   <!-- Running: connect buttons. Each tooltip opens on hover and focus, stays
        open while the pointer moves onto it, and closes on Escape. -->
   <template x-if="s.is_local && s.is_deployed && !s.is_pending && hasSpaceAccessForCurrentUser(s)">
-    <div class="flex flex-wrap items-center gap-1">
+    <div class="flex flex-wrap md:flex-nowrap items-center gap-1 *:shrink-0">
       {{ if .permissionUseVNC }}
       <div x-show="s.has_http_vnc" x-data x-cloak class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
         <button type="button" @click="openWindowForVNC(s.username, s.space_id, s.name)" class="cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg p-1.5">
@@ -83,34 +83,40 @@
         <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak>Terminal</div>
       </div>
       {{ end }}
-      <!-- Web: opens the default web port, or the first port -->
-      <template x-if="s.http_ports && Object.entries(s.http_ports).length">
-        <div x-data class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
-          <button type="button" @click="openWindowForPort(s.username, s.space_id, s.pool_name || s.name, primaryHttpPort(s), s.user_subdomains)" class="cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg p-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6" aria-hidden="true" ><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418" /></svg>
-            <span class="sr-only" x-text="s.http_ports[primaryHttpKey(s)]"></span>
-          </button>
-          <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak x-text="s.http_ports[primaryHttpKey(s)]"></div>
-        </div>
-      </template>
-      <!-- Other ports: a menu of them -->
-      <template x-if="getHttpPortEntries(s).length || Object.entries(s.tcp_ports || {}).length">
-        <div x-data class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
-          <button type="button" @click="tipHide($el.parentElement); $refs.panel.toggle($event)" aria-expanded="false" data-disclosure class="cursor-pointer text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg p-1.5">
-            <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6" aria-hidden="true" >
-              <path stroke-linecap="round" stroke-linejoin="round" d="M14.25 6.087c0-.355.186-.676.401-.959.221-.29.349-.634.349-1.003 0-1.036-1.007-1.875-2.25-1.875s-2.25.84-2.25 1.875c0 .369.128.713.349 1.003.215.283.401.604.401.959v0a.64.64 0 0 1-.657.643 48.39 48.39 0 0 1-4.163-.3c.186 1.613.293 3.25.315 4.907a.656.656 0 0 1-.658.663v0c-.355 0-.676-.186-.959-.401a1.647 1.647 0 0 0-1.003-.349c-1.036 0-1.875 1.007-1.875 2.25s.84 2.25 1.875 2.25c.369 0 .713-.128 1.003-.349.283-.215.604-.401.959-.401v0c.31 0 .555.26.532.57a48.039 48.039 0 0 1-.642 5.056c1.518.19 3.058.309 4.616.354a.64.64 0 0 0 .657-.643v0c0-.355-.186-.676-.401-.959a1.647 1.647 0 0 1-.349-1.003c0-1.035 1.008-1.875 2.25-1.875 1.243 0 2.25.84 2.25 1.875 0 .369-.128.713-.349 1.003-.215.283-.4.604-.4.959v0c0 .333.277.599.61.58a48.1 48.1 0 0 0 5.427-.63 48.05 48.05 0 0 0 .582-4.717.532.532 0 0 0-.533-.57v0c-.355 0-.676.186-.959.401-.29.221-.634.349-1.003.349-1.035 0-1.875-1.007-1.875-2.25s.84-2.25 1.875-2.25c.37 0 .713.128 1.003.349.283.215.604.401.96.401v0a.656.656 0 0 0 .658-.663 48.422 48.422 0 0 0-.37-5.36c-1.886.342-3.81.574-5.766.689a.578.578 0 0 1-.61-.58v0Z" />
-            </svg><span class="sr-only">Ports</span>
-          </button>
-          <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak>Ports</div>
-          <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white divide-y divide-gray-100 rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 dark:divide-gray-600 block whitespace-nowrap" x-cloak>
-            <template x-for="entry in getHttpPortEntries(s)" :key="entry.name + '-' + entry.key">
-              <button type="button" x-text="entry.label" @click="$refs.panel.close(); openWindowForPort(s.username, s.space_id, entry.name, entry.key, s.user_subdomains)" class="nav-item text-sm px-4 w-full"></button>
-            </template>
-            <hr x-show="getHttpPortEntries(s).length && Object.entries(s.tcp_ports || {}).length" class="my-2" role="separator" />
-            <template x-for="[key, value] in Object.entries(s.tcp_ports || {})" :key="key">
-              <div class="nav-item text-sm px-4 w-full hover:bg-transparent dark:hover:bg-transparent cursor-default"><span x-text="key==value ? key : value + ' (' + key + ')'"></span><span class="sr-only"> (TCP port)</span></div>
-            </template>
-          </div>
+      <!-- Web button and ports menu: one joined control when a space has both -->
+      <template x-if="hasWebPort(s) || hasPortsMenu(s)">
+        <div class="group/ports flex">
+          <!-- Web: opens the default web port, or the first port -->
+          <template x-if="hasWebPort(s)">
+            <div x-data class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
+              <button type="button" @click="openWindowForPort(s.username, s.space_id, s.pool_name || s.name, primaryHttpPort(s), s.user_subdomains)" class="cursor-pointer text-gray-500 dark:text-gray-400 p-1.5" :class="hasPortsMenu(s) ? 'rounded-l-lg focus-visible:relative focus-visible:z-10 group-hover/ports:bg-gray-100 dark:group-hover/ports:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600' : 'hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg'">
+                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6" aria-hidden="true" ><path stroke-linecap="round" stroke-linejoin="round" d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418" /></svg>
+                <span class="sr-only" x-text="s.http_ports[primaryHttpKey(s)]"></span>
+              </button>
+              <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak x-text="s.http_ports[primaryHttpKey(s)]"></div>
+            </div>
+          </template>
+          <!-- Other ports: a menu of them, joined to the web button when there is one -->
+          <template x-if="hasPortsMenu(s)">
+            <div x-data class="relative" @mouseenter="tipShow($el)" @mouseleave="tipHide($el, 150)" @focusin="tipShow($el)" @focusout="tipHide($el)">
+              <button type="button" @click="tipHide($el.parentElement); $refs.panel.toggle($event)" aria-expanded="false" data-disclosure class="cursor-pointer text-gray-500 dark:text-gray-400 py-1.5" :class="hasWebPort(s) ? 'px-1 rounded-r-lg group-hover/ports:bg-gray-100 dark:group-hover/ports:bg-gray-700 hover:bg-gray-200 dark:hover:bg-gray-600' : 'px-1.5 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-lg'">
+                <svg x-show="hasWebPort(s)" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="3" stroke="currentColor" class="h-6 w-3" aria-hidden="true" ><path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5" /></svg>
+                <svg x-show="!hasWebPort(s)" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" class="size-6" aria-hidden="true" >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M14.25 6.087c0-.355.186-.676.401-.959.221-.29.349-.634.349-1.003 0-1.036-1.007-1.875-2.25-1.875s-2.25.84-2.25 1.875c0 .369.128.713.349 1.003.215.283.401.604.401.959v0a.64.64 0 0 1-.657.643 48.39 48.39 0 0 1-4.163-.3c.186 1.613.293 3.25.315 4.907a.656.656 0 0 1-.658.663v0c-.355 0-.676-.186-.959-.401a1.647 1.647 0 0 0-1.003-.349c-1.036 0-1.875 1.007-1.875 2.25s.84 2.25 1.875 2.25c.369 0 .713-.128 1.003-.349.283-.215.604-.401.959-.401v0c.31 0 .555.26.532.57a48.039 48.039 0 0 1-.642 5.056c1.518.19 3.058.309 4.616.354a.64.64 0 0 0 .657-.643v0c0-.355-.186-.676-.401-.959a1.647 1.647 0 0 1-.349-1.003c0-1.035 1.008-1.875 2.25-1.875 1.243 0 2.25.84 2.25 1.875 0 .369-.128.713-.349 1.003-.215.283-.4.604-.4.959v0c0 .333.277.599.61.58a48.1 48.1 0 0 0 5.427-.63 48.05 48.05 0 0 0 .582-4.717.532.532 0 0 0-.533-.57v0c-.355 0-.676.186-.959.401-.29.221-.634.349-1.003.349-1.035 0-1.875-1.007-1.875-2.25s.84-2.25 1.875-2.25c.37 0 .713.128 1.003.349.283.215.604.401.96.401v0a.656.656 0 0 0 .658-.663 48.422 48.422 0 0 0-.37-5.36c-1.886.342-3.81.574-5.766.689a.578.578 0 0 1-.61-.58v0Z" />
+                </svg><span class="sr-only" x-text="hasWebPort(s) ? 'Other ports of ' + s.name : 'Ports'"></span>
+              </button>
+              <div x-ref="tooltip" x-float.placement.bottom.flip class="absolute z-50 my-1 px-2 py-1 text-xs text-white bg-gray-600 dark:bg-gray-900 rounded shadow-xs whitespace-nowrap" role="tooltip" x-cloak x-text="hasWebPort(s) ? 'Other ports' : 'Ports'"></div>
+              <div x-ref="panel" x-float.teleport.placement.bottom-end.flip @click.away="$refs.panel.close" class="fixed z-50 my-1 text-base p-2 list-none bg-white divide-y divide-gray-100 rounded-lg shadow-xl border border-gray-200 dark:bg-gray-800 dark:border-gray-700 dark:divide-gray-600 block whitespace-nowrap" x-cloak>
+                <template x-for="entry in getHttpPortEntries(s)" :key="entry.name + '-' + entry.key">
+                  <button type="button" x-text="entry.label" @click="$refs.panel.close(); openWindowForPort(s.username, s.space_id, entry.name, entry.key, s.user_subdomains)" class="nav-item text-sm px-4 w-full"></button>
+                </template>
+                <hr x-show="getHttpPortEntries(s).length && Object.entries(s.tcp_ports || {}).length" class="my-2" role="separator" />
+                <template x-for="[key, value] in Object.entries(s.tcp_ports || {})" :key="key">
+                  <div class="nav-item text-sm px-4 w-full hover:bg-transparent dark:hover:bg-transparent cursor-default"><span x-text="key==value ? key : value + ' (' + key + ')'"></span><span class="sr-only"> (TCP port)</span></div>
+                </template>
+              </div>
+            </div>
+          </template>
         </div>
       </template>
       {{ if .permissionUseLogs }}
@@ -160,7 +166,7 @@
                     <img x-show="s.icon_url.length && s.icon_url_exists" :src="s.icon_url" alt="" class="hidden sm:block size-8 mt-0.5" />
                     <div class="min-w-0">
                       <div class="flex flex-wrap items-center gap-1.5">
-                        <span class="lg:hidden inline-flex shrink-0" :class="statusClass(s)" aria-hidden="true">{{ template "space-status-icon" . }}</span>
+                        <span class="xl:hidden inline-flex shrink-0" :class="statusClass(s)" aria-hidden="true">{{ template "space-status-icon" . }}</span>
                         <div class="text-base font-semibold text-gray-900 dark:text-white break-all" x-text="s.name"></div>
                         <template x-if="s.lease_id">
                           <span class="inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium" :class="s.lease_expires_at && new Date(s.lease_expires_at) <= new Date() ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300' : 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300'" :title="'Exclusively leased' + (s.lease_expires_at ? ' until ' + new Date(s.lease_expires_at).toLocaleString() : ' — no expiry')" x-text="s.lease_expires_at && new Date(s.lease_expires_at) <= new Date() ? 'Lease draining' : 'Leased'"></span>
@@ -171,12 +177,11 @@
                         <button type="button" x-show="s.description || s.note" x-cloak @click="spaceDesc.show = true; spaceDesc.space = s" class="md:hidden shrink-0 cursor-pointer rounded p-0.5 text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 focus:outline-hidden focus-visible:ring-2 focus-visible:ring-blue-500" :aria-label="'Show the description of ' + s.name" title="Show description">
                           <svg xmlns="http://www.w3.org/2000/svg" class="size-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
                         </button>
-                        <span x-show="s.is_local && s.update_available && !s.is_pending" x-cloak class="lg:hidden app-badge-purple whitespace-nowrap" title="The template has changed since this space started; restart it to use the new version">Update available</span>
+                        <span x-show="s.is_local && s.update_available && !s.is_pending" x-cloak class="xl:hidden app-badge-purple whitespace-nowrap" title="The template has changed since this space started; restart it to use the new version">Update available</span>
                       </div>
                       <!-- One line of details, holding what the hidden columns would show:
-                           status until lg, type and template until xl, then the host -->
-                      <div class="lg:hidden text-xs text-gray-500 dark:text-gray-400 line-clamp-1 break-all" :title="spaceMeta(s, { status: true, platform: true, template: true })" x-text="spaceMeta(s, { status: true, platform: true, template: true })"></div>
-                      <div class="hidden lg:block xl:hidden text-xs text-gray-500 dark:text-gray-400 line-clamp-1 break-all" :title="spaceMeta(s, { platform: true, template: true })" x-text="spaceMeta(s, { platform: true, template: true })"></div>
+                           status, type and template until xl, then the host -->
+                      <div class="xl:hidden text-xs text-gray-500 dark:text-gray-400 line-clamp-1 break-all" :title="spaceMeta(s, { status: true, platform: true, template: true })" x-text="spaceMeta(s, { status: true, platform: true, template: true })"></div>
                       <template x-if="s.node_hostname">
                         <div class="hidden xl:block text-xs text-gray-500 dark:text-gray-400" x-text="'Host: ' + hostText(s)"></div>
                       </template>
@@ -235,7 +240,7 @@
                       </template>
 
 
-                      <div x-show="s.is_local && s.is_deployed && s.resource_usage" x-cloak class="hidden md:grid lg:hidden mt-3 max-w-md grid-cols-2 gap-3">
+                      <div x-show="s.is_local && s.is_deployed && s.resource_usage" x-cloak class="hidden md:grid xl:hidden mt-3 max-w-md grid-cols-2 gap-3">
                         <button type="button" class="min-w-0 w-full text-left cursor-pointer" @click="openSpaceUsage(s.space_id)" :aria-label="'CPU ' + formatCpu(s.resource_usage) + ', show usage of ' + s.name">
                           <div class="flex items-center justify-between gap-1 text-[11px] text-gray-500 dark:text-gray-400">
                             <span>CPU</span>
@@ -290,7 +295,7 @@
                 </td>
 
                 <!-- Status -->
-                <td class="px-4 py-3 hidden lg:table-cell">
+                <td class="px-4 py-3 hidden xl:table-cell">
                   {{ template "space-status" . }}
                   <div x-show="s.is_local && s.is_deployed && s.resource_usage" x-cloak class="mt-2 grid grid-cols-2 gap-2 min-w-[9rem]">
                     <button type="button" class="w-full text-left cursor-pointer" @click="openSpaceUsage(s.space_id)" :aria-label="'CPU ' + formatCpu(s.resource_usage) + ', show usage of ' + s.name">
