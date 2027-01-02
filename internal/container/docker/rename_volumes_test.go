@@ -2,6 +2,7 @@ package docker
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
@@ -922,4 +924,124 @@ func TestUndeclaredVolumeRefusesStart(t *testing.T) {
 	if !service.IsStartRefused(err) || !strings.Contains(err.Error(), `undeclared named volume "web-configs"`) {
 		t.Errorf("err = %v", err)
 	}
+}
+
+// localDisks has the paths for which local is true be on the server's own disks.
+func localDisks(t *testing.T, local func(path string) (bool, error)) {
+	t.Helper()
+	was := container.LocalDisk
+	t.Cleanup(func() { container.LocalDisk = was })
+	container.LocalDisk = local
+}
+
+// A folder on storage that servers share goes with the last space to have it,
+// whichever servers and zones those are on, and however it stops using it. One
+// of the same name on another server's own disk is another.
+func TestPathOfSpaceOnAnotherServer(t *testing.T) {
+	onShared := func(path string) (bool, error) { _, err := os.Stat(path); return false, err }
+	onLocal := func(path string) (bool, error) { _, err := os.Stat(path); return true, err }
+	for name, tc := range map[string]struct {
+		local                func(string) (bool, error)
+		other                string // the path of the space elsewhere
+		dropped, zone, stays bool
+	}{
+		"shared":                  {local: onShared, other: "data", stays: true},
+		"shared, other zone":      {local: onShared, other: "data", zone: true, stays: true},
+		"shared, inside":          {local: onShared, other: "data/a/inner", stays: true},
+		"shared, dropped":         {local: onShared, other: "data", dropped: true, stays: true},
+		"shared, inside, dropped": {local: onShared, other: "data/a/inner", dropped: true, stays: true},
+		"unknown":                 {local: func(string) (bool, error) { return true, errors.New("no answer") }, other: "data", stays: true},
+		"local":                   {local: onLocal, other: "data"},
+		"local, inside":           {local: onLocal, other: "data/a/inner"},
+		"local, dropped":          {local: onLocal, other: "data", dropped: true},
+		"shared mounted in local": {
+			local: func(path string) (bool, error) { return !strings.HasSuffix(path, "inner"), nil }, other: "data/a/inner", stays: true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newRenameEnv(t)
+			localDisks(t, tc.local)
+			own := "volumes:\n  ${{ .space.name }}-configs:\n"
+			template := e.template(own + "paths:\n  - " + e.paths + "/data\n")
+			id := e.space("one", template)
+			e.start(id, template)
+			space := e.get(id)
+			space.NodeId, space.Zone = "here", "a"
+			if err := e.db.SaveSpace(space, nil); err != nil {
+				t.Fatal(err)
+			}
+
+			path := filepath.Join(e.paths, tc.other)
+			other := e.get(e.space("two", template))
+			other.NodeId, other.Zone = "there", "a"
+			if tc.zone {
+				other.NodeId, other.Zone = "", "b"
+			}
+			other.VolumeData = model.VolumeDataMap{path: {Id: path, Namespace: "_path", Type: "path"}}
+			if err := e.db.SaveSpace(other, nil); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path, "file"), nil, 0o644); err != nil {
+				t.Fatal(err)
+			}
+
+			if tc.dropped {
+				e.start(space.Id, e.template(own))
+			} else {
+				e.remove(space.Id)
+			}
+			e.exists(tc.other+"/file", tc.stays)
+			for key, data := range e.get(space.Id).VolumeData {
+				if data.Type == "path" {
+					t.Errorf("still has %s", key)
+				}
+			}
+
+			// The last to have it, as its own server sees it
+			if tc.stays {
+				if err := e.db.SaveSpace(&model.Space{Id: space.Id, Name: space.Id, UserId: space.UserId, TemplateId: space.TemplateId, IsDeleted: true}, nil); err != nil {
+					t.Fatal(err)
+				}
+				e.remove(other.Id)
+				e.exists(tc.other, false)
+			}
+		})
+	}
+}
+
+// Nothing else waits while a file system that doesn't answer is asked about.
+func TestPathFileSystemNotAnswering(t *testing.T) {
+	e := newRenameEnv(t)
+	template := e.template("volumes:\n  ${{ .space.name }}-configs:\npaths:\n  - " + e.paths + "/data\n")
+	space, other := e.get(e.space("one", template)), e.get(e.space("two", template))
+	path := filepath.Join(e.paths, "data")
+	for node, space := range map[string]*model.Space{"here": space, "there": other} {
+		space.NodeId = node
+		space.VolumeData = model.VolumeDataMap{path: {Id: path, Namespace: "_path", Type: "path"}}
+		if err := e.db.SaveSpace(space, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asked, answer := make(chan struct{}, 9), make(chan struct{})
+	localDisks(t, func(string) (bool, error) { asked <- struct{}{}; <-answer; return true, nil })
+
+	removed := make(chan error, 1)
+	go func() { removed <- e.client.DeleteSpaceVolumes(e.get(space.Id)) }()
+	<-asked
+	began := time.Now()
+	e.rename(other.Id, "three")
+	if took := time.Since(began); took > 3*time.Second {
+		t.Errorf("a rename took %s", took)
+	}
+	if err := <-removed; err != nil {
+		t.Error(err)
+	}
+	close(answer)
+	e.exists("data", true)
 }

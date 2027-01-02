@@ -3,6 +3,7 @@ package cluster
 import (
 	"context"
 	"errors"
+	"maps"
 	"math/rand"
 	"net/url"
 	"slices"
@@ -283,8 +284,18 @@ func (c *Cluster) mergeSpaces(spaces []*model.Space) error {
 					// Moved off this server and back before it heard of the
 					// first: what the space has here is still there
 					space.ContainerId = localSpace.ContainerId
-					if len(space.VolumeData) == 0 {
-						space.VolumeData = localSpace.VolumeData
+					if came := space.VolumeData.Moved(); len(space.VolumeData) == len(came) {
+						space.VolumeData = model.VolumeDataMap{}
+						maps.Copy(space.VolumeData, localSpace.VolumeData)
+						for key, path := range came {
+							had := false
+							for own, data := range localSpace.VolumeData {
+								had = had || own == key || data.RealName(own) == path.RealName(key)
+							}
+							if !had {
+								space.VolumeData[key] = path
+							}
+						}
 					}
 				}
 				shouldQueueCleanup := wasHere && space.NodeId != localNodeId

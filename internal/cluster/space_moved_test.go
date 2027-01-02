@@ -75,7 +75,7 @@ func (z *movedZone) moved(space *model.Space, to string) *model.Space {
 		z.t.Fatalf("move: %d %s", code, body)
 	}
 	moved := z.stored(space.Id)
-	if len(moved.VolumeData) != 0 || moved.ContainerId != "" {
+	if len(moved.VolumeData) != len(moved.VolumeData.Moved()) || moved.ContainerId != "" {
 		z.t.Fatalf("moved with container %q and volumes %v", moved.ContainerId, moved.VolumeData)
 	}
 	z.save(old)

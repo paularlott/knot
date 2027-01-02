@@ -112,14 +112,14 @@ func AgentAnswers(ctx context.Context, space *model.Space) bool {
 
 // LeaveLostServer readies space to be moved off its server, which is offline or
 // gone (service.SpaceServerLost), before NodeId is changed: it starts anew on the
-// next. If the old server comes back it removes what the space had there. While
-// the space's agent answers it is still in use there, and an error for the user
-// is returned with space unchanged.
+// next, with only its paths on shared storage. If the old server comes back it
+// removes what else the space had there. While the space's agent answers it is
+// still in use there, and an error for the user is returned with space unchanged.
 func LeaveLostServer(ctx context.Context, space *model.Space) error {
 	if AgentAnswers(ctx, space) {
 		return service.SpaceStillRunningError(space.NodeId)
 	}
 	space.ContainerId = ""
-	space.VolumeData = make(model.VolumeDataMap)
+	space.VolumeData = space.VolumeData.Moved()
 	return nil
 }

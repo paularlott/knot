@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/paularlott/knot/internal/database/model"
 )
 
 // fileSystems has the folders whose names hold "shared" be on storage that isn't
@@ -143,4 +145,26 @@ func TestLocalDiskHere(t *testing.T) {
 		}
 	}
 	t.Errorf("the root isn't among the mounts %q", points)
+}
+
+// A start records which of a space's paths may be on shared storage, and that
+// they no longer are. Only those go with the space when it moves.
+func TestEnsureManagedPathShared(t *testing.T) {
+	root := tree(t, "shared/file", "link -> shared")
+	fileSystems(t)
+	space := &model.Space{Id: "s", ContainerId: "c", VolumeData: model.VolumeDataMap{}}
+	shared, linked, own := filepath.Join(root, "shared/p"), filepath.Join(root, "link/q"), filepath.Join(root, "p")
+	wanted := map[string]bool{shared: true, linked: true, own: true}
+	for _, path := range []string{shared, linked} {
+		space.VolumeData[path] = model.SpaceVolume{Id: path, Namespace: "_path", Type: ManagedPathType}
+	}
+	space.VolumeData[own] = model.SpaceVolume{Id: own, Namespace: "_path", Type: ManagedPathType, Shared: true}
+	for path := range wanted {
+		if err := EnsureManagedPath(space, path, wanted); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if moved := space.VolumeData.Moved(); len(space.VolumeData) != 3 || len(moved) != 2 || !moved[shared].Shared || !moved[linked].Shared {
+		t.Errorf("has %v, and keeps %v when it moves", space.VolumeData, moved)
+	}
 }

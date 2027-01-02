@@ -96,7 +96,7 @@ func lockSpace(id string) (unlock func()) {
 
 // CleanupMigratedSpaceArtifacts removes what space, as it was here, left on this
 // server when it moved. A start here waits for it to end. If the space is back,
-// and has something here again, nothing is removed.
+// and has something here again, other than what it came with, nothing is removed.
 func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *model.Template) error {
 	if template == nil || !template.IsNodeRuntime() {
 		return nil
@@ -107,7 +107,7 @@ func (h *Helper) CleanupMigratedSpaceArtifacts(space *model.Space, template *mod
 	if err != nil {
 		return err
 	}
-	if !now.IsDeleted && now.NodeId == space.NodeId && (now.IsPending || now.IsDeployed || now.ContainerId != "" || len(now.VolumeData) > 0) {
+	if !now.IsDeleted && now.NodeId == space.NodeId && (now.IsPending || now.IsDeployed || now.ContainerId != "" || len(now.VolumeData) > len(now.VolumeData.Moved())) {
 		return nil
 	}
 

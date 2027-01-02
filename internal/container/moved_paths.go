@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/log"
 )
 
@@ -20,9 +21,64 @@ var (
 	MountPoints = mountPoints
 )
 
-// movedPathWait is how long DeleteMovedPath gives the file system of a path to
-// answer. One whose server has gone may never do so.
+// movedPathWait is how long DeleteMovedPath and OnLocalDisk give the file system
+// of a path to answer. One whose server has gone may never do so.
 const movedPathWait = 10 * time.Second
+
+// OnLocalDisk returns those of paths that are known to be on this server's own
+// disks, in time for movedPathWait.
+func OnLocalDisk(paths ...string) map[string]bool {
+	found := make(chan string, len(paths))
+	go func() {
+		defer close(found)
+		for _, path := range paths {
+			if local, err := LocalDisk(path); err == nil && local {
+				found <- path
+			}
+		}
+	}()
+
+	local := map[string]bool{}
+	timeout := time.After(movedPathWait)
+	for {
+		select {
+		case path, ok := <-found:
+			if !ok {
+				return local
+			}
+			local[path] = true
+		case <-timeout:
+			return local
+		}
+	}
+}
+
+// MarkShared sets Shared on the paths in data that may be on storage servers
+// share. It is for the server that has them, before the space is moved off it:
+// versions before 0.49 didn't when they started a space.
+func MarkShared(data model.VolumeDataMap) {
+	var paths []string
+	for key, path := range data {
+		if path.Type == ManagedPathType {
+			paths = append(paths, path.RealName(key))
+		}
+	}
+	local := OnLocalDisk(paths...)
+	for key, path := range data {
+		if path.Type == ManagedPathType && !local[path.RealName(key)] {
+			path.Shared = true
+			data[key] = path
+		}
+	}
+}
+
+// NotHere reports whether the entry key of space is a path on shared storage
+// that this server, which the space was moved to and hasn't run on, doesn't
+// have: its own folder of that name is something else.
+func NotHere(space *model.Space, key string) bool {
+	path := space.VolumeData[key].RealName(key)
+	return space.VolumeData[key].Shared && space.ContainerId == "" && OnLocalDisk(path)[path]
+}
 
 // DeleteMovedPath deletes the folder path of a space that has moved to another
 // server, which may be using it if it is on storage they share. So it is left

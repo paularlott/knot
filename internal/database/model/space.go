@@ -65,6 +65,9 @@ type SpaceVolume struct {
 	Id        string `json:"id" msgpack:"id"`
 	Namespace string `json:"Namespace" msgpack:"Namespace"`
 	Type      string `json:"type,omitempty" msgpack:"type,omitempty"`
+	// Shared is set on a path that, when the space last started, wasn't known to
+	// be on a disk of its server alone. Servers from before 0.49 drop it.
+	Shared bool `json:"shared,omitempty" msgpack:"shared,omitempty"`
 }
 
 // Value implements the driver.Valuer interface.
@@ -85,6 +88,18 @@ func (sv *SpaceVolume) Scan(value interface{}) error {
 
 // VolumeDataMap is a custom type that implements the sql.Scanner and driver.Valuer interfaces
 type VolumeDataMap map[string]SpaceVolume
+
+// Moved returns what a space still has once it is moved to another server, which
+// is its paths on storage they share.
+func (v VolumeDataMap) Moved() VolumeDataMap {
+	moved := VolumeDataMap{}
+	for key, data := range v {
+		if data.Shared {
+			moved[key] = data
+		}
+	}
+	return moved
+}
 
 // Value implements the driver.Valuer interface.
 func (v VolumeDataMap) Value() (driver.Value, error) {

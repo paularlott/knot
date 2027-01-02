@@ -13,6 +13,7 @@ import (
 	"github.com/paularlott/knot/internal/agentapi/agent_server"
 	"github.com/paularlott/knot/internal/api/api_utils"
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/egress"
@@ -1135,7 +1136,7 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 			}
 			space.NodeId = nodeId
 			nodeChanged = previousNodeId != nodeId
-			if nodeChanged && !serverLost && template.AllowNodeMigration && space.TemplateHash != "" {
+			if nodeChanged && !serverLost && (space.ContainerId != "" || len(space.VolumeData) > 0) {
 				cleanupSpace = &model.Space{
 					Id:          space.Id,
 					UserId:      space.UserId,
@@ -1149,7 +1150,10 @@ func HandleUpdateSpace(w http.ResponseWriter, r *http.Request) {
 					cleanupSpace.VolumeData[volumeName] = volume
 				}
 				space.ContainerId = ""
-				space.VolumeData = make(model.VolumeDataMap)
+				if elsewhere, _ := service.ShouldForwardToNode(previousNodeId); !elsewhere {
+					container.MarkShared(space.VolumeData)
+				}
+				space.VolumeData = space.VolumeData.Moved()
 			}
 		}
 	}

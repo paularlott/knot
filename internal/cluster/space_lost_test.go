@@ -45,7 +45,8 @@ func (l *lostTransport) GetNodeByIDString(id string) *gossip.Node {
 	return l.nodesTransport.GetNodeByIDString(id)
 }
 
-func (*lostTransport) GossipVolume(*model.Volume) {}
+func (*lostTransport) GossipVolume(*model.Volume)       {}
+func (*lostTransport) EnqueueSpaceCleanup(*model.Space) {}
 
 // lose puts asgard in a state, "alive", "offline" or "gone", and returns the
 // id of a third server that is alive, with the runtimes given.

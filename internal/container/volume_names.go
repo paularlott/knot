@@ -173,6 +173,10 @@ func EnsureManagedPath(space *model.Space, path string, wanted map[string]bool) 
 	}
 
 	data, ok := space.VolumeData[path]
+	if ok && NotHere(space, path) {
+		delete(space.VolumeData, path)
+		ok = false
+	}
 	if !ok || data.Type != ManagedPathType {
 		like := model.SpaceVolume{Id: resolved, Namespace: "_path", Type: ManagedPathType}
 		if !AdoptVolume(space, path, like, wanted) {
@@ -182,15 +186,20 @@ func EnsureManagedPath(space *model.Space, path string, wanted map[string]bool) 
 			if like.Id, err = CreateManagedPath(like.Id); err != nil {
 				return err
 			}
+			resolved = like.Id
 			space.VolumeData[path] = like
-			return nil
 		}
 	} else if isRenamed(path, data) {
 		resolved = data.Id
 	}
 
 	if _, err := os.Stat(resolved); os.IsNotExist(err) {
-		return os.MkdirAll(resolved, 0755)
+		if err := os.MkdirAll(resolved, 0755); err != nil {
+			return err
+		}
 	}
+	data = space.VolumeData[path]
+	data.Shared = !OnLocalDisk(resolved)[resolved]
+	space.VolumeData[path] = data
 	return nil
 }

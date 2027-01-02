@@ -160,7 +160,17 @@ func SaveRenamedUser(old, user *model.User, save func() error) error {
 // in the path that are to stay, being other spaces'. When not all of space's
 // volumes are being deleted, stays reports whether the entry of a key isn't, and
 // those count as another space's.
+//
+// A path may be on storage that servers share, so spaces on other servers count
+// too, unless it is known to be on a disk of this one.
 func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (mine bool, inside []string, err error) {
+	// Before taking the lock, as a file system may not answer
+	notHere := container.NotHere(space, key)
+	local, err := localPaths(space, key)
+	if err != nil {
+		return false, nil, err
+	}
+
 	// Two spaces deleted together mustn't each leave it to the other.
 	spaceVolumesMux.Lock()
 	defer spaceVolumesMux.Unlock()
@@ -178,10 +188,14 @@ func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (m
 			stored = other
 			continue
 		}
-		if other.IsDeleted || volumesElsewhere(space, other, data) {
+		if other.IsDeleted {
 			continue
 		}
+		elsewhere := volumesElsewhere(space, other, data)
 		for otherKey, otherData := range other.VolumeData {
+			if elsewhere && (otherData.Type != container.ManagedPathType || local[realPath(otherKey, otherData)]) {
+				continue
+			}
 			if sameVolume(key, data, otherKey, otherData) {
 				holder = other
 			} else if insideVolume(key, data, otherKey, otherData) {
@@ -201,7 +215,7 @@ func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (m
 			}
 		}
 	}
-	if holder == nil {
+	if holder == nil && !notHere {
 		return true, inside, nil
 	}
 
@@ -221,8 +235,38 @@ func ClaimVolume(space *model.Space, key string, stays func(key string) bool) (m
 		}
 	}
 	delete(space.VolumeData, key)
+	if holder == nil {
+		log.Info("path not deleted, the space was moved here and this server doesn't have the storage it is on", "space_id", space.Id, "space_name", space.Name, "path", data.RealName(key))
+		return false, nil, nil
+	}
 	log.Info("volume not deleted, it is also in use by another space", "space_id", space.Id, "space_name", space.Name, "volume", data.RealName(key), "used_by", holder.Name, "used_by_id", holder.Id)
 	return false, nil, nil
+}
+
+// localPaths returns which of the paths that spaces on other servers have, and
+// that are the path of space's entry key or inside it, are on this server's own
+// disks, where they are other folders than those spaces'.
+func localPaths(space *model.Space, key string) (map[string]bool, error) {
+	data := space.VolumeData[key]
+	if data.Type != container.ManagedPathType {
+		return nil, nil
+	}
+	spaces, err := database.GetInstance().GetSpaces()
+	if err != nil {
+		return nil, fmt.Errorf("failed to check the volumes of other spaces: %w", err)
+	}
+	var paths []string
+	for _, other := range spaces {
+		if other.Id == space.Id || other.IsDeleted || !volumesElsewhere(space, other, data) {
+			continue
+		}
+		for otherKey, otherData := range other.VolumeData {
+			if sameVolume(key, data, otherKey, otherData) || insideVolume(key, data, otherKey, otherData) {
+				paths = append(paths, realPath(otherKey, otherData))
+			}
+		}
+	}
+	return container.OnLocalDisk(paths...), nil
 }
 
 // OwnVolumes returns a copy of space, which has left this server, with only what

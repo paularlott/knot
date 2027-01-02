@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/paularlott/knot/internal/config"
+	"github.com/paularlott/knot/internal/container"
 	"github.com/paularlott/knot/internal/database"
 	"github.com/paularlott/knot/internal/database/model"
 	"github.com/paularlott/knot/internal/service"
@@ -135,6 +136,31 @@ func TestRenamedSpaceKeepsItsVolumes(t *testing.T) {
 			t.Fatal(err)
 		}
 		want([]string{"before-configs"}[i:]...)
+	}
+
+	// So does a folder on storage that servers share.
+	local := container.LocalDisk
+	t.Cleanup(func() { container.LocalDisk = local })
+	container.LocalDisk = func(string) (bool, error) { return false, nil }
+	folder := filepath.Join(t.TempDir(), "data")
+	if err := os.Mkdir(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for node, id := range map[string]string{"here": legacy, "there": other} {
+		space = get(id)
+		space.NodeId = node
+		space.VolumeData = model.VolumeDataMap{folder: {Id: folder, Namespace: "_path", Type: "path"}}
+		if err := db.SaveSpace(space, []string{"NodeId", "VolumeData"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, id := range []string{legacy, other} {
+		if err := client.DeleteSpaceVolumes(get(id)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := os.Stat(folder); (err == nil) != (i == 0) {
+			t.Errorf("after %d of the spaces that have the folder: %v", i+1, err)
+		}
 	}
 
 	// A bind of a volume the template doesn't declare is its fault.
